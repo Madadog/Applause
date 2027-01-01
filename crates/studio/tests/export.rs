@@ -3,8 +3,10 @@
 
 use applause_studio_shared as _;
 
+use applause_model::marker::MarkerCommand;
 use applause_studio::fixture::Shape;
 use applause_studio::{App, Intent};
+use applause_time::MusicalTime;
 use egui::vec2;
 use egui_kittest::{kittest::Queryable, Harness};
 
@@ -65,6 +67,38 @@ fn a_file_is_what_was_chosen_and_the_window_says_what_came_of_it() {
 }
 
 #[test]
+fn the_sections_of_the_song_are_a_file_each() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut demo = App::demo(Shape::demo());
+    // The demo's second section begins after the last of its clips.
+    let (id, at) = (demo.session.document().markers[1].id, MusicalTime::BEAT * 12);
+    demo.session.edit(MarkerCommand::Move { id, at });
+    let mut h = app(demo);
+    for label in ["The whole song", "A file from each section", "MP3"] {
+        press(&mut h, label);
+    }
+    h.get_by_label_contains("2 files, about");
+    h.state_mut().status.clear();
+    h.run();
+    h.snapshot("export-sections");
+    h.state_mut().settings.folders.exports = Some(dir.path().to_path_buf());
+    press(&mut h, "Export…");
+    h.get_by_label("Export Here").click();
+    h.step();
+    h.step();
+    let from = std::time::Instant::now();
+    while h.state().session.exporting().is_some() {
+        assert!(from.elapsed().as_secs() < 120);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        h.step();
+    }
+    h.run();
+    let made = h.state().export.came.clone().unwrap().unwrap();
+    assert_eq!(made.paths.len(), 2);
+    assert_eq!(made.paths[0], dir.path().join("01-Section A.mp3"));
+}
+
+#[test]
 fn opus_is_not_for_a_file_from_each_track() {
     let mut h = app(App::demo(Shape::demo()));
     press(&mut h, "Opus");
@@ -75,4 +109,37 @@ fn opus_is_not_for_a_file_from_each_track() {
     // And it is one again for the mix.
     press(&mut h, "The mix");
     assert_eq!(h.state().settings.export.format().ending(), "opus");
+}
+
+/// An MP3 has sizes of its own, and the title, the artist and the album go into the file.
+/// Who it is by is there again for the next song, and the title is not.
+#[test]
+fn an_mp3_says_what_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app(App::demo(Shape::demo()));
+    press(&mut h, "Opus");
+    press(&mut h, "96 kbit/s");
+    press(&mut h, "MP3");
+    press(&mut h, "192 kbit/s");
+    for (field, what) in [("Title", "Blue Hour"), ("Artist", "The Applause"), ("Album", "First")] {
+        h.get_by_label(field).click();
+        h.run();
+        h.get_by_label(field).type_text(what);
+        h.run();
+    }
+    h.snapshot("export-mp3");
+    assert_eq!(h.state().export.title.as_deref(), Some("Blue Hour"));
+    h.state_mut().settings.folders.exports = Some(dir.path().to_path_buf());
+    press(&mut h, "Export…");
+    h.get_by_label("Export").click();
+    h.step();
+    h.step();
+    let made = h.state_mut().session.finish_export().unwrap().unwrap();
+    assert_eq!(made.paths[0].extension().unwrap(), "mp3");
+    let bytes = std::fs::read(&made.paths[0]).unwrap();
+    let has = |s: &str| {
+        let s: Vec<u8> = s.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        bytes.windows(s.len()).any(|w| w == s)
+    };
+    assert!(has("Blue Hour") && has("The Applause") && has("First"));
 }

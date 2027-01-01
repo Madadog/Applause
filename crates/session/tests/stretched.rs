@@ -341,3 +341,40 @@ fn a_file_written_while_a_clip_waits_has_the_clip_as_it_is_to_be() {
         "to its new end"
     );
 }
+
+/// The volume line is drawn on the recording: half as fast, a moment of it is heard twice as
+/// late, and the line with it, in blocks of any size.
+#[test]
+fn a_volume_line_is_stretched_with_the_sound() {
+    use applause_model::levels::{Level, Levels};
+    for algo in [StretchAlgo::Resample, StretchAlgo::Spectral] {
+        let (mut s, _dir) = half_as_fast(algo);
+        let point = |at, db| Level { at, db };
+        let levels = Levels::of(vec![point(0.95, 0.0), point(1.0, -20.0)]);
+        s.edit(ClipCommand::SetAudioLevels { track: VOX, clip: TAKE, levels });
+        wait(&mut s);
+        let out = heard(&mut s);
+        let peak = |from: f64| {
+            let from = (from * f64::from(RATE)) as usize;
+            out[from..from + 2_000].iter().fold(0.0f32, |m, x| m.max(x.abs()))
+        };
+        // From the second second on: 0.95 is heard at 1.9 and 1.0 at 2.0.
+        let (before, after) = (peak(0.8), peak(1.05));
+        assert!((before / after - 10.0).abs() < 0.3, "{algo:?}: {before} {after}");
+        let half = peak(0.94) / before;
+        assert!((0.25..0.45).contains(&half), "{algo:?}: half way down: {half}");
+
+        s.transport(TransientCommand::Locate { at: BAR / 2 });
+        s.transport(TransientCommand::Play);
+        let (mut l, mut r) = ([0.0f32; 100], [0.0f32; 100]);
+        let mut small = Vec::new();
+        while small.len() < out.len() {
+            s.render(&mut l, &mut r);
+            small.extend_from_slice(&l);
+        }
+        // How it comes in after a jump is as long as a block.
+        let both = out.iter().zip(&small).skip(RATE as usize / 2);
+        let far = both.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(far < 1e-4, "{algo:?}: {far}");
+    }
+}

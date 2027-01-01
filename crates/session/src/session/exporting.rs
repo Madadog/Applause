@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use applause_audio_file::{resample, Format, SoundWriter, OPUS_RATE};
+use applause_audio_file::{resample, About, Format, SoundWriter};
 use applause_dsp::LoudnessMeter;
 use applause_engine::{NodeId, Offline, ProbePoint, Tap};
 use applause_model::transport::TransientCommand;
@@ -54,15 +54,21 @@ const GONE: f32 = 1e-4;
 pub struct Export {
     pub from: MusicalTime,
     pub until: MusicalTime,
-    /// The file, or for a file from each track the folder.
+    /// The file, or where there are several the folder.
     pub to: PathBuf,
     pub each_track: bool,
+    /// The mix cut into a file from each of these: what it is called, and where it begins. One
+    /// goes on until the next, so that, played in a row, they are the mix without a gap. None
+    /// is one file.
+    pub sections: Vec<(String, MusicalTime)>,
     pub format: Format,
     /// The project's, if it is not said. Of the mix only, as are the next two.
     pub rate: Option<u32>,
     pub level: HowLoud,
     /// Go on after the end until it has died away.
     pub ring_out: bool,
+    /// What the file says it is. Of several, the title is the track's or the section's name.
+    pub about: About,
 }
 
 /// What came of one.
@@ -123,7 +129,7 @@ impl Session {
         if export.until <= export.from {
             return Err("there is nothing to export yet".into());
         }
-        if export.each_track && matches!(export.format, Format::Opus(_)) {
+        if export.each_track && matches!(export.format, Format::Mp3(_) | Format::Opus(_)) {
             return Err("a file from each track is a WAV or a FLAC".into());
         }
         if self.transient.playing {
@@ -142,7 +148,7 @@ impl Session {
 
         let rate = self.cfg.sample_rate as u32;
         let (from, until) = (self.samples(export.from), self.samples(export.until));
-        let stems: Vec<(NodeId, PathBuf)> = match export.each_track {
+        let stems: Vec<(NodeId, PathBuf, String)> = match export.each_track {
             false => Vec::new(),
             true => {
                 let tracks = self.history.document().tracks.iter().enumerate();
@@ -150,9 +156,9 @@ impl Session {
                 let named = |(i, t): (usize, &applause_model::track::Track)| {
                     let name = stem_name(i, &t.name);
                     let path = export.to.join(name).with_extension(ending);
-                    (NodeId(t.id.get()), path)
+                    (NodeId(t.id.get()), path, t.name.to_string())
                 };
-                tracks.map(named).collect()
+                tracks.filter(|(_, t)| t.in_song()).map(named).collect()
             }
         };
         let work = Work {
@@ -163,6 +169,12 @@ impl Session {
             late: self.arrival.into(),
             stop: Arc::new(AtomicBool::new(false)),
             done: Arc::new(AtomicU64::new(0)),
+            cuts: (export.sections.iter().enumerate())
+                .map(|(i, (name, at))| {
+                    let to = export.to.join(stem_name(i, name)).with_extension(export.format.ending());
+                    (to, name.clone(), self.samples(*at).clamp(from, until) - from)
+                })
+                .collect(),
             from,
             len: until - from,
             rate,
@@ -252,7 +264,9 @@ struct Work {
     from: u64,
     len: u64,
     rate: u32,
-    stems: Vec<(NodeId, PathBuf)>,
+    stems: Vec<(NodeId, PathBuf, String)>,
+    /// A file from each section, its title, and how far in it begins.
+    cuts: Vec<(PathBuf, String, u64)>,
     export: Export,
 }
 
@@ -274,7 +288,7 @@ impl Work {
         let stems = match self.export.each_track {
             true => {
                 let program = engine.program();
-                let late = |(node, _): &(NodeId, PathBuf)| {
+                let late = |(node, ..): &(NodeId, PathBuf, String)| {
                     let late = program.lateness(ProbePoint::Output(*node)).unwrap_or(0);
                     u64::from(late)
                 };
@@ -317,13 +331,11 @@ impl Work {
     /// first.
     fn mix(&self, run: &mut Offline<'_>) -> Result<Made> {
         let to = &self.export;
-        let rate = match to.format {
-            Format::Opus(_) => OPUS_RATE,
-            _ => to.rate.unwrap_or(self.rate),
-        };
-        let straight = to.level == HowLoud::AsItIs && rate == self.rate;
+        let rate = to.format.rate(to.rate.unwrap_or(self.rate));
+        let whole = self.cuts.is_empty();
+        let straight = whole && to.level == HowLoud::AsItIs && rate == self.rate;
         let mut file = match straight {
-            true => Some(self.create(&to.to, rate)?),
+            true => Some(self.create(&to.to, rate, &to.about.title)?),
             false => None,
         };
         let mut heard = Heard::new(self.rate);
@@ -392,9 +404,9 @@ impl Work {
         let mut files = self
             .stems
             .iter()
-            .map(|(_, path)| Ok((self.create(path, self.rate)?, path.clone())))
+            .map(|(_, path, name)| Ok((self.create(path, self.rate, name)?, path.clone())))
             .collect::<Result<Vec<_>>>()?;
-        let nodes: Vec<NodeId> = self.stems.iter().map(|(node, _)| *node).collect();
+        let nodes: Vec<NodeId> = self.stems.iter().map(|(node, ..)| *node).collect();
         run.capture(Tap::PostFader, &nodes);
         let total = self.len + late.iter().max().copied().unwrap_or(0);
         let (mut l, mut r) = (Vec::new(), Vec::new());
@@ -423,8 +435,26 @@ impl Work {
         })
     }
 
-    fn create(&self, path: &Path, rate: u32) -> Result<SoundWriter> {
-        SoundWriter::create(path, 2, rate, self.export.format).map_err(|e| self.unwritten(e))
+    /// The files the mix goes into, and the part of its `len` frames at `rate` that is in each.
+    /// One with nothing in it is left out.
+    fn pieces(&self, rate: u32, len: usize) -> Vec<(&PathBuf, &str, std::ops::Range<usize>)> {
+        if self.cuts.is_empty() {
+            return vec![(&self.export.to, self.export.about.title.as_str(), 0..len)];
+        }
+        let at = |t: u64| ((t as f64 * f64::from(rate) / f64::from(self.rate)).round() as usize).min(len);
+        let ends = self.cuts.iter().skip(1).map(|c| at(c.2)).chain([len]);
+        let pieces = self.cuts.iter().zip(ends);
+        let pieces = pieces.map(|((path, title, from), end)| (path, title.as_str(), at(*from)..end));
+        pieces.filter(|(.., piece)| !piece.is_empty()).collect()
+    }
+
+    fn create(&self, path: &Path, rate: u32, title: &str) -> Result<SoundWriter> {
+        let about = About {
+            title: title.into(),
+            ..self.export.about.clone()
+        };
+        SoundWriter::create_about(path, 2, rate, self.export.format, about)
+            .map_err(|e| self.unwritten(e))
     }
 
     fn unwritten(&self, e: std::io::Error) -> String {
@@ -472,9 +502,18 @@ impl Made {
                 let (gain, held_back) = turned_up(work.export.level, loud, peak);
                 let by = 10f32.powf(gain / 20.0);
                 l.iter_mut().chain(&mut r).for_each(|s| *s *= by);
-                let mut file = work.create(&work.export.to, rate)?;
-                file.write(&[&l, &r]).map_err(|e| work.unwritten(e))?;
-                let files = vec![(file, work.export.to.clone())];
+                let mut files = Vec::new();
+                for (path, title, piece) in work.pieces(rate, l.len()) {
+                    let mut file = work.create(path, rate, title)?;
+                    // A second at a time, as packing it takes longer than rendering it may have.
+                    let second = rate as usize;
+                    let (l, r) = (&l[piece.clone()], &r[piece]);
+                    for (l, r) in l.chunks(second).zip(r.chunks(second)) {
+                        work.going()?;
+                        file.write(&[l, r]).map_err(|e| work.unwritten(e))?;
+                    }
+                    files.push((file, path.clone()));
+                }
                 let said = Some((loud + gain, peak + gain));
                 (files, l.len() as u64, rate, said, gain, held_back)
             }

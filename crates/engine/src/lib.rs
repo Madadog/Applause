@@ -131,6 +131,9 @@ mod timeline;
 mod tiny;
 mod tuner;
 
+/// The last pair of outputs that anything can go to, counted from 0: 15 and 16.
+pub const LAST_PAIR: u8 = 7;
+
 pub use arrivals::EARLY;
 pub use engine::{
     decode_live, lift_of, Captured, CapturedEvent, Engine, EngineHandle, FinishedMidi, FinishedTake, GrowingTake,
@@ -155,7 +158,7 @@ pub use program::{
 pub use reconcile::Swap;
 pub use retire::{Disposal, DisposalWorker, Retired};
 pub use song::{SongMap, SongStretch};
-pub use source::{Source, Varispeed};
+pub use source::{Lent, Source, Varispeed};
 pub use state::{
     Cells, Config, DelayLine, NodeCell, OpenTake, ProcCell, Scratch, Smoother, GAIN_SMOOTH,
 };

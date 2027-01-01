@@ -44,6 +44,7 @@ pub mod banks;
 pub mod catalogue;
 pub mod compile;
 mod foretell;
+pub(crate) mod interchange;
 mod kept;
 pub mod library;
 mod loops;
@@ -54,7 +55,9 @@ pub mod midi_file;
 mod midi_ramps;
 mod retimed;
 pub mod notes;
+mod on_disk;
 pub mod outside;
+pub mod own_tempo;
 pub mod packed;
 pub mod peaks;
 mod performance;
@@ -66,12 +69,14 @@ pub mod shaped;
 mod song;
 pub mod sources;
 pub mod stars;
+pub mod surfaces;
 pub mod take_apart;
 pub mod wavetables;
 pub mod thumbs;
 pub mod trial;
 
-pub use applause_audio_file::Format as SoundFormat;
+pub use applause_dsp::even::Hand;
+pub use applause_audio_file::{About, Format as SoundFormat};
 pub use audio::{
     input_devices, midi_ports, output_devices, Device, DeviceRequest, EngineCell, InputRequest,
     Player, STALL,
@@ -88,6 +93,7 @@ pub use preview::{
     Through,
 };
 pub use session::afterwards::{memory_bytes, Captured as CapturedPlaying, MEMORY_BUDGET};
+pub use session::daw_project::Brought;
 pub use session::lost::Lost;
 /// The highest peak a file made as loud as asked is given, in dB.
 pub use session::CEILING;
@@ -107,6 +113,7 @@ pub use trial::Trial;
 /// parameter and needs to know a parameter's name and range to do it, and
 /// [`Session::params`](session::Session::params) is where it gets them. Naming
 /// the type here keeps a frontend from depending on `applause-plugin`.
+pub use plugins::Offers;
 pub use applause_plugin::{Out, ParamInfo, PluginKind, OUTS, Recording, TakesState, Watch, PARTS};
 
 /// Re-exported because they are the session's own surface, not the engine's:
@@ -126,7 +133,7 @@ pub use applause_engine::{
 /// picture: the transform, and the spectrum a frontend draws. And the built-in
 /// effects' own arithmetic, so that the curve a frontend draws is the one that
 /// is heard.
-pub use applause_dsp::{effects, fft, fresh, spectrum};
+pub use applause_dsp::{effects, fft, fresh, spectrum, tone};
 
 /// The chip synthesiser's parameters, drawings, chips and sounds, and the
 /// strings' and the winds' parameters, instruments, tunings and ways of

@@ -114,12 +114,14 @@ impl Keeper {
         self
     }
 
-    /// Make `plugin` in its own process, starting that if it has none yet.
+    /// Make `plugin` in its own process, starting that if it has none yet. `outs` as for
+    /// [`crate::instantiate_plugin_ref`].
     pub fn make(
         &self,
         plugin: &PluginRef,
         sample_rate: f32,
         block: usize,
+        outs: bool,
     ) -> Result<Instantiated, String> {
         let process = self.process_of(plugin)?;
         let (map, fd) = Map::new()?;
@@ -134,7 +136,7 @@ impl Keeper {
         held(&process.fate.berths).push((number, Arc::downgrade(&berth)));
 
         let mut body = Out::default();
-        body.plugin(plugin)?.f32(sample_rate).u32(block as u32);
+        body.plugin(plugin)?.f32(sample_rate).u32(block as u32).yes(outs);
         let said = process.ask(
             number,
             say::MAKE,
@@ -158,6 +160,11 @@ impl Keeper {
                 follows: said.yes()?,
                 latency: said.u32()?,
                 params: said.params()?,
+                outs: {
+                    let n = said.u32()?;
+                    let out = |said: &mut In| Some(applause_plugin::Out { id: said.u32()? as u16, name: said.text()? });
+                    (0..n).map(|_| out(said)).collect::<Option<_>>()?
+                },
             })
         });
         let about = about.ok_or(NONSENSE)??;

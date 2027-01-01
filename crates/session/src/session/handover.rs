@@ -114,6 +114,7 @@ impl Session {
 
         // The ports, with their ring. The far ends stay connected.
         to.midi = self.midi.take();
+        to.readers = std::mem::take(&mut self.readers);
         to.typed = self.typed.take();
         let rx = self.cell.take().take_midi_input();
         to.cell.take().set_midi_input(rx);

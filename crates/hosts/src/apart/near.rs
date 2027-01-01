@@ -21,7 +21,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use applause_plugin::{NoteEvent, ParamInfo, Plugin, PluginKind, SongPosition, MAX_BLOCK};
+use applause_plugin::{
+    NoteEvent, Out, Outs, ParamInfo, Plugin, PluginKind, SongPosition, MAX_BLOCK, OUTS,
+};
 
 use super::block::{self, how, op, Asker, Came, Move, Note, Patience, Where};
 use super::clock;
@@ -40,6 +42,7 @@ pub(crate) struct NearPlugin {
     name: String,
     follows: bool,
     params: Vec<ParamInfo>,
+    outs: Vec<Out>,
     latency: u32,
     /// What it has not been told yet.
     moves: Vec<Move>,
@@ -61,6 +64,7 @@ pub(crate) struct About {
     pub follows: bool,
     pub latency: u32,
     pub params: Vec<ParamInfo>,
+    pub outs: Vec<Out>,
 }
 
 impl NearPlugin {
@@ -72,6 +76,7 @@ impl NearPlugin {
             name: about.name,
             follows: about.follows,
             params: about.params,
+            outs: about.outs,
             latency: about.latency,
             moves: Vec::with_capacity(block::MOVES),
             late: Vec::with_capacity(block::NOTES),
@@ -132,7 +137,13 @@ impl NearPlugin {
     }
 
     /// Play `l` and `r` there. Anything but an answer leaves them as they are.
-    fn play(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) -> Came {
+    fn play(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        notes: &[NoteEvent],
+        outs: &mut Outs<'_>,
+    ) -> Came {
         // Asked for as it is needed: after a first plugin has kept everybody
         // waiting, the next still has a moment of its own.
         let patience = || match clock::until() {
@@ -176,6 +187,8 @@ impl NearPlugin {
         (to.policy, to.priority) = (policy, priority);
         to.keyed = self.keyed.into();
         to.song_n = self.song;
+        to.outs_n = outs.ids().len().min(OUTS) as u32;
+        to.outs.iter_mut().zip(outs.ids()).for_each(|(to, &id)| *to = id.into());
         to.moves_n = self.moves.len() as u32;
         to.moves[..self.moves.len()].copy_from_slice(&self.moves);
         let new = notes.iter().filter_map(Note::of);
@@ -198,6 +211,11 @@ impl NearPlugin {
             if let Some((sound, _)) = self.asker.reply() {
                 l.copy_from_slice(&sound.l[..n]);
                 r.copy_from_slice(&sound.r[..n]);
+                for (place, from) in sound.outs.iter().enumerate().take(outs.ids().len()) {
+                    for (to, from) in outs.at(place).into_iter().zip(from) {
+                        to[..n].copy_from_slice(&from[..n]);
+                    }
+                }
             }
         }
         came
@@ -230,10 +248,24 @@ impl Plugin for NearPlugin {
     /// takes another afterwards.
     fn prepare(&mut self, _sample_rate: f32, _max_block: usize) {}
 
+    fn outs(&self) -> Vec<Out> {
+        self.outs.clone()
+    }
+
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {
+        self.process_outs(l, r, notes, &mut Outs::none());
+    }
+
+    fn process_outs(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        notes: &[NoteEvent],
+        outs: &mut Outs<'_>,
+    ) {
         let n = l.len().min(r.len()).min(MAX_BLOCK);
         let (l, r) = (&mut l[..n], &mut r[..n]);
-        match self.play(l, r, notes) {
+        match self.play(l, r, notes, outs) {
             Came::Answer => return,
             Came::Nothing => self.owe(),
             Came::Gone => {}

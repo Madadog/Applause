@@ -58,11 +58,19 @@ winit = { version = "0.30", default-features = false }
 # Its reasons for not opening a window reach only a log, so `main` has one.
 log = "0.4"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Files dragged over the window on Wayland, which winit does not tell of: see
+# `arrivals/wayland.rs`. Already in the tree as what winit itself talks through, with the
+# same features.
+wayland-client = { version = "0.31", features = ["system"] }
+
 [dev-dependencies]
 applause-studio-shared = { path = "../studio-shared" }
 tempfile.workspace = true
 # Only for `soundfont::testing`, which writes a small bank for a test to load.
 applause-dsp = { path = "../dsp" }
+# A plugin that is none of ours, for its outputs (tests/apart.rs).
+applause-plugin = { path = "../plugin" }
 egui_kittest = { version = "0.35", features = ["wgpu", "snapshot"] }
 # The *sending* half of MIDI, for the one `#[ignore]`d hardware test that plays
 # a note into the app through a real ALSA loopback. Nothing in the app itself

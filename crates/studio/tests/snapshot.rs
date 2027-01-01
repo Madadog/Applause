@@ -1263,6 +1263,16 @@ fn the_locations_window_lists_the_loop_the_markers_and_the_scenes() {
     snapshot(&mut h, "locations");
 }
 
+#[test]
+fn two_mixes_have_a_switch_on_the_master() {
+    let mut app = App::demo(Shape::demo());
+    app.session.edit_all([applause_model::routing::RoutingCommand::SwapMix.into()]);
+    app.perform_own("view.toggle-locations");
+    let mut h = harness(app);
+    h.run();
+    snapshot(&mut h, "two-mixes");
+}
+
 /// The mix with two bars of it rendered into the visualiser, which is the same
 /// picture every time: nothing here plays.
 fn visualised(scene: applause_studio::visualiser::Scene) -> App {

@@ -31,7 +31,7 @@ pub fn can_try_editors() -> bool {
 /// An editor with a window of its own is not tried, because it would be seen.
 /// An `Err` is a plugin that says no, which it can say to the user as well.
 pub fn try_editor(plugin: &PluginRef) -> Result<(), String> {
-    let made = instantiate_plugin_ref(plugin, 48_000.0, 512)?;
+    let made = instantiate_plugin_ref(plugin, 48_000.0, 512, false)?;
     let mut handle = made.handle.ok_or("a plugin of our own")?;
     // Never freed: this is about opening it.
     std::mem::forget(made.plugin);

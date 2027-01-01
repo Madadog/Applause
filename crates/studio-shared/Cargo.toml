@@ -12,6 +12,7 @@ crate-type = ["dylib"]
 [dependencies]
 applause-studio = { path = "../studio" }
 applause-dsp = { path = "../dsp" }
+applause-plugin = { path = "../plugin" }
 egui_kittest = { version = "0.35", features = ["wgpu", "snapshot"] }
 tempfile = "3"
 midir = "0.11"

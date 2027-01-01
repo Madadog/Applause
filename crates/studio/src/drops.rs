@@ -7,8 +7,8 @@
 //! under it to leave alone ([`covered`]). Where a compositor does not say where
 //! windows are, a drag reaches only the window it began in.
 //!
-//! Files from outside come without a place: the pointer's last one is all there
-//! is to go by, and where there is none they are whoever's asks first.
+//! Files from outside are brought in the same way ([`crate::arrivals`]). Where the system
+//! will not say where the pointer is, they are whoever's asks first.
 
 use std::path::PathBuf;
 
@@ -68,22 +68,26 @@ pub fn target(ui: &Ui, rect: Rect, wants: &dyn Fn(&std::path::Path) -> bool) -> 
         return Some(over);
     }
     let dragged = sidebar::dragging(ctx)?;
-    let Dragged::File { path, .. } = &*dragged else {
-        return None;
+    let all = match &*dragged {
+        Dragged::File { path, .. } => std::slice::from_ref(path),
+        Dragged::Files(all) => &all[..],
+        _ => return None,
     };
     let at = pointer(ui).filter(|p| rect.contains(*p))?;
-    if !wants(path) {
+    let paths: Vec<PathBuf> = all.iter().filter(|p| wants(p)).cloned().collect();
+    if paths.is_empty() {
         return None;
     }
     let let_go = |v| ctx.input_for(v, |i| i.pointer.any_released());
     let dropped = let_go(ViewportId::ROOT) || let_go(here);
     if dropped {
         egui::DragAndDrop::clear_payload(ctx);
+        crate::arrivals::taken(ctx);
     } else {
         ctx.set_cursor_icon(egui::CursorIcon::Copy);
     }
     Some(Over {
-        paths: vec![path.clone()],
+        paths,
         at,
         dropped,
     })

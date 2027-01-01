@@ -47,6 +47,8 @@ use crate::command::{CommandMeta, CommandSet};
 use crate::harmony::{HarmonyCommand, HarmonyEvent, Pins};
 use crate::movers::{MoverCommand, MoverEvent};
 use crate::tuning::{Tuning, TuningCommand, TuningEvent};
+use crate::mixes::OtherMix;
+use crate::words::{WordsCommand, WordsEvent};
 use crate::ids::TrackId;
 use crate::learn::{CcBinding, LearnCommand, LearnEvent};
 use crate::list::List;
@@ -96,6 +98,9 @@ pub struct Document {
     /// Named, recallable mixer snapshots.
     #[serde(default)]
     pub scenes: Vec<MixerScene>,
+    /// The one of two mixes that is not heard, while two are compared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_mix: Option<Box<OtherMix>>,
     /// The chords and keys set by hand, over what the notes say.
     #[serde(default, skip_serializing_if = "Pins::is_empty")]
     pub harmony: Pins,
@@ -103,6 +108,9 @@ pub struct Document {
     /// [`crate::tuning`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tuning: Option<Tuning>,
+    /// What is written in the song's notepad: see [`crate::words`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub words: String,
 
     /// Tracks in display and processing order — **order matters**, which is why
     /// every add and reorder event carries an index.
@@ -129,8 +137,10 @@ impl Default for Document {
             cc_bindings: Vec::new(),
             resampling: Care::default(),
             scenes: Vec::new(),
+            other_mix: None,
             harmony: Pins::default(),
             tuning: None,
+            words: String::new(),
             tracks: List::new(),
         }
     }
@@ -159,7 +169,9 @@ impl Document {
             next.extend(t.sends.iter().map(|s| s.dest));
             next.extend(self.hearing(id));
         }
-        self.tracks.iter().map(|t| t.id).filter(|id| !kept.contains(id)).collect()
+        // A reference is not in the mix that solo is about, nor is what goes past it.
+        let mix = self.tracks.iter().filter(|t| t.in_song()).map(|t| t.id);
+        mix.filter(|id| !kept.contains(id)).collect()
     }
 
     /// The rate that offsets into recordings are counted at, while it is played
@@ -264,6 +276,7 @@ pub enum Command {
     Mover(MoverCommand),
     Loop(LoopCommand),
     Version(VersionCommand),
+    Words(WordsCommand),
 }
 
 /// Every delta the document can report.
@@ -285,6 +298,7 @@ pub enum Event {
     Mover(MoverEvent),
     Loop(LoopEvent),
     Version(VersionEvent),
+    Words(WordsEvent),
 
     /// A command was refused: unknown target, duplicate id, illegal value, or a
     /// routing cycle. The document is unchanged; `reason` is for a human.
@@ -371,6 +385,7 @@ domains! {
     Mover => (MoverCommand, MoverEvent, apply_mover, fold_mover),
     Loop => (LoopCommand, LoopEvent, apply_loop, fold_loop),
     Version => (VersionCommand, VersionEvent, apply_version, fold_version),
+    Words => (WordsCommand, WordsEvent, apply_words, fold_words),
 }
 
 impl Event {

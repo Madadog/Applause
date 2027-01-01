@@ -43,6 +43,7 @@ pub(crate) mod afterwards;
 pub(crate) mod lost;
 mod aside;
 mod cut_out;
+pub(crate) mod daw_project;
 mod colours;
 mod delay;
 mod exporting;
@@ -87,7 +88,7 @@ use applause_model::automation::{AutomationCommand, Message};
 use applause_model::clip::{AudioSource, ClipCommand};
 use applause_model::curve::{Breakpoint, Interp};
 use applause_model::ids::{ClipId, IdAlloc, LaneId, LoopId, ProcessorId, TrackId};
-use applause_model::note::{Expression, NoteCommand};
+use applause_model::note::{ExprPoint, Expression, NoteCommand};
 use applause_model::package::{self, Opened};
 use applause_model::plugin::{Patch, PluginCommand, PluginInstance, PluginSlot};
 use applause_model::track::{TrackCommand, TrackKind};
@@ -164,6 +165,14 @@ struct Home {
     origin: Origin,
 }
 
+/// What puts a file into the song: see `Session::import_audio_at`.
+struct Brought {
+    cmds: Vec<Command>,
+    len: MusicalTime,
+    /// The tempo of its own that it was brought from.
+    own: Option<f64>,
+}
+
 /// One open project.
 pub struct Session {
     cfg: Config,
@@ -224,6 +233,8 @@ pub struct Session {
     /// Where take files are written: a folder of this session's own, until it
     /// is told another ([`Session::adopt_machine`], [`Session::set_takes_dir`]).
     takes_dir: PathBuf,
+    /// Has what is on the disk at hand before it is played.
+    reader: crate::on_disk::Reader,
     /// Where what is taken out of a SoundFont is unpacked, once this session is
     /// told ([`Session::adopt_machine`], [`Session::set_unpacked_dir`]).
     unpacked_dir: Option<PathBuf>,
@@ -262,6 +273,9 @@ pub struct Session {
     /// soundcard: changing the audio interface must not unplug the controller,
     /// and vice versa.
     midi: Option<crate::audio::MidiPorts>,
+    /// What reads each MIDI port that has been open, by its name: a keyboard says what it
+    /// is once, and its port may be opened again after that.
+    readers: crate::audio::Readers,
     /// The sending end of a MIDI input this session is driving itself, if
     /// anyone has ever called [`Session::write_midi`]. There is one MIDI input,
     /// so this and `midi` are never both live.
@@ -404,6 +418,7 @@ impl Session {
             writes: Default::default(),
             stamp,
             takes_dir: own_takes.clone(),
+            reader: Default::default(),
             unpacked_dir: None,
             _own_takes: Arc::new(OwnFolder(own_takes)),
             auditioning: None,
@@ -416,6 +431,7 @@ impl Session {
             _disposal: disposal,
             device: None,
             midi: None,
+            readers: Default::default(),
             typed: None,
             outside: Outside::default(),
             request: DeviceRequest::default(),
@@ -739,6 +755,12 @@ impl Session {
         self.plugins.params(processor)
     }
 
+    /// What instruments that nobody here has made have to offer besides their first
+    /// output, for tracks of their own.
+    pub fn offers(&self) -> &crate::plugins::Offers {
+        self.plugins.offers()
+    }
+
     /// Where `processor` can be watched at work: how far it is turning the
     /// sound down, where its echoes are. `None` for one with nothing to show,
     /// which is every hosted plugin. See [`Watch`](crate::Watch).
@@ -987,6 +1009,13 @@ impl Session {
     /// Apply several commands as one undo step, and republish once.
     pub fn edit_all(&mut self, cmds: impl IntoIterator<Item = Command>) -> Vec<Event> {
         let cmds = self.coloured(cmds);
+        // What is kept of a mix is what its plugins are set to now, and a plugin from elsewhere
+        // knows that best.
+        use applause_model::routing::RoutingCommand as R;
+        let keeps = |c: &Command| matches!(c, Command::Routing(R::SaveScene { .. } | R::SwapMix));
+        if cmds.iter().any(keeps) {
+            self.capture_plugins();
+        }
         let events = self.history.edit_all(cmds);
         self.after(events)
     }
@@ -1386,6 +1415,7 @@ impl Session {
             .tracks
             .iter()
             .enumerate()
+            .filter(|(_, t)| t.in_song())
             .map(|(i, t)| (NodeId(t.id.get()), dir.join(stem_name(i, &t.name))))
             .collect();
         let rate = self.cfg.sample_rate as u32;
@@ -1467,12 +1497,66 @@ impl Session {
         path: &Path,
         at: MusicalTime,
     ) -> Result<Vec<Event>, String> {
+        self.import_audio_at(track, path, at, false).map(|(events, _)| events)
+    }
+
+    /// The same, and one that is a loop ([`crate::own_tempo`]) is brought to the song's tempo
+    /// if it is to `fit`, as its preview was: at its own pitch, and as long as its beats.
+    /// With it, the tempo of its own that it has.
+    pub fn import_audio_at(
+        &mut self,
+        track: TrackId,
+        path: &Path,
+        at: MusicalTime,
+        fit: bool,
+    ) -> Result<(Vec<Event>, Option<f64>), String> {
+        let brought = self.bringing(Some(track), path, at, fit)?;
+        Ok((self.edit_all(brought.cmds), brought.own))
+    }
+
+    /// Several files as one step: one after another on `track`, or with none a track each, all
+    /// beginning at `at`. With it, those that could not be read, and why.
+    pub fn import_files(
+        &mut self,
+        track: Option<TrackId>,
+        paths: &[std::path::PathBuf],
+        mut at: MusicalTime,
+        fit: bool,
+    ) -> (Vec<Event>, Vec<(std::path::PathBuf, String)>) {
+        let (mut cmds, mut failed) = (Vec::new(), Vec::new());
+        for path in paths {
+            match self.bringing(track, path, at, fit) {
+                Ok(brought) => {
+                    cmds.extend(brought.cmds);
+                    if track.is_some() {
+                        at = at + brought.len;
+                    }
+                }
+                Err(why) => failed.push((path.clone(), why)),
+            }
+        }
+        (self.edit_all(cmds), failed)
+    }
+
+    /// What puts a file on `track`, or on a new one if it is not one for sounds.
+    fn bringing(
+        &mut self,
+        track: Option<TrackId>,
+        path: &Path,
+        at: MusicalTime,
+        fit: bool,
+    ) -> Result<Brought, String> {
         let path = self.unpacked(&package::absolutize(path))?;
         let (source, frames) = self.read_audio(&path)?;
+        let song = self.history.document().tempo.bpm_at_tick(at);
+        let own = self.sources.get(&source).filter(|_| fit).and_then(|audio| {
+            let channels: Vec<&[f32]> = (0..audio.channels()).map(|c| audio.channel(c)).collect();
+            crate::own_tempo::of(&path, &channels, self.cfg.sample_rate.into(), song)
+        });
         self.ids.observe(self.history.document());
         let mut cmds: Vec<Command> = Vec::new();
-        let onto = match self.history.document().track(track) {
-            Some(t) if t.kind == TrackKind::Audio => track,
+        let onto = match track.and_then(|t| self.history.document().track(t)) {
+            Some(t) if t.kind == TrackKind::Audio => t.id,
             _ => {
                 let id = self.ids.track();
                 let name = path
@@ -1489,11 +1573,15 @@ impl Session {
                 id
             }
         };
-        let len = self.ticks(self.samples(at) + frames as u64) - at;
+        let clip = self.ids.clip();
+        let len = match own {
+            Some(own) => MusicalTime::from_beats(own.beats),
+            None => self.ticks(self.samples(at) + frames as u64) - at,
+        };
         cmds.push(
             ClipCommand::AddAudio {
                 track: onto,
-                clip: self.ids.clip(),
+                clip,
                 source,
                 start: at,
                 len,
@@ -1501,7 +1589,12 @@ impl Session {
             }
             .into(),
         );
-        Ok(self.edit_all(cmds))
+        if let Some(stretch) = own.map(|o| o.bpm / song).filter(|s| (s - 1.0).abs() > 1e-6) {
+            let (track, algo) = (onto, applause_stretch::StretchAlgo::Spectral);
+            cmds.push(ClipCommand::SetAudioStretchAlgo { track, clip, algo }.into());
+            cmds.push(ClipCommand::SetAudioWarp { track, clip, stretch, pitch_semitones: 0.0 }.into());
+        }
+        Ok(Brought { cmds, len, own: own.map(|o| o.bpm) })
     }
 
     /// What a slot sounds like right now, as a patch to keep: the parameters
@@ -1824,7 +1917,8 @@ impl Session {
     pub fn end(&self) -> MusicalTime {
         let doc = self.history.document();
         let mut end = MusicalTime::ZERO;
-        for track in doc.strips() {
+        // What the song is compared with is not the song.
+        for track in doc.strips().filter(|t| t.in_song()) {
             for clip in &track.clips {
                 end = end.max(clip.start + clip.len);
             }
@@ -1943,9 +2037,25 @@ impl Session {
         // Closed first, all of them, so a port is never connected twice.
         self.midi = None;
         self.typed = None;
-        let (ports, failed) = crate::audio::MidiPorts::open(&self.cell, names);
+        let (ports, failed) = crate::audio::MidiPorts::open(&self.cell, names, &mut self.readers);
         self.midi = ports;
         failed
+    }
+
+    /// Have what comes from the open port `name` read as from a keyboard that bends every
+    /// note by itself ([`applause_midi::mpe`]), or only if it says that it is one.
+    pub fn tell_mpe(&mut self, name: &str, told: bool) {
+        if let Some(reader) = self.readers.get(name) {
+            reader.lock().unwrap_or_else(|e| e.into_inner()).tell(told);
+        }
+    }
+
+    /// Whether the keyboard on the port `name` has said that it is such a one.
+    pub fn says_mpe(&self, name: &str) -> bool {
+        let says = |r: &std::sync::Arc<std::sync::Mutex<applause_midi::mpe::Reader>>| {
+            r.lock().unwrap_or_else(|e| e.into_inner()).says()
+        };
+        self.readers.get(name).is_some_and(says)
     }
 
     /// Close every MIDI port. Every sounding voice is released — see
@@ -2181,6 +2291,17 @@ impl Session {
         self.shared.take_input_peak(NodeId(track.get()))
     }
 
+    /// Hold no more than this many samples of recordings in memory, and have the longest on the
+    /// disk from there on. It begins at half a gigabyte of them.
+    pub fn hold_at_most(&mut self, samples: usize) {
+        self.sources.enough = samples;
+    }
+
+    /// How many samples of recordings are held in memory.
+    pub fn holding(&self) -> usize {
+        self.sources.holding()
+    }
+
     /// Where the audio thread has actually got to, in samples.
     ///
     /// Not the same as `transient().playhead`, which is the *model's* — that
@@ -2358,6 +2479,11 @@ impl Session {
         if self.sources.tend_warps(self.history.document()) {
             self.publish();
         }
+        // The disk has enough to do while something is recorded onto it.
+        if !(self.transient.recording && self.transient.playing) && self.sources.tend_long(&self.takes_dir) {
+            self.publish();
+        }
+        self.reader.follow(self.engine_playhead());
         self.tend_preview();
         self.tend_song_preview();
         let mut events = self.absorb_takes();
@@ -2758,7 +2884,17 @@ impl Session {
             let pressed = (p.pressed.iter()).map(|&(frame, value)| {
                 (self.ticks(take.start + p.start + frame) - at, value)
             });
+            let line = |said: &[(u64, f32)], near: f32| {
+                let drawn = notes::drawn(said, self.cfg.sample_rate, near).into_iter();
+                let mut points: Vec<ExprPoint> = drawn
+                    .map(|(frame, v)| ExprPoint::new(self.ticks(take.start + p.start + frame) - at, v))
+                    .collect();
+                points.dedup_by_key(|p| p.at);
+                points
+            };
             let own = Expression {
+                pitch: line(&p.bent, 0.04),
+                modulation: line(&p.slid, 0.015),
                 channel: p.channel,
                 release: p.release,
                 pressure: notes::pressing(pressed),
@@ -3124,6 +3260,7 @@ impl Session {
 
         // One that is to run at another rate is made again, with what it has in
         // it, as one is that is to run somewhere else.
+        self.plugins.hear_apart(self.history.document());
         for id in self.plugins.misfits(self.history.document()) {
             self.capture_state(id);
             if self.plugins.gui_visible(id) {
@@ -3176,6 +3313,7 @@ impl Session {
             .map(|n| (n.id, n.delay_capacity))
             .collect();
 
+        self.reader.plays(&program, f64::from(self.cfg.sample_rate));
         // Before it is played, or the first thing said would go nowhere.
         self.outside.follow(sounding(&self.filing, &self.history), &self.cell);
 
@@ -3242,6 +3380,9 @@ impl Session {
                 mono: self.prefs.monitor_mono,
                 dim: self.prefs.monitor_dim,
                 cut: self.prefs.monitor_mute,
+                reference: self.prefs.monitor_reference
+                    && self.history.document().tracks.iter().any(|t| t.reference),
+                click_in_phones: self.prefs.click_in_phones,
             },
             metronome: self.prefs.metronome,
             metronome_db: self.prefs.metronome_db,
@@ -3672,9 +3813,12 @@ fn stem_name(index: usize, name: &str) -> String {
 
 /// The preferences the program carries — the ones a change to has to be
 /// recompiled to be heard.
-fn heard(p: &SessionPrefs) -> ([bool; 5], f32) {
+fn heard(p: &SessionPrefs) -> ([bool; 7], f32) {
     let layers = p.passes == Passes::Layers;
-    ([p.metronome, p.monitor_mono, p.monitor_dim, p.monitor_mute, layers], p.metronome_db)
+    let monitor = [p.monitor_mono, p.monitor_dim, p.monitor_mute, p.monitor_reference];
+    let [mono, dim, mute, reference] = monitor;
+    let click = p.click_in_phones;
+    ([p.metronome, mono, dim, mute, reference, click, layers], p.metronome_db)
 }
 
 #[cfg(test)]

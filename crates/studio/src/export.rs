@@ -11,7 +11,7 @@ use egui::{Color32, RichText, Ui};
 use serde::{Deserialize, Serialize};
 
 use applause_model::document::Document;
-use applause_session::{Export, Exported, HowLoud, Progress, SoundFormat, CEILING};
+use applause_session::{About, Export, Exported, HowLoud, Progress, SoundFormat, CEILING};
 use applause_time::MusicalTime;
 
 use crate::theme;
@@ -32,6 +32,7 @@ pub enum Kind {
     #[default]
     Wav,
     Flac,
+    Mp3,
     Opus,
 }
 
@@ -87,40 +88,49 @@ impl Loud {
 }
 
 /// What was chosen last, kept with this machine's settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Choice {
     pub each_track: bool,
+    /// The mix, cut where the sections of the song begin. Not where there are none.
+    pub each_section: bool,
     pub kind: Kind,
     /// Of a WAV: 16, 24, or 32 for float. A FLAC has one of the first two.
     pub bits: u32,
-    /// Of an Opus, thousands of bits a second.
+    /// Of an MP3 or an Opus, thousands of bits a second.
     pub kbps: u32,
     /// `None` is the project's own.
     pub rate: Option<u32>,
     pub loud: Loud,
     pub ring_out: bool,
+    /// Who the songs are by and the record they are on, which are seldom another the next
+    /// time.
+    pub artist: String,
+    pub album: String,
 }
 
 impl Default for Choice {
     fn default() -> Self {
         Self {
             each_track: false,
+            each_section: false,
             kind: Kind::Wav,
             bits: 24,
             kbps: 160,
             rate: None,
             loud: Loud::AsItIs,
             ring_out: true,
+            artist: String::new(),
+            album: String::new(),
         }
     }
 }
 
 impl Choice {
-    /// The kind there will be: a file from each track is not an Opus.
+    /// The kind there will be: a file from each track is not one of those that lose something.
     fn kind_now(&self) -> Kind {
         match self.kind {
-            Kind::Opus if self.each_track => Kind::Flac,
+            Kind::Mp3 | Kind::Opus if self.each_track => Kind::Flac,
             k => k,
         }
     }
@@ -132,9 +142,31 @@ impl Choice {
             (Kind::Wav, _) => SoundFormat::Wav24,
             (Kind::Flac, 16) => SoundFormat::Flac16,
             (Kind::Flac, _) => SoundFormat::Flac24,
-            (Kind::Opus, _) => SoundFormat::Opus(self.kbps),
+            (Kind::Mp3, _) => SoundFormat::Mp3(nearest(MP3, self.kbps)),
+            (Kind::Opus, _) => SoundFormat::Opus(nearest(OPUS, self.kbps)),
         }
     }
+}
+
+/// How large there are to choose from, and what each is good for.
+type Sizes = [(u32, &'static str); 3];
+
+const MP3: Sizes = [
+    (128, "Small, for a first listen"),
+    (192, "Good for listening"),
+    (320, "As good as an MP3 gets"),
+];
+
+const OPUS: Sizes = [
+    (96, "Small. Good for speech and for a first listen"),
+    (160, "Hard to tell from the original"),
+    (256, "As good as it gets"),
+];
+
+/// What was chosen for one is not always to be had for the other.
+fn nearest(sizes: Sizes, kbps: u32) -> u32 {
+    let sizes = sizes.map(|s| s.0);
+    sizes.into_iter().min_by_key(|s| s.abs_diff(kbps)).unwrap_or(kbps)
 }
 
 /// What the window reads.
@@ -146,6 +178,10 @@ pub struct Live<'a> {
     /// The rate of the project's sound.
     pub rate: u32,
     pub progress: Option<Progress>,
+    /// What the project is called, which is what the song is unless somebody says.
+    pub name: &'a str,
+    /// Which of the open ones it is.
+    pub project: &'a str,
 }
 
 /// What was pressed in it.
@@ -163,6 +199,10 @@ pub enum Asked {
 pub struct Window {
     pub open: bool,
     pub part: Part,
+    /// What the song is called, where it is not as the project is.
+    pub title: Option<String>,
+    /// The project that was said of.
+    pub titled: String,
     /// What came of the last one, while the window is open.
     pub came: Option<Result<Exported, String>>,
 }
@@ -181,6 +221,9 @@ impl Window {
     }
 
     pub fn show(&mut self, ui: &Ui, live: &Live<'_>, choice: &mut Choice) -> Asked {
+        if self.titled != live.project {
+            (self.titled, self.title) = (live.project.into(), None);
+        }
         if let Some(progress) = live.progress {
             return under_way(ui, progress);
         }
@@ -216,30 +259,60 @@ impl Window {
         .filter(|(from, until)| until > from)
     }
 
+    /// The sections of the song there are in the part of it that is chosen, each with where it
+    /// begins there.
+    fn sections(&self, live: &Live<'_>) -> Vec<(String, MusicalTime)> {
+        let Some((from, until)) = self.stretch(live, self.part) else {
+            return Vec::new();
+        };
+        let all = applause_edit::ops::sections::sections(live.doc).into_iter();
+        let within = all.filter(|s| s.start < until && s.end > from);
+        let named = within.map(|s| match s.marker {
+            Some(_) => (s.name, s.start.max(from)),
+            None => ("Beginning".into(), s.start.max(from)),
+        });
+        named.collect()
+    }
+
     fn body(&mut self, ui: &mut Ui, live: &Live<'_>, choice: &mut Choice) -> Asked {
         // What was chosen can go away while the window is open.
         if self.stretch(live, self.part).is_none() {
             self.part = Part::Song;
         }
-        let before = (*choice, self.part);
+        let before = (choice.clone(), self.part, self.title.clone());
         ui.spacing_mut().item_spacing.y = 8.0;
 
         row(ui, "What", |ui| {
+            let some = self.sections(live).len() > 1;
+            // Which of them: tracks, sections.
+            let was = (choice.each_track, choice.each_section && !choice.each_track && some);
+            let mut now = was;
             pick(
                 ui,
-                &mut choice.each_track,
-                false,
+                &mut now,
+                (false, false),
                 "The mix",
                 "One file, as you hear it",
             );
             pick(
                 ui,
-                &mut choice.each_track,
-                true,
+                &mut now,
+                (true, false),
                 "A file from each track",
                 "Every track and bus by itself, after its fader and effects and without the \
                  master's. Together they are the mix, for going on with in another program",
             );
+            ui.add_enabled_ui(some, |ui| {
+                ui.selectable_value(&mut now, (false, true), "A file from each section")
+                    .on_hover_text(
+                        "The mix, cut where the sections of the song begin: the songs of a \
+                         record, say. Played in a row they have no gap between them",
+                    )
+                    .on_disabled_hover_text("There is only one section there: each begins at a marker");
+            });
+            if now != was {
+                (choice.each_track, choice.each_section) = now;
+            }
         });
         row(ui, "Part", |ui| {
             for (part, name, none) in [
@@ -286,10 +359,18 @@ impl Window {
                 pick(
                     ui,
                     kind,
+                    Kind::Mp3,
+                    "MP3",
+                    "Small, and played by everything there is. Something is lost, though \
+                     little of it can be heard",
+                );
+                pick(
+                    ui,
+                    kind,
                     Kind::Opus,
                     "Opus",
-                    "Small, for sending and for the web. Something is lost, though little \
-                     of it can be heard",
+                    "Small, for the web. Better than an MP3 of the same size, and not played \
+                     by everything",
                 );
             });
             // What is not to be had for now is not forgotten.
@@ -298,13 +379,15 @@ impl Window {
             }
         });
         match choice.kind_now() {
-            Kind::Opus => row(ui, "Quality", |ui| {
-                for (kbps, tip) in [
-                    (96, "Small. Good for speech and for a first listen"),
-                    (160, "Hard to tell from the original"),
-                    (256, "As good as it gets"),
-                ] {
-                    pick(ui, &mut choice.kbps, kbps, &format!("{kbps} kbit/s"), tip);
+            kind @ (Kind::Mp3 | Kind::Opus) => row(ui, "Quality", |ui| {
+                let sizes = if kind == Kind::Mp3 { MP3 } else { OPUS };
+                let was = nearest(sizes, choice.kbps);
+                let mut now = was;
+                for (kbps, tip) in sizes {
+                    pick(ui, &mut now, kbps, &format!("{kbps} kbit/s"), tip);
+                }
+                if now != was {
+                    choice.kbps = now;
                 }
             }),
             kind => row(ui, "Depth", |ui| {
@@ -347,13 +430,28 @@ impl Window {
                     ui.label(RichText::new("48 kHz, as every Opus").color(theme::text_dim()));
                 }
                 _ => {
-                    let own = format!("{} kHz, the project's", khz(live.rate));
-                    pick(ui, &mut choice.rate, None, &own, "Nothing is resampled");
+                    let format = choice.format();
+                    let there = |rate: u32| format.rate(rate) == rate;
+                    let mut now = choice.rate.filter(|r| there(*r));
+                    let was = now;
+                    let own = match there(live.rate) {
+                        true => format!("{} kHz, the project's", khz(live.rate)),
+                        false => format!("{} kHz", khz(format.rate(live.rate))),
+                    };
+                    let tip = match there(live.rate) {
+                        true => "Nothing is resampled",
+                        false => "The nearest to the project's that there is",
+                    };
+                    let own_rate = format.rate(live.rate);
+                    pick(ui, &mut now, None, &own, tip);
                     for rate in [44_100, 48_000, 96_000] {
-                        if rate != live.rate {
+                        if rate != own_rate && there(rate) {
                             let name = format!("{} kHz", khz(rate));
-                            pick(ui, &mut choice.rate, Some(rate), &name, "");
+                            pick(ui, &mut now, Some(rate), &name, "");
                         }
+                    }
+                    if now != was {
+                        choice.rate = now;
                     }
                 }
             });
@@ -394,13 +492,36 @@ impl Window {
             });
         });
         ui.separator();
+        let mut cuts = match choice.each_section && !choice.each_track {
+            true => self.sections(live),
+            false => Vec::new(),
+        };
+        if cuts.len() == 1 {
+            cuts.clear();
+        }
+        let several = choice.each_track || !cuts.is_empty();
+        ui.add_enabled_ui(!several, |ui| match several {
+            false => {
+                let mut title = self.title.clone().unwrap_or_else(|| live.name.into());
+                if say(ui, "Title", &mut title) {
+                    self.title = (title != live.name).then_some(title);
+                }
+            }
+            true => {
+                let of = if choice.each_track { "track" } else { "section" };
+                say(ui, "Title", &mut format!("the name of each {of}"));
+            }
+        });
+        say(ui, "Artist", &mut choice.artist);
+        say(ui, "Album", &mut choice.album);
+        ui.separator();
 
-        if before != (*choice, self.part) {
+        if before != (choice.clone(), self.part, self.title.clone()) {
             self.came = None;
         }
         let stretch = self.stretch(live, self.part);
         if let Some(came) = &self.came {
-            report(ui, came, *choice);
+            report(ui, came, choice);
         } else if let Some((from, until)) = stretch {
             let tempo = &live.doc.tempo;
             let at = |t| tempo.ticks_to_samples(t, live.rate) as f64 / f64::from(live.rate);
@@ -409,16 +530,12 @@ impl Window {
                 .rate
                 .filter(|_| !choice.each_track)
                 .unwrap_or(live.rate);
-            let files = if choice.each_track {
-                live.doc.tracks.len()
-            } else {
-                1
-            };
-            let bytes = seconds * choice.format().bits_a_second(rate) / 8.0 * files as f64;
-            let many = if choice.each_track {
-                format!("{files} files, ")
-            } else {
-                String::new()
+            let rate = choice.format().rate(rate);
+            let tracks = if choice.each_track { live.doc.tracks.len() } else { 1 };
+            let bytes = seconds * choice.format().bits_a_second(rate) / 8.0 * tracks as f64;
+            let many = match several {
+                true => format!("{} files, ", tracks.max(cuts.len())),
+                false => String::new(),
             };
             let said = format!("{} long, {many}about {}", clock(seconds), size(bytes));
             ui.label(RichText::new(said).color(theme::text_dim()));
@@ -444,6 +561,7 @@ impl Window {
                         until,
                         to: Default::default(),
                         each_track: choice.each_track,
+                        sections: cuts.clone(),
                         format: choice.format(),
                         rate: choice.rate.filter(|_| !choice.each_track),
                         level: match choice.each_track {
@@ -451,6 +569,11 @@ impl Window {
                             false => choice.loud.how(),
                         },
                         ring_out: choice.ring_out && self.part == Part::Song,
+                        about: About {
+                            title: self.title.clone().unwrap_or_else(|| live.name.into()),
+                            artist: choice.artist.clone(),
+                            album: choice.album.clone(),
+                        },
                     });
                 }
             }
@@ -489,7 +612,7 @@ fn under_way(ui: &Ui, progress: Progress) -> Asked {
     asked
 }
 
-fn report(ui: &mut Ui, came: &Result<Exported, String>, choice: Choice) {
+fn report(ui: &mut Ui, came: &Result<Exported, String>, choice: &Choice) {
     let made = match came {
         Ok(made) => made,
         Err(why) => {
@@ -528,6 +651,19 @@ fn report(ui: &mut Ui, came: &Result<Exported, String>, choice: Choice) {
     } else if peak > 0.0 && choice.format() != SoundFormat::WavFloat {
         warn(ui, "It went over full scale and is cut off there. Turn the master down, or choose a loudness.");
     }
+}
+
+/// A name, and room to write what it is after it. Whether something was written.
+fn say(ui: &mut Ui, name: &str, what: &mut String) -> bool {
+    let said = ui.horizontal(|ui| {
+        let from = ui.cursor().left();
+        let label = ui.label(RichText::new(name).color(theme::text_dim()));
+        let gap = ui.spacing().item_spacing.x;
+        ui.add_space((from + 70.0 + gap - ui.cursor().left()).max(0.0));
+        let field = egui::TextEdit::singleline(what).desired_width(250.0);
+        ui.add(field).labelled_by(label.id).changed()
+    });
+    said.inner
 }
 
 /// A name, and what there is to choose after it.

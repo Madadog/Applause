@@ -356,3 +356,84 @@ fn it_stops_when_the_machine_goes_to_another_project() {
     assert_eq!(s.previewing(), None);
     assert_eq!(other.previewing(), None);
 }
+
+/// Two bars of a click on each beat, the first of each bar louder, at 100.
+fn clicks(path: &Path) -> PathBuf {
+    let beat = RATE as usize * 60 / 100;
+    let click = |i: usize| {
+        let (n, into) = (i / beat, i % beat);
+        let loud = if n % 4 == 0 { 0.8 } else { 0.4 };
+        loud * (-(into as f32) / 300.0).exp() * (into as f32 * 0.2).cos()
+    };
+    let s: Vec<f32> = (0..8 * beat).map(click).collect();
+    applause_audio_file::write_stereo(path, &s, &s, RATE).unwrap();
+    path.to_path_buf()
+}
+
+/// Where the louder clicks of `out` are.
+fn downbeats(out: &[f32]) -> Vec<usize> {
+    let mut all: Vec<usize> = Vec::new();
+    for (i, x) in out.iter().enumerate() {
+        if x.abs() > 0.5 && all.last().is_none_or(|l| i - l > 20_000) {
+            all.push(i);
+        }
+    }
+    all
+}
+
+#[test]
+fn a_sample_loop_goes_round_at_the_songs_tempo_and_on_its_bars() {
+    let dir = scratch();
+    let path = clicks(&dir.path().join("Loop 100bpm.wav"));
+    let mut s = session();
+    let fitted = |start| Preview { fit: true, start, ..Preview::of(Sound::Audio(path.clone())) };
+    // Stopped, it begins at once. At 120 a bar is 96,000 samples.
+    s.preview(fitted(Start::Bar));
+    s.settle_preview();
+    let out = run(&mut s, 96_000 * 5);
+    let on = downbeats(&out);
+    assert_eq!(on.len(), 5, "{on:?}");
+    for (k, at) in on.iter().enumerate() {
+        assert!(at.abs_diff(96_000 * k) < 150, "{on:?}");
+    }
+    let now = s.previewing().unwrap();
+    assert_eq!((now.stage, now.own_tempo), (Stage::Playing, Some(100.0)));
+    assert!((now.position - 0.5).abs() < 0.01, "{}", now.position);
+    s.stop_preview();
+    run(&mut s, 8_192);
+    // With the song it keeps to the song's bars, where that jumps too.
+    s.transport(TransientCommand::Play);
+    run(&mut s, 30_000);
+    s.preview(fitted(Start::Bar));
+    s.settle_preview();
+    run(&mut s, 150_000);
+    s.transport(TransientCommand::Locate { at: MusicalTime::BEAT * 7 });
+    run(&mut s, 512);
+    let from = s.engine_playhead() as usize;
+    let on = downbeats(&run(&mut s, 250_000));
+    assert!(on.len() >= 2, "{on:?}");
+    for at in on.iter().skip(1) {
+        let off = (from + at) % 96_000;
+        assert!(off.min(96_000 - off) < 150, "{off}");
+    }
+}
+
+#[test]
+fn a_sample_loop_is_dropped_as_it_was_heard() {
+    let dir = scratch();
+    let path = clicks(&dir.path().join("Loop 100bpm.wav"));
+    let hit = tone(&dir.path().join("hit.wav"), RATE, 0.3, 0.5);
+    let mut s = session();
+    let (_, own) = s.import_audio_at(TrackId(1), &path, MusicalTime::ZERO, true).unwrap();
+    assert_eq!(own, Some(100.0));
+    let clip = s.document().tracks[1].audio_clips[0].clone();
+    assert_eq!(clip.len, MusicalTime::BEAT * 8);
+    assert!((clip.stretch - 100.0 / 120.0).abs() < 1e-9 && clip.pitch_semitones == 0.0);
+    let on = downbeats(&s.bounce(MusicalTime::ZERO, MusicalTime::BEAT * 8).0);
+    assert!(on.len() == 2 && on[0] < 150 && on[1].abs_diff(96_000) < 150, "{on:?}");
+    // One step to undo, and what is no loop is as long as it is.
+    s.undo();
+    assert_eq!(s.document().tracks.len(), 1);
+    let (_, own) = s.import_audio_at(TrackId(1), &hit, MusicalTime::ZERO, true).unwrap();
+    assert!(own.is_none() && s.document().tracks[1].audio_clips[0].stretch == 1.0);
+}

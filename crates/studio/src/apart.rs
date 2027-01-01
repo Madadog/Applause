@@ -17,7 +17,7 @@ use applause_edit::Selection;
 use applause_model::ids::{ProcessorId, TrackId};
 use applause_model::plugin::{PluginInstance, PluginRef, PluginSlot};
 use applause_session::apart::{hosted, Apart, Trouble};
-use applause_session::Session;
+use applause_session::{Offers, Session};
 
 use crate::intent::Intent;
 use crate::theme;
@@ -30,6 +30,8 @@ pub struct Marks {
     troubles: Vec<Trouble>,
     every: bool,
     chosen: Vec<PluginRef>,
+    /// The outputs instruments from elsewhere have besides their first.
+    pub offers: Offers,
 }
 
 impl Marks {
@@ -38,6 +40,7 @@ impl Marks {
             troubles: session.troubles(),
             every: session.apart().every(),
             chosen: session.apart().chosen().to_vec(),
+            offers: session.offers().clone(),
         }
     }
 

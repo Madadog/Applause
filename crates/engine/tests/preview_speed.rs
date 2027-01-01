@@ -82,6 +82,7 @@ fn nothing_previewing_costs_nothing_and_something_costs_a_little() {
 
         let long = Source::mono(vec![0.1; BLOCK * BLOCKS * 2]);
         let body = PreviewBody::Audio {
+            looped: false,
             source: long,
             start: None,
         };

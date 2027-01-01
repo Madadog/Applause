@@ -39,7 +39,9 @@ pub mod borrowed;
 pub mod chorus;
 pub mod controls;
 pub mod convolution;
+pub mod deesser;
 pub mod delay;
+pub mod denoise;
 pub mod desk;
 pub mod drums;
 pub mod dynamics;
@@ -442,6 +444,16 @@ fn face(id: BuiltinId) -> Face {
             draw: transient::show,
             head: transient::HEAD,
         },
+        BuiltinId::NoiseRemover => Face {
+            width: denoise::WIDTH,
+            draw: denoise::show,
+            head: denoise::HEAD,
+        },
+        BuiltinId::DeEsser => Face {
+            width: deesser::WIDTH,
+            draw: deesser::show,
+            head: deesser::HEAD,
+        },
         BuiltinId::Convolution => Face {
             width: convolution::WIDTH,
             draw: convolution::show,
@@ -538,6 +550,8 @@ pub fn accent(id: BuiltinId) -> Color32 {
         BuiltinId::Vocoder => 7,
         BuiltinId::Machinery => 1,
         BuiltinId::External => 2,
+        BuiltinId::DeEsser => 2,
+        BuiltinId::NoiseRemover => 4,
         BuiltinId::Shaper(s) => {
             use applause_model::plugin::ShaperId as S;
             match s {

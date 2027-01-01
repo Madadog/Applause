@@ -351,6 +351,8 @@ pub struct More {
     pub grid: Option<crate::grids::Shown>,
     /// A reshaping panel a verb asked this roll to open.
     pub ask: Option<shape::Kind>,
+    /// The groove that was copied, for the panel that puts it on.
+    pub groove: Option<applause_edit::ops::groove::Groove>,
     /// Step entry is on: the letters are a piano. Shown on the strip.
     pub typing: bool,
     /// A roll under another in a stack: the tools and their options are on

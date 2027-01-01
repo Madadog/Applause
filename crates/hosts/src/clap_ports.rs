@@ -3,8 +3,9 @@
 //! `clap_process` carries an array of ports each way, and a plugin reads it by
 //! its own count, not by ours: told of fewer ports than it declared, it reads
 //! past the end of the array. So all of them are there, each as wide as it said.
-//! An instrument here is one stereo output, so whatever comes out of the others
-//! is dropped, and an input nothing is wired to is silent.
+//! The first output is the one a track has. What comes out of the others is heard where a
+//! track of its own asks for it and is dropped where none does, and an input nothing is
+//! wired to is silent.
 
 use applause_plugin::MAX_BLOCK;
 use clack_host::prelude::*;
@@ -68,10 +69,10 @@ impl Ports {
         }
     }
 
-    /// Port 0 as stereo. `false` if there is no such port, and nothing is done.
-    pub fn take(&mut self, l: &mut [f32], r: &mut [f32]) -> bool {
+    /// Port `k` as stereo. `false` if there is no such port, and nothing is done.
+    pub fn take(&mut self, k: usize, l: &mut [f32], r: &mut [f32]) -> bool {
         let n = l.len();
-        let (left, right) = match self.port(0) {
+        let (left, right) = match self.port(k) {
             [] => return false,
             [mono] => (&mono[..n], &mono[..n]),
             [left, right, ..] => (&left[..n], &right[..n]),
@@ -155,9 +156,9 @@ mod tests {
         ports.put(&[1.0; 4], &[0.0; 4]);
         assert_eq!(ports.port(0)[0][..4], [0.5; 4]);
         let (mut l, mut r) = ([9.0; 4], [9.0; 4]);
-        assert!(ports.take(&mut l, &mut r));
+        assert!(ports.take(0, &mut l, &mut r));
         assert_eq!((l, r), ([0.5; 4], [0.5; 4]));
-        assert!(!Ports::new(vec![], 4).take(&mut l, &mut r));
+        assert!(!Ports::new(vec![], 4).take(0, &mut l, &mut r));
     }
 
     #[test]
@@ -169,7 +170,7 @@ mod tests {
             ports.put(&l, &r);
             let _ = ports.inputs(256);
             let _ = ports.outputs(256);
-            ports.take(&mut l, &mut r);
+            ports.take(0, &mut l, &mut r);
         });
         assert_eq!(report.count, 0, "{report}");
     }

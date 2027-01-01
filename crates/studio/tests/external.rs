@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use applause_edit::ops::external::port;
 use applause_session::outside::{Out, Ports};
+use applause_session::surfaces::{Cable, Cables, Inbox};
 use applause_studio::theme::Theme;
 use applause_studio::{App, Intent};
 use egui::vec2;
@@ -95,4 +96,46 @@ fn a_drum_machine_is_sent_the_clock_from_the_device_dialog() {
     assert_eq!(h.state().settings.midi_clocks, ["TR-8S 30:0"]);
     press(&mut h, "TR-8S 30:0");
     assert!(h.state().session.midi_clocks().is_empty());
+}
+
+/// A mixer that is in no cable, and what it was told.
+struct Desk(Arc<Mutex<Vec<Vec<u8>>>>);
+
+struct Cord(Arc<Mutex<Vec<Vec<u8>>>>);
+
+impl Cable for Cord {
+    fn send(&mut self, message: &[u8]) {
+        self.0.lock().unwrap().push(message.to_vec());
+    }
+}
+
+impl Cables for Desk {
+    fn list(&self) -> Vec<String> {
+        vec!["X-Touch 32:0".into()]
+    }
+    fn plug(&self, _: &str, inbox: Inbox) -> Option<Box<dyn Cable>> {
+        // One push, as soon as it is plugged in.
+        inbox.lock().unwrap().extend([[0x90, 104, 127], [0xE0, 0, 0]]);
+        Some(Box::new(Cord(self.0.clone())))
+    }
+}
+
+#[test]
+fn a_mixer_is_ticked_in_the_device_dialog_and_goes_with_the_song() {
+    let (mut h, _) = studio(Theme::Dark);
+    let told = Arc::default();
+    h.state_mut().driver.surface.boxes.pretend(Box::new(Desk(Arc::clone(&told))));
+    h.state_mut().device.open = true;
+    h.state_mut().device.midi = vec!["X-Touch 32:0".into()];
+    h.run_steps(4);
+    // The one under "Mixer on", and not the one that is a keyboard.
+    let boxes: Vec<_> = h.query_all_by_label("X-Touch 32:0").collect();
+    assert_eq!(boxes.len(), 2);
+    boxes[1].click();
+    h.run_steps(4);
+    assert_eq!(h.state().settings.mixers, ["X-Touch 32:0"]);
+    assert_eq!(h.query_all_by_label("X-Touch 32:0").count(), 1, "no keyboard any more");
+    h.snapshot("mixer-in-the-device-dialog");
+    assert_eq!(h.state().session.document().tracks[0].gain_db, -100.0, "and it is heard");
+    assert!(told.lock().unwrap().iter().any(|m| m[0] == 0xF0), "and told");
 }

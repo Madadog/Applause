@@ -32,6 +32,7 @@ use std::sync::Arc;
 
 use applause_dsp::shelves::corner;
 use applause_dsp::{db_to_lin, pan_gains, LoudnessMeter, PanLaw};
+use applause_midi::mpe::lean;
 use applause_plugin::{Keys, NoteEvent, NoteExpr, Outs, PluginKind};
 use applause_rt::{CaptureBus, CaptureSink, TakeSource};
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -559,6 +560,8 @@ pub struct Engine {
     /// The monitor section's level — unity, dimmed or cut — ramped so a press
     /// does not click. Not a cell, for the master fader's reason.
     monitor_gain: Smoother,
+    /// How much of what is heard is the reference and not the mix.
+    reference: Smoother,
     /// The metronome's one voice, which rings on across block boundaries.
     click: ClickVoice,
     /// A count-in under way: the transport is held until it ends.
@@ -716,6 +719,7 @@ impl Engine {
                 ..Default::default()
             },
             monitor_gain: Smoother::new(1.0, GAIN_SMOOTH),
+            reference: Smoother::new(0.0, GAIN_SMOOTH),
             click: ClickVoice::default(),
             counting: None,
             held: None,
@@ -1327,38 +1331,40 @@ impl Engine {
                     .iter()
                     .find(|lane| lane.target == target && !lane.points.is_empty())
             };
+            let there = self.playhead.saturating_sub(u64::from(plan.arrival + plan.spent));
             let vca = plan.vca_db;
             let gain = match lane(AutoTarget::Gain) {
-                Some(l) => read(&l.points, self.playhead, &|db| {
+                Some(l) => read(&l.points, there, &|db| {
                     fader(db as f32 + vca)
                 }),
                 None => fader(plan.gain_db + vca),
             };
             let open = match lane(AutoTarget::Mute) {
-                Some(l) => read(&l.points, self.playhead, &unmuted),
+                Some(l) => read(&l.points, there, &unmuted),
                 None => 1.0,
             };
             cell.gain.snap(if plan.audible { gain * open } else { 0.0 });
             cell.open.snap(if plan.open { 1.0 } else { 0.0 });
             for (k, target) in SHELVES.into_iter().enumerate() {
                 cell.shelf_gains[k].snap(match lane(target) {
-                    Some(l) => read(&l.points, self.playhead, &shelf_gain),
+                    Some(l) => read(&l.points, there, &shelf_gain),
                     None => plan.shelves[k],
                 });
             }
             for (k, target) in CORNERS.into_iter().enumerate() {
                 let at = |hz: f64| corner(hz as f32, self.cfg.sample_rate);
                 cell.shelf_corners[k].snap(match lane(target) {
-                    Some(l) => read(&l.points, self.playhead, &at),
+                    Some(l) => read(&l.points, there, &at),
                     None => at(plan.shelves_hz[k] as f64),
                 });
             }
             cell.shelves.clear();
             cell.width.snap(match lane(AutoTarget::Width) {
-                Some(l) => read(&l.points, self.playhead, &|w| w as f32),
+                Some(l) => read(&l.points, there, &|w| w as f32),
                 None => plan.width,
             });
             cell.align.clear();
+            cell.lines.clear();
             cell.tap.fill(0.0);
             cell.said.fill(0.0);
         }
@@ -1623,7 +1629,8 @@ impl Engine {
     }
 
     /// Render into an interleaved device buffer (what a cpal callback hands
-    /// over). Channels beyond the first two are zeroed.
+    /// over). Channels beyond the first two have what goes straight to them
+    /// ([`Route::Outputs`]), and are silent otherwise.
     pub fn render_interleaved(&mut self, out: &mut [f32], channels: usize) {
         self.pump_control();
         if channels == 0 {
@@ -1641,8 +1648,9 @@ impl Engine {
                 if channels > 1 {
                     out[base + 1] = self.scratch.master_r[j];
                 }
-                for c in out[base..base + channels].iter_mut().skip(2) {
-                    *c = 0.0;
+                for (c, x) in out[base..base + channels].iter_mut().enumerate().skip(2) {
+                    let pair = self.scratch.pairs.get(c / 2 - 1);
+                    *x = pair.map_or(0.0, |sides| sides[c % 2][j]);
                 }
             }
             done += n;
@@ -1753,6 +1761,7 @@ impl Engine {
     pub fn flush_delays(&mut self) {
         for cell in self.cells.nodes.iter_mut().flatten() {
             cell.align.clear();
+            cell.lines.clear();
         }
     }
 
@@ -1801,6 +1810,7 @@ impl Engine {
     /// Shorten a chunk so it ends where a lane next has to move a plugin's
     /// parameter — see [`Program::control`]. Nothing moves while stopped.
     fn cap_to_control(&self, want: usize) -> usize {
+        let want = self.cap_to_begin(want);
         match self.playing {
             true => self.program.ends_at(self.playhead, want),
             false => want,
@@ -1839,6 +1849,17 @@ impl Engine {
         match self.counting {
             Some(c) => n.min((c.count.len().saturating_sub(c.elapsed) as usize).max(1)),
             None => n,
+        }
+    }
+
+    /// End a block where the beginning of the song comes out of something late
+    /// ([`Program::begins`]).
+    fn cap_to_begin(&self, n: usize) -> usize {
+        let begins = self.program.begins();
+        let next = begins.partition_point(|late| u64::from(*late) <= self.playhead);
+        match begins.get(next) {
+            Some(late) if self.playing => n.min((u64::from(*late) - self.playhead) as usize),
+            _ => n,
         }
     }
 
@@ -1922,8 +1943,10 @@ impl Engine {
             return false;
         }
         let playing = self.playing;
-        let at = self.playhead.saturating_sub(u64::from(program.master_arrival()));
+        let late = u64::from(program.master_arrival());
+        let at = self.playhead.saturating_sub(late);
         let ahead = if playing { at + GAIN_LAG } else { at };
+        let playing = playing && self.playhead >= late;
         let s = &mut self.scratch;
         let (aim, mute) = (&mut s.auto_gain[..n], &mut s.auto_mute[..n]);
         let (left, right) = (&mut s.auto_pl[..n], &mut s.auto_pr[..n]);
@@ -2012,6 +2035,11 @@ impl Engine {
         self.scratch.master_r[..n].fill(0.0);
         self.scratch.listen_l[..n].fill(0.0);
         self.scratch.listen_r[..n].fill(0.0);
+        self.scratch.reference_l[..n].fill(0.0);
+        self.scratch.reference_r[..n].fill(0.0);
+        for side in self.scratch.pairs.iter_mut().flatten() {
+            side[..n].fill(0.0);
+        }
         for cell in self.cells.nodes.iter_mut().flatten() {
             cell.l[..n].fill(0.0);
             cell.r[..n].fill(0.0);
@@ -2093,6 +2121,7 @@ impl Engine {
         // What the operator hears, after the meter that measures the
         // programme: the click, then the monitor section over all of it.
         if !self.offline {
+            self.refer(&program, n);
             self.render_click(&program, n);
             self.preview.mix(
                 &mut self.scratch.master_l[..n],
@@ -2211,6 +2240,11 @@ impl Engine {
             return;
         }
         let rate = self.cfg.sample_rate;
+        // The pairs that somebody has headphones on.
+        let phones = program.nodes().iter().fold(0u16, |all, node| match node.route {
+            Route::Outputs { pair, phones: true } => all | 1 << pair,
+            _ => all,
+        });
         let mut next = 0;
         for j in 0..n {
             while next < starts.len && starts.at[next].0 as usize == j {
@@ -2218,8 +2252,33 @@ impl Engine {
                 next += 1;
             }
             let s = self.click.next();
-            self.scratch.master_l[j] += s;
-            self.scratch.master_r[j] += s;
+            if phones == 0 || !program.monitor().click_in_phones {
+                self.scratch.master_l[j] += s;
+                self.scratch.master_r[j] += s;
+            }
+            for (pair, sides) in self.scratch.pairs.iter_mut().enumerate() {
+                if phones >> (pair + 1) & 1 == 1 {
+                    sides.iter_mut().for_each(|side| side[j] += s);
+                }
+            }
+        }
+    }
+
+    /// The reference in place of the mix, where that is asked for. One goes over into the
+    /// other quickly, and both go on all the time, so that it is the same bar of each.
+    fn refer(&mut self, program: &Program, n: usize) {
+        let target = f32::from(u8::from(program.monitor().reference));
+        if (self.reference.value() - target).abs() < 1e-5 {
+            self.reference.snap(target);
+        }
+        if target == 0.0 && self.reference.value() == 0.0 {
+            return;
+        }
+        let s = &mut self.scratch;
+        for j in 0..n {
+            let g = self.reference.next(target);
+            s.master_l[j] += (s.reference_l[j] - s.master_l[j]) * g;
+            s.master_r[j] += (s.reference_r[j] - s.master_r[j]) * g;
         }
     }
 
@@ -2346,6 +2405,9 @@ impl Engine {
             master_r,
             listen_l,
             listen_r,
+            reference_l,
+            reference_r,
+            pairs,
             input,
             in_frames,
             in_from,
@@ -2571,7 +2633,14 @@ impl Engine {
         // The fader chases its target (see `Smoother`), which leaves it
         // `GAIN_LAG` samples behind one that is moving; so the lane is read
         // that far ahead, and a ride lands where it was drawn.
-        let ahead = if playing { playhead + GAIN_LAG } else { playhead };
+        //
+        // What is here now was asked for as long ago as the chain is late, and a lane is
+        // about that and not about where the song is by now.
+        let late = u64::from(plan.arrival + plan.spent);
+        let there = playhead.saturating_sub(late);
+        let ahead = if playing { there + GAIN_LAG } else { there };
+        // Until the first of the song is here they stand where it begins.
+        let rolls = playing && playhead >= late;
         for lane in &plan.automation {
             if lane.points.is_empty() {
                 continue;
@@ -2580,51 +2649,51 @@ impl Engine {
                 AutoTarget::Gain => {
                     let vca = plan.vca_db;
                     let gain = |db: f64| fader(db as f32 + vca);
-                    gain_lane = match still(&lane.points, ahead, playing, n, gain) {
+                    gain_lane = match still(&lane.points, ahead, rolls, n, gain) {
                         Some(gain) => Lane::Still(gain, gain),
                         None => {
-                            fill(&lane.points, ahead, playing, &mut auto_gain[..n], gain);
+                            fill(&lane.points, ahead, rolls, &mut auto_gain[..n], gain);
                             Lane::Row
                         }
                     };
                 }
                 AutoTarget::Mute => {
                     mute_lane = true;
-                    fill(&lane.points, ahead, playing, &mut auto_mute[..n], unmuted);
+                    fill(&lane.points, ahead, rolls, &mut auto_mute[..n], unmuted);
                 }
                 AutoTarget::Pan => {
                     let sides = |pan: f64| pan_gains(pan as f32, pan_law);
-                    pan_lane = match still_pair(&lane.points, playhead, playing, n, sides) {
+                    pan_lane = match still_pair(&lane.points, there, rolls, n, sides) {
                         Some((l, r)) => Lane::Still(l, r),
                         None => {
                             let (l, r) = (&mut auto_pl[..n], &mut auto_pr[..n]);
-                            fill_pair(&lane.points, playhead, playing, l, r, sides);
+                            fill_pair(&lane.points, there, rolls, l, r, sides);
                             Lane::Row
                         }
                     };
                 }
                 AutoTarget::LowShelf => {
                     shelf_lanes[0] = true;
-                    fill(&lane.points, playhead, playing, &mut auto_low[..n], shelf_gain);
+                    fill(&lane.points, there, rolls, &mut auto_low[..n], shelf_gain);
                 }
                 AutoTarget::LowShelfHz => {
                     corner_lanes[0] = true;
-                    fill(&lane.points, playhead, playing, &mut auto_low_at[..n], corner_at);
+                    fill(&lane.points, there, rolls, &mut auto_low_at[..n], corner_at);
                 }
                 AutoTarget::HighShelfHz => {
                     corner_lanes[1] = true;
-                    fill(&lane.points, playhead, playing, &mut auto_high_at[..n], corner_at);
+                    fill(&lane.points, there, rolls, &mut auto_high_at[..n], corner_at);
                 }
                 AutoTarget::HighShelf => {
                     shelf_lanes[1] = true;
-                    fill(&lane.points, playhead, playing, &mut auto_high[..n], shelf_gain);
+                    fill(&lane.points, there, rolls, &mut auto_high[..n], shelf_gain);
                 }
                 AutoTarget::Width => {
                     let width = |w: f64| w as f32;
-                    width_lane = match still(&lane.points, playhead, playing, n, width) {
+                    width_lane = match still(&lane.points, there, rolls, n, width) {
                         Some(w) => Lane::Still(w, w),
                         None => {
-                            fill(&lane.points, playhead, playing, &mut auto_width[..n], width);
+                            fill(&lane.points, there, rolls, &mut auto_width[..n], width);
                             Lane::Row
                         }
                     };
@@ -2639,6 +2708,7 @@ impl Engine {
                         true => program.read_at(playhead),
                         false => playhead,
                     };
+                    let at = at.saturating_sub(program.procs()[proc as usize].moves_late());
                     let v = value_at(&lane.points, at).unwrap_or(0.0);
                     if let Some(pc) = procs[proc as usize].as_mut() {
                         pc.plugin.set_param(param, v as f32);
@@ -2877,6 +2947,7 @@ impl Engine {
                         true => program.read_at(playhead),
                         false => playhead,
                     };
+                    let at = at.saturating_sub(program.procs()[pi].moves_late());
                     value_at(&l.points, at).unwrap_or(0.0) >= 0.5
                 })
         };
@@ -2953,6 +3024,11 @@ impl Engine {
         let mut out_until = 0;
         for (at, step) in plan.steps.iter().enumerate() {
             let out = at < out_until;
+            if at == plan.hold.0 as usize {
+                let Some(cell) = nodes[i].as_mut() else { return };
+                let (l, r) = (&mut cell.l[..n], &mut cell.r[..n]);
+                cell.lines.hold.process(plan.hold.1 as usize, l, r);
+            }
             let k = match *step {
                 Step::Run { k } => k as usize,
                 Step::Apart { k, fork, end } => {
@@ -3035,8 +3111,17 @@ impl Engine {
             if let Some(src) = pplan.sidechain {
                 let listens = procs[pi].as_ref().is_some_and(|pc| pc.overheard.is_some());
                 if let Some(source) = nodes[src as usize].as_ref() {
-                    let heard = if listens { &source.said } else { &source.tap };
-                    detector[..n].copy_from_slice(&heard[..n]);
+                    let wait = pplan.key_wait as usize;
+                    match (wait, listens) {
+                        (0, true) => detector[..n].copy_from_slice(&source.said[..n]),
+                        (0, false) => detector[..n].copy_from_slice(&source.tap[..n]),
+                        (_, true) => source.lines.said.heard(wait, [&mut detector[..n]]),
+                        (_, false) => {
+                            let sides = [&mut src_l[..n], &mut src_r[..n]];
+                            source.lines.out.heard(wait, sides);
+                            middle(&mut detector[..n], &src_l[..n], &src_r[..n]);
+                        }
+                    }
                 } else {
                     detector[..n].fill(0.0);
                 }
@@ -3190,12 +3275,17 @@ impl Engine {
         if !plan.listeners.is_empty() {
             middle(&mut cell.said[..n], &cell.l[..n], &cell.r[..n]);
         }
+        cell.lines.said.feed(plan.lines.said, [&cell.said[..n]]);
 
         // Pre-fader sends tap here: post-FX, before the fader, so the send
         // level is independent of the channel fader. Gated on `audible`, which
         // is why that flag exists separately from a zero gain — a muted track
         // must not keep feeding the cue mix.
-        if plan.audible && plan.sends.iter().any(|s| s.pre) {
+        let pre = plan.audible && plan.sends.iter().any(|s| s.pre);
+        if !pre {
+            cell.lines.pre.clear();
+        }
+        if pre {
             send_l[..n].copy_from_slice(&cell.l[..n]);
             send_r[..n].copy_from_slice(&cell.r[..n]);
             if mute_lane {
@@ -3205,10 +3295,15 @@ impl Engine {
                     send_r[j] *= auto_mute[j];
                 }
             }
+            cell.lines.pre.feed(plan.lines.pre, [&send_l[..n], &send_r[..n]]);
             for (k, s) in plan.sends.iter().enumerate().filter(|(_, s)| s.pre) {
                 let at = Stage::Send(k as u32);
                 let level = send_level(plan, k, playhead, playing, &mut auto_send[..n]);
                 let gain = if level { auto_send[0] } else { s.gain };
+                if let (Some(cell), true) = (nodes[i].as_ref(), plan.lines.pre) {
+                    let sides = [&mut send_l[..n], &mut send_r[..n]];
+                    cell.lines.pre.heard(s.wait as usize, sides);
+                }
                 probes.take_at(&on, at, &send_l[..n], &send_r[..n], gain);
                 if let Some(dest) = nodes[s.dest as usize].as_mut() {
                     if level {
@@ -3341,6 +3436,8 @@ impl Engine {
         // whether a sidechain works.
         middle(&mut cell.tap[..n], &cell.l[..n], &cell.r[..n]);
 
+        cell.lines.out.feed(plan.lines.out, [&cell.l[..n], &cell.r[..n]]);
+
         // PDC: delay this branch so it arrives with its higher-latency
         // siblings. After the tap and the pre-fader sends.
         cell.align
@@ -3360,22 +3457,40 @@ impl Engine {
                 let at = Stage::Send(k as u32);
                 let level = send_level(plan, k, playhead, playing, &mut auto_send[..n]);
                 let gain = if level { auto_send[0] } else { s.gain };
-                probes.take_at(&on, at, &send_l[..n], &send_r[..n], gain);
+                // Where it goes is as late as where the node goes, or it waits by itself.
+                let (from_l, from_r) = match (nodes[i].as_ref(), plan.lines.out) {
+                    (Some(cell), true) => {
+                        let sides = [&mut src_l[..n], &mut src_r[..n]];
+                        cell.lines.out.heard(s.wait as usize, sides);
+                        (&*src_l, &*src_r)
+                    }
+                    _ => (&*send_l, &*send_r),
+                };
+                probes.take_at(&on, at, &from_l[..n], &from_r[..n], gain);
                 if let Some(dest) = nodes[s.dest as usize].as_mut() {
                     if level {
                         for j in 0..n {
-                            dest.l[j] += send_l[j] * auto_send[j];
-                            dest.r[j] += send_r[j] * auto_send[j];
+                            dest.l[j] += from_l[j] * auto_send[j];
+                            dest.r[j] += from_r[j] * auto_send[j];
                         }
                     } else {
-                        add_by(&mut dest.l[..n], &send_l[..n], s.gain);
-                        add_by(&mut dest.r[..n], &send_r[..n], s.gain);
+                        add_by(&mut dest.l[..n], &from_l[..n], s.gain);
+                        add_by(&mut dest.r[..n], &from_r[..n], s.gain);
                     }
                 }
             }
         }
         match plan.route {
             Route::None => {}
+            Route::Reference => {
+                add(&mut reference_l[..n], &send_l[..n]);
+                add(&mut reference_r[..n], &send_r[..n]);
+            }
+            Route::Outputs { pair, .. } => {
+                let [l, r] = &mut pairs[usize::from(pair) - 1];
+                add(&mut l[..n], &send_l[..n]);
+                add(&mut r[..n], &send_r[..n]);
+            }
             Route::Master => {
                 add(&mut master_l[..n], &send_l[..n]);
                 add(&mut master_r[..n], &send_r[..n]);
@@ -3979,7 +4094,9 @@ fn send_level(
     let Some(lane) = lane else {
         return false;
     };
-    fill(&lane.points, playhead, playing, out, |db| {
+    let late = u64::from(plan.arrival + plan.spent + plan.sends[k].wait);
+    let (at, rolls) = (playhead.saturating_sub(late), playing && playhead >= late);
+    fill(&lane.points, at, rolls, out, |db| {
         if db <= SEND_FLOOR_DB {
             0.0
         } else {
@@ -4170,6 +4287,15 @@ pub fn lift_of(m: &applause_midi::RawMidi) -> Option<NoteEvent> {
 fn decode(m: &applause_midi::RawMidi) -> Option<NoteEvent> {
     if m.len == 0 {
         return None;
+    }
+    // What a finger does to its own note. See [`applause_midi::mpe`].
+    if let Some((pitch, value)) = lean::is_bent(m) {
+        let which = NoteExpr::Tuning;
+        return Some(NoteEvent::Expression { frame: 0, pitch, which, value });
+    }
+    if let Some((pitch, by)) = lean::is_slid(m) {
+        let (which, value) = (NoteExpr::Modulation, by as f32 / 127.0);
+        return Some(NoteEvent::Expression { frame: 0, pitch, which, value });
     }
     let (d1, d2) = (m.data[1] & 0x7f, m.data[2] & 0x7f);
     let channel = m.data[0] & 0x0F;

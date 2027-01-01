@@ -15,6 +15,7 @@ use applause_model::clip::ClipCommand;
 use applause_model::harmony::HarmonyCommand;
 use applause_model::movers::MoverCommand;
 use applause_model::tuning::TuningCommand;
+use applause_model::words::WordsCommand;
 use applause_model::learn::LearnCommand;
 use applause_model::looper::LoopCommand;
 use applause_model::marker::MarkerCommand;
@@ -52,6 +53,8 @@ fn track_ids() {
         "track.set-mute",
         "track.set-solo",
         "track.set-solo-isolate",
+        "track.set-reference",
+        "track.set-outputs",
         "track.set-arm",
         "track.assign-vca",
         "track.clear-vca",
@@ -76,6 +79,8 @@ fn routing_ids() {
         "routing.delete-scene",
         "routing.rename-scene",
         "routing.recall-scene",
+        "routing.swap-mix",
+        "routing.drop-other-mix",
     ]);
 }
 
@@ -116,6 +121,7 @@ fn clip_ids() {
         "clip.set-audio-stretch-algo",
         "clip.set-audio-resampling",
         "clip.set-audio-timing",
+        "clip.set-audio-levels",
         "clip.set-resampling",
     ]);
 }
@@ -215,6 +221,8 @@ fn prefs_ids() {
         "prefs.set-count-in",
         "prefs.set-monitor-mono",
         "prefs.set-monitor-dim",
+        "prefs.set-monitor-reference",
+        "prefs.set-click-in-phones",
         "prefs.set-monitor-mute",
         "prefs.set-snap",
         "prefs.set-snap-on",
@@ -287,7 +295,8 @@ fn the_document_registry_is_exactly_the_document_domains() {
         + TuningCommand::all().len()
         + LoopCommand::all().len()
         + VersionCommand::all().len()
-        + MoverCommand::all().len();
+        + MoverCommand::all().len()
+        + WordsCommand::all().len();
     assert_eq!(registry().len(), expected);
 }
 
@@ -307,6 +316,11 @@ fn every_command_has_a_title_and_a_domain_prefixed_id() {
 #[test]
 fn tuning_ids() {
     check_ids::<TuningCommand>(&["tuning.set"]);
+}
+
+#[test]
+fn words_ids() {
+    check_ids::<WordsCommand>(&["words.set"]);
 }
 
 #[test]

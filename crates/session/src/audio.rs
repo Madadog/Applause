@@ -365,6 +365,9 @@ pub struct DeviceRequest {
     /// [`PERIODS_PER_BUFFER`](applause_io::PERIODS_PER_BUFFER) for why this is
     /// not the number cpal is asked for.
     pub period: Option<u32>,
+    /// How many outputs to open, where that is more than the device has by default: the
+    /// third and those after it are for what goes past the mix, such as headphones.
+    pub output_channels: Option<usize>,
 }
 
 /// An open device: the streams, and what they turned out to be.
@@ -391,6 +394,8 @@ pub struct Device {
     /// a backend that has no names (see [`applause_io::socket_names`]). What a
     /// socket is called until somebody types something better.
     pub input_ports: Vec<String>,
+    /// How many outputs there are.
+    pub output_channels: usize,
     /// The stride of a captured frame — the number a
     /// [`RecordPlan`](crate::RecordPlan)'s input indices are indices into.
     pub input_channels: usize,
@@ -525,6 +530,11 @@ impl Device {
         self.callbacks = callbacks;
     }
 
+    /// Say how many outputs it has: what it is asked for is this wide.
+    pub fn pretend_outputs(&mut self, channels: usize) {
+        self.output_channels = channels;
+    }
+
     /// Say what the server calls the capture ports of a device driven [by
     /// hand](Self::by_hand), as it writes them (`client:port`): what a
     /// soundcard's are asked for when it is opened.
@@ -567,6 +577,7 @@ impl Device {
             input_name: None,
             input_ports: Vec::new(),
             input_channels: channels,
+            output_channels: 2,
             dropped,
             gauge,
             // What is handed in is there at once.
@@ -640,6 +651,9 @@ pub struct MidiPort {
     pub name: String,
 }
 
+/// What reads the ports, by name. See [`applause_midi::mpe`].
+pub(crate) type Readers = std::collections::BTreeMap<String, Arc<Mutex<applause_midi::mpe::Reader>>>;
+
 /// Every open MIDI input port, all feeding the engine's one input.
 ///
 /// The engine has one ring, and a ring has one sending end — so the ports
@@ -666,17 +680,21 @@ impl MidiPorts {
     pub(crate) fn open(
         cell: &EngineCell,
         names: &[String],
+        readers: &mut Readers,
     ) -> (Option<Self>, Vec<(String, IoError)>) {
         let (tx, rx) = RingBuffer::<applause_midi::RawMidi>::new(MIDI_SLOTS);
         let tx = Arc::new(Mutex::new(tx));
         let (mut ports, mut failed) = (Vec::new(), Vec::new());
         for want in names {
             let tx = Arc::clone(&tx);
+            let reader = Arc::clone(readers.entry(want.clone()).or_default());
             let sink: applause_io::midi::Sink = Box::new(move |raw| {
                 // A full ring drops, as one port's always did; a poisoned lock
                 // means another callback panicked, and this one stays quiet.
-                if let Ok(mut tx) = tx.lock() {
-                    let _ = tx.push(raw);
+                if let (Ok(mut tx), Ok(mut reader)) = (tx.lock(), reader.lock()) {
+                    reader.hear(raw, |raw| {
+                        let _ = tx.push(raw);
+                    });
                 }
             });
             match applause_io::midi::open_input_port_with(want, sink) {
@@ -837,7 +855,8 @@ pub fn open(
     let gauge = Gauge::new(rate as f32);
     let gauged = Arc::clone(&gauge);
     let max_block = cfg.max_block;
-    let output = applause_io::build_output_on(device, Some(rate), buffer, move |actual| {
+    let wide = req.output_channels.unwrap_or(2);
+    let output = applause_io::build_output_on(device, Some(rate), buffer, wide, move |actual| {
         let mut player = Player::new(socket, rx, in_channels, max_block, counter, gauged);
         move |out: &mut [f32], channels: usize| player.play(out, channels, actual as f32)
     })?;
@@ -856,6 +875,7 @@ pub fn open(
             false => Vec::new(),
         },
         input_channels: in_channels,
+        output_channels: output.config.channels as usize,
         _output: Some(output),
         _input: input_stream,
         plug,

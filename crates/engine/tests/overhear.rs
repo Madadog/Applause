@@ -241,10 +241,10 @@ fn a_note_is_heard_with_the_sound_it_was_played_with_however_late_that_is() {
 fn the_track_that_plays_is_made_first_so_its_sound_is_not_a_block_behind() {
     let at = NOTES.map(|n| n.0 as usize);
     assert_eq!(run(0, true, NodeSpec::new(PLAYER), 64).key, at);
-    // For anybody else the order is what it always was; and they hear what
-    // comes out of the fader, which is still on its way up for the very first.
+    // Anybody else hears what comes out of the fader, which is still on its way up
+    // for the very first.
     let was = run(0, false, NodeSpec::new(PLAYER), 64);
-    assert_eq!(was.key, at.map(|a| a + 64)[1..]);
+    assert_eq!(was.key, at[1..]);
     assert!(
         was.on.is_empty(),
         "and one that did not ask is told nothing"

@@ -101,7 +101,12 @@ fn sounding<'a>(plan: &'a NodePlan, spans: &[Span], playhead: u64) -> Option<(&'
 /// Whether the second goes on with what the first was playing.
 fn goes_on((a, at): (&ClipPlan, u64), (b, now): (&ClipPlan, u64)) -> bool {
     let care = |c: &ClipPlan| c.varispeed.map(|v| v.care());
-    let reads = |c: &ClipPlan, rel| (c.reads(rel), c.rate, c.reversed, c.envelope(rel));
+    let loud = |c: &ClipPlan, rel| {
+        let mut g = [c.envelope(rel)];
+        c.ride(rel, &mut g);
+        g
+    };
+    let reads = |c: &ClipPlan, rel| (c.reads(rel), c.rate, c.reversed, loud(c, rel));
     let the_same = reads(a, at) == reads(b, now) && care(a) == care(b);
     Arc::ptr_eq(&a.source, &b.source) && the_same
 }
@@ -136,11 +141,16 @@ pub(crate) fn play_clips<'a>(
             let rel = span.rel + (from - span.at);
             clip.sound(rel, n, &mut sound);
             let j = (from - playhead) as usize;
+            let mut shape = [0.0; SPAN];
+            for (k, g) in shape[..n].iter_mut().enumerate() {
+                *g = clip.envelope(rel + k as u64);
+            }
+            clip.ride(rel, &mut shape[..n]);
             for k in 0..n {
                 let Some(level) = gain(j + k) else {
                     continue;
                 };
-                let g = clip.envelope(rel + k as u64) * level;
+                let g = shape[k] * level;
                 l[j + k] += sound[0][k] * g;
                 r[j + k] += sound[1][k] * g;
             }

@@ -702,13 +702,13 @@ fn a_sidechain_reads_the_source_nodes_post_fader_signal() {
 fn a_sidechain_works_against_the_render_order() {
     let mut rig = Rig::new();
     let gen = rig.generation();
-    // The key source (node 5) renders after the sink (node 2): both are
-    // unrouted/master-routed with no edge between them, so order is id order.
+    // The key source (node 5) renders after the sink (node 2), since the sink
+    // feeds it: not that there is anything to hear of that.
     let program = ProgramBuilder::new(gen)
         .proc(ProcSpec::new(ProcId(20)))
         .proc(ProcSpec::new(ProcId(21)).sidechain(NodeId(5)))
         .proc(ProcSpec::new(ProcId(50)))
-        .node(NodeSpec::new(NodeId(2)).chain([ProcId(20), ProcId(21)]))
+        .node(NodeSpec::new(NodeId(2)).chain([ProcId(20), ProcId(21)]).send(NodeId(5), -200.0, false))
         .node(dc_source(5, 50).unrouted())
         .master(flat_master())
         .build()

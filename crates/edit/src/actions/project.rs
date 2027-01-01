@@ -37,6 +37,7 @@ pub(super) const PROJECT: &[&str] = &["applause"];
 /// which is how a 1.0 project or a hand-written `project.json` gets in; saving
 /// to one would write a *zip* with a `.json` on it, so Save does not offer it.
 const PROJECT_OPEN: &[&str] = &["applause", "json"];
+const SONG: &[&str] = &["dawproject"];
 const MIDI: &[&str] = &["mid", "midi"];
 const WAV: &[&str] = &["wav"];
 
@@ -118,6 +119,29 @@ pub fn install(r: &mut Registry) {
             prompt: "MIDI file",
             default: None,
             picking: Picking::open("Import", MIDI),
+        }),
+        Action::new("project.export-daw", "Export for Another DAW…", p, |c| {
+            path(c).map_or_else(
+                || Outcome::refused("no path given"),
+                |v| Outcome::request(Request::ExportDawProject(v)),
+            )
+        })
+        .when(has_tracks_at_all)
+        .asking(ActionParam::Path {
+            prompt: "Export to (.dawproject)",
+            default: None,
+            picking: Picking::save("Export for Another DAW", SONG),
+        }),
+        Action::new("project.import-daw", "Import from Another DAW…", p, |c| {
+            path(c).map_or_else(
+                || Outcome::refused("no path given"),
+                |v| Outcome::request(Request::ImportDawProject(v)),
+            )
+        })
+        .asking(ActionParam::Path {
+            prompt: "Song from another DAW (.dawproject)",
+            default: None,
+            picking: Picking::open("Import", SONG),
         }),
         Action::new("file.export-wav", "Bounce to WAV…", p, |c| {
             bounce(c, false)

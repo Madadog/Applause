@@ -26,7 +26,7 @@
 //!
 //! # What a drop does
 //!
-//! Every row can be dragged. What is dragged is a [`Dragged`]; where it lands
+//! Every row can be dragged, and so can files from another program ([`crate::arrivals`]). What is dragged is a [`Dragged`]; where it lands
 //! is an [`Onto`]; the pair travels as one [`Intent::Drop`] and the app
 //! resolves it — one rule, [`accepts`], says which pairs make sense, so a
 //! surface can light up only the targets that will take it.
@@ -41,6 +41,7 @@
 //! | instrument | a MIDI track: its instrument | a new MIDI track with it |
 //! | effect | any track: the end of its chain | — |
 //! | loop | a MIDI track that can play it: a clip on the bar | new tracks with instruments that suit it |
+//! | several files | the sounds one after another on an audio track; the rest as below | each a track of its own |
 //! | project | — opens it, as Open, wherever it is dropped — | |
 //!
 //! Double-clicking a row does the same with the **selected** track, so a
@@ -80,6 +81,8 @@ pub const WIDTH: f32 = 240.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileKind {
     Project,
+    /// A song of another program's: a `.dawproject`.
+    Foreign,
     Audio,
     Midi,
     SoundFont,
@@ -101,6 +104,7 @@ impl FileKind {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match ext.as_str() {
             "applause" => Self::Project,
+            "dawproject" => Self::Foreign,
             "mid" | "midi" => Self::Midi,
             _ if fonts::is_bank(path) => Self::SoundFont,
             "sfz" => Self::Sfz,
@@ -119,6 +123,7 @@ pub fn label(path: &Path, picture: Option<&Picture>) -> &'static str {
     match FileKind::of(path) {
         Some(FileKind::Audio) => samples::Kind::of(path).map_or("", |k| k.label()),
         Some(FileKind::Project) => "SONG",
+        Some(FileKind::Foreign) => "DAW",
         Some(FileKind::Midi) => "MIDI",
         Some(FileKind::SoundFont) => crate::banks::label(path),
         Some(FileKind::Sfz) => "SFZ",
@@ -146,6 +151,8 @@ pub enum Dragged {
         path: PathBuf,
         kind: FileKind,
     },
+    /// Several files from another program, or some of no use here.
+    Files(Vec<PathBuf>),
     Plugin {
         plugin: PluginRef,
         kind: PluginKind,
@@ -161,6 +168,34 @@ pub enum Dragged {
 }
 
 impl Dragged {
+    /// These files. A folder is what is in it that is of use, by name.
+    pub fn files(paths: Vec<PathBuf>) -> Self {
+        let mut all = Vec::with_capacity(paths.len());
+        for path in paths {
+            if FileKind::of(&path).is_some() || !path.is_dir() {
+                all.push(path);
+                continue;
+            }
+            let found = std::fs::read_dir(&path).into_iter().flatten().flatten();
+            let mut found: Vec<PathBuf> = found.map(|e| e.path()).collect();
+            found.retain(|p| FileKind::of(p).is_some());
+            found.sort_by_cached_key(|p| p.to_string_lossy().to_lowercase());
+            all.extend(found);
+        }
+        match (&all[..], all.first().and_then(|p| FileKind::of(p))) {
+            ([path], Some(kind)) => Self::File { path: path.clone(), kind },
+            _ => Self::Files(all),
+        }
+    }
+
+    /// Whether anything can be done with it at all.
+    pub fn is_of_use(&self) -> bool {
+        match self {
+            Self::Files(all) => all.iter().any(|p| FileKind::of(p).is_some()),
+            _ => true,
+        }
+    }
+
     /// What the row is called, for the label that follows the pointer and the
     /// status line.
     pub fn name(&self) -> String {
@@ -168,6 +203,11 @@ impl Dragged {
             Dragged::File { path, .. } => path
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            Dragged::Files(all) => match &all[..] {
+                [] => "nothing".into(),
+                [one] => one.file_name().map_or_else(String::new, |n| n.to_string_lossy().into()),
+                _ => format!("{} files", all.len()),
+            },
             Dragged::Plugin { name, .. } | Dragged::Loop { name, .. } => name.clone(),
         }
     }
@@ -195,12 +235,16 @@ pub enum Onto {
 pub fn accepts(what: &Dragged, kind: Option<TrackKind>) -> bool {
     match what {
         Dragged::File { kind: f, .. } => match f {
-            FileKind::Project => true,
+            FileKind::Project | FileKind::Foreign => true,
             FileKind::Audio => matches!(kind, None | Some(TrackKind::Audio)),
             FileKind::Midi | FileKind::SoundFont | FileKind::Sfz | FileKind::Instrument => {
                 matches!(kind, None | Some(TrackKind::Midi))
             }
         },
+        Dragged::Files(all) => all.iter().any(|path| {
+            let file = |file| Dragged::File { path: path.clone(), kind: file };
+            FileKind::of(path).is_some_and(|f| accepts(&file(f), kind))
+        }),
         Dragged::Plugin { kind: p, .. } => match p {
             PluginKind::Instrument => matches!(kind, None | Some(TrackKind::Midi)),
             PluginKind::Effect => kind.is_some(),
@@ -215,7 +259,7 @@ pub fn loops(what: &Dragged, kind: TrackKind) -> bool {
     let fits = match what {
         Dragged::File { kind, .. } => matches!(kind, FileKind::Audio | FileKind::Midi),
         Dragged::Loop { .. } => true,
-        Dragged::Plugin { .. } => false,
+        Dragged::Plugin { .. } | Dragged::Files(_) => false,
     };
     fits && accepts(what, Some(kind))
 }
@@ -231,7 +275,9 @@ pub fn released(ctx: &egui::Context) -> Option<Dragged> {
     if !ctx.input(|i| i.pointer.any_released()) {
         return None;
     }
-    egui::DragAndDrop::take_payload::<Dragged>(ctx).map(|d| (*d).clone())
+    let what = egui::DragAndDrop::take_payload::<Dragged>(ctx)?;
+    crate::arrivals::taken(ctx);
+    Some((*what).clone())
 }
 
 /// Which tab is showing.

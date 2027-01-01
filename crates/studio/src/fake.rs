@@ -27,6 +27,9 @@ pub const PERIOD: usize = 256;
 /// card under JACK is taken to need.
 pub const CALLBACKS: u32 = 3;
 
+/// How many outputs it can be opened with.
+pub const OUTPUTS: usize = 4;
+
 /// What is on one input.
 #[derive(Default)]
 struct Socket {
@@ -41,6 +44,8 @@ pub struct Desk {
     sockets: Vec<Socket>,
     /// The card has stopped answering.
     gone: AtomicBool,
+    /// The loudest of late that came out of each output, as `f32` bits.
+    out: [AtomicU32; OUTPUTS],
 }
 
 impl Desk {
@@ -48,6 +53,7 @@ impl Desk {
         Arc::new(Self {
             sockets: (0..inputs).map(|_| Socket::default()).collect(),
             gone: AtomicBool::new(false),
+            out: Default::default(),
         })
     }
 
@@ -76,6 +82,20 @@ impl Desk {
             s.level.store(amplitude.max(0.0).to_bits(), Relaxed);
             s.plucked.store(plucked, Relaxed);
         }
+    }
+
+    /// What was played into it, interleaved.
+    pub fn heard(&self, out: &[f32], channels: usize) {
+        for (c, peak) in self.out.iter().enumerate().take(channels) {
+            let loud = out.iter().skip(c).step_by(channels).fold(0.0f32, |m, x| m.max(x.abs()));
+            let was = f32::from_bits(peak.load(Relaxed));
+            peak.store(loud.max(0.9 * was).to_bits(), Relaxed);
+        }
+    }
+
+    /// About how loud an output is now, from 0.
+    pub fn out(&self, channel: usize) -> f32 {
+        self.out.get(channel).map_or(0.0, |x| f32::from_bits(x.load(Relaxed)))
     }
 
     pub fn lose(&self, gone: bool) {

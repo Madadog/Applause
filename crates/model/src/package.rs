@@ -366,16 +366,6 @@ impl SaveReport {
     }
 }
 
-/// Every audio source in the document, including the stashed comp takes and
-/// the layers of every loop.
-///
-/// The takes matter: an alternate take is audio the user recorded and can still
-/// select, so a save that packaged only the active ones would quietly make the
-/// comp un-restorable on another machine.
-fn audio_sources_mut(doc: &mut Document) -> impl Iterator<Item = &mut AudioSource> {
-    doc.strips_mut().flat_map(|t| t.audio_sources_mut())
-}
-
 /// Open an uncompressed package folder (or a bare `project.json`), resolving its
 /// audio to absolute paths.
 ///
@@ -383,7 +373,7 @@ fn audio_sources_mut(doc: &mut Document) -> impl Iterator<Item = &mut AudioSourc
 pub fn open_folder(path: &Path) -> Result<Opened, PackageError> {
     let (folder, doc) = locate_doc(path);
     let (mut document, origin) = crate::file::read(&doc)?;
-    for source in audio_sources_mut(&mut document) {
+    for source in document.audio_sources_mut() {
         if let AudioSource::File(p) = source {
             let resolved = resolve_audio(&folder, p);
             if resolved != *p {
@@ -452,13 +442,13 @@ fn save_into(
     // process CWD instead. The resolution is an input to the relocator only: it
     // is never written back, so a source that cannot be packaged keeps exactly
     // the path the document had rather than acquiring a machine-specific one.
-    for source in audio_sources_mut(&mut doc) {
+    for source in doc.audio_sources_mut() {
         if let AudioSource::File(p) = source {
             reloc.reserve_in_place(&resolve_audio(folder, p));
         }
     }
     // Pass 2: copy in, rewriting each source to its package-relative path.
-    for source in audio_sources_mut(&mut doc) {
+    for source in doc.audio_sources_mut() {
         let stored = match source {
             AudioSource::File(p) => p.clone(),
             // A session take has no file yet. Resolving one to its recording is

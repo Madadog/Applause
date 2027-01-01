@@ -34,6 +34,8 @@ const PRESSURE: u8 = 9;
 const ENDED: u8 = 10;
 const LEANT: u8 = 11;
 const LIFT: u8 = 12;
+const BENT: u8 = 13;
+const SLID: u8 = 14;
 
 /// What it is, two small numbers, a big one, and where in the song.
 fn pack(what: u8, small: [u8; 2], value: [u8; 4], at: u64) -> [u8; NOTE] {
@@ -63,12 +65,16 @@ fn pack_event(at: u64, ev: NoteEvent) -> Option<[u8; NOTE]> {
         NoteEvent::Lift { pitch, velocity, channel, .. } => {
             Some(pack(LIFT, [pitch, channel], velocity.to_le_bytes(), at))
         }
-        NoteEvent::Expression { pitch, which: NoteExpr::Pressure, value, .. } => {
-            Some(pack(LEANT, [pitch, 0], value.to_le_bytes(), at))
+        NoteEvent::Expression { pitch, which, value, .. } => {
+            let what = match which {
+                NoteExpr::Pressure => LEANT,
+                NoteExpr::Tuning => BENT,
+                NoteExpr::Modulation => SLID,
+            };
+            Some(pack(what, [pitch, 0], value.to_le_bytes(), at))
         }
         // No keyboard says these.
-        NoteEvent::Expression { .. }
-        | NoteEvent::Mark { .. }
+        NoteEvent::Mark { .. }
         | NoteEvent::Length { .. }
         | NoteEvent::Slur { .. } => None,
     }
@@ -97,11 +103,18 @@ fn unpack_event(what: u8, [a, b]: [u8; 2], value: [u8; 4]) -> Option<NoteEvent> 
         }
         PROGRAM => NoteEvent::ProgramChange { frame, program: a & 127, channel },
         PRESSURE => NoteEvent::ChannelPressure { frame, value: a & 127, channel },
-        LIFT | LEANT => {
+        BENT => {
+            let value = Some(f32::from_le_bytes(value)).filter(|v| v.abs() <= 24.0)?;
+            NoteEvent::Expression { frame, pitch: a & 127, which: NoteExpr::Tuning, value }
+        }
+        LIFT | LEANT | SLID => {
             let how = Some(f32::from_le_bytes(value)).filter(|v| (0.0..=1.0).contains(v))?;
             let pitch = a & 127;
             match what {
                 LIFT => NoteEvent::Lift { frame, pitch, velocity: how, channel },
+                SLID => {
+                    NoteEvent::Expression { frame, pitch, which: NoteExpr::Modulation, value: how }
+                }
                 _ => NoteEvent::Expression { frame, pitch, which: NoteExpr::Pressure, value: how },
             }
         }
@@ -189,6 +202,8 @@ mod tests {
             NoteEvent::ChannelPressure { frame, value: 33, channel: 5 },
             NoteEvent::Lift { frame, pitch: 60, velocity: 0.25, channel: 2 },
             NoteEvent::Expression { frame, pitch: 60, which: NoteExpr::Pressure, value: 0.75 },
+            NoteEvent::Expression { frame, pitch: 60, which: NoteExpr::Modulation, value: 0.5 },
+            NoteEvent::Expression { frame, pitch: 60, which: NoteExpr::Tuning, value: -7.25 },
             NoteEvent::Off { frame, pitch: 60, channel: 0 },
         ];
         for ev in all {

@@ -207,6 +207,7 @@ fn ramp(n: usize) -> Arc<Source> {
 }
 fn audio(source: &Arc<Source>, start: Option<u64>) -> PreviewBody {
     PreviewBody::Audio {
+        looped: false,
         source: Arc::clone(source),
         start,
     }

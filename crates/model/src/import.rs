@@ -384,6 +384,7 @@ impl LegacyAudioClip {
             soft: false,
             resampling: None,
             timing: Default::default(),
+            levels: Default::default(),
             comp: self.comp.map(CompId),
             muted: self.muted,
             name: self.name,
@@ -407,6 +408,8 @@ impl LegacyTrack {
             input_trim_db: self.input_trim_db,
             polarity: self.polarity,
             solo_isolate: self.solo_isolate,
+            reference: false,
+            outputs: None,
             vca: self.vca,
             route: self.route,
             sends: self.sends,
@@ -482,6 +485,8 @@ pub fn import_1_0(mut value: serde_json::Value) -> Result<Document, PackageError
         scenes: p.mixer_scenes,
         harmony: Default::default(),
         tuning: None,
+        words: String::new(),
+        other_mix: None,
         tracks: p.tracks.into_iter().map(LegacyTrack::into_track).collect(),
     };
     // 1.0's lanes held clips; ours hold one curve that reads the same.

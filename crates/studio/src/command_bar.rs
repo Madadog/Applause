@@ -512,6 +512,7 @@ impl Menu {
 /// rather than from the bar, which is for what every project has.
 const INSIDE: &[(&str, &str)] = &[
     ("Recording", "Clip"),
+    ("Volume Line", "Clip"),
     ("Timing", "Clip"),
     ("Resampling", "Settings"),
     ("Drums", "Track"),
@@ -530,6 +531,9 @@ const INSIDE: &[(&str, &str)] = &[
     ("Group", "Track"),
     ("External Instrument", "Track"),
     ("Versions", "Track"),
+    ("Reference", "Mixer"),
+    ("Outputs", "Mixer"),
+    ("Two Mixes", "Mixer"),
 ];
 
 /// The verbs that choose notes by a rule: a menu of their own inside Notes.
@@ -596,8 +600,10 @@ pub const MENUS: &[Menu] = &[
                 "project.open-in-tab",
                 "project.close-tab",
             ]),
+            // What is written down with it.
+            Group::ids(&["view.toggle-notepad"]),
             // What comes into the project…
-            Group::ids(&["project.import-midi", "clip.import-wav"]),
+            Group::ids(&["project.import-midi", "project.import-daw", "clip.import-wav"]),
             // …and where to look for it…
             Group::ids(&["view.browse-", "loops.insert"]),
             // …and what leaves it.
@@ -605,6 +611,7 @@ pub const MENUS: &[Menu] = &[
                 "project.export-audio",
                 "project.export-midi",
                 "project.export-musicxml",
+                "project.export-daw",
                 "file.export-wav",
                 "file.export-wav-float",
                 "file.export-stems",
@@ -674,8 +681,11 @@ pub const MENUS: &[Menu] = &[
                 "clip.set-gain-selected",
                 "clip.normalise-selected",
                 "clip.even-out-selected",
+                "clip.ride-levels",
+                "clip.clear-levels",
                 "clip.crossfade-selected",
                 "clip.cut-silence-selected",
+                "clip.remove-noise",
                 "clip.melody-to-notes",
                 "clip.drums-to-notes",
                 "clip.fade-",
@@ -689,6 +699,9 @@ pub const MENUS: &[Menu] = &[
                 "clip.tempo-from-recording",
                 "clip.own-speed",
                 "clip.tighten-",
+                "clip.line-up",
+                "clip.copy-groove",
+                "clip.give-groove",
                 "clip.loosen",
                 "clip.as-played",
                 "clip.tune-voice",
@@ -712,7 +725,7 @@ pub const MENUS: &[Menu] = &[
                 "clip.set-fade-",
                 "clip.crossfade-selected",
             ]),
-            Group::ids(&["clip.cut-silence-selected"]),
+            Group::ids(&["clip.cut-silence-selected", "clip.remove-noise"]),
             Group::ids(&["clip.melody-to-notes", "clip.drums-to-notes"]),
             Group::ids(&["clip.tune-voice", "clip.as-sung"]),
             // How long it lasts, and what that does to it.
@@ -731,12 +744,22 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["clip.resample-"]),
         ],
     },
+    // How loud it is from one moment to the next.
+    Menu {
+        label: "Volume Line",
+        groups: &[
+            Group::ids(&["clip.ride-levels", "clip.clear-levels"]),
+            Group::ids(&["view.toggle-levels"]),
+        ],
+    },
     // When what is in a recording is heard.
     Menu {
         label: "Timing",
         groups: &[
             Group::ids(&["clip.tighten-"]),
             Group::ids(&["clip.loosen", "clip.as-played"]),
+            Group::ids(&["clip.line-up"]),
+            Group::ids(&["clip.copy-groove", "clip.give-groove"]),
             Group::ids(&["view.toggle-timing"]),
         ],
     },
@@ -982,6 +1005,8 @@ pub const MENUS: &[Menu] = &[
             Group::of(&[Category::Track]).but_not(&[
                 "master.",
                 "monitor.",
+                "reference.",
+                "outputs.",
                 "scene.",
                 "drums.",
                 "version.",
@@ -1047,7 +1072,7 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["track.set-low-shelf-", "track.set-high-shelf-"]),
             Group::ids(&["monitor."]),
             // Mixer snapshots (`Category::Routing` in the model).
-            Group::ids(&["scene."]),
+            Group::ids(&["scene."]).but_not(&["scene.compare", "scene.compare-"]),
             // Looking into the mix, and taking sound out of any point of it.
             // The window itself is under View.
             Group::ids(&["visualiser."]),
@@ -1061,6 +1086,23 @@ pub const MENUS: &[Menu] = &[
                 "view.detach-visualiser",
             ]),
         ],
+    },
+    Menu {
+        label: "Outputs",
+        groups: &[
+            Group::ids(&["outputs.add-headphones", "outputs.as-the-song", "outputs.click"]),
+            Group::ids(&["outputs."]),
+        ],
+    },
+    Menu {
+        label: "Two Mixes",
+        groups: &[
+            Group::ids(&["scene.compare", "scene.compare-"]),
+        ],
+    },
+    Menu {
+        label: "Reference",
+        groups: &[Group::ids(&["reference."])],
     },
     Menu {
         label: "Transport",
@@ -1194,8 +1236,10 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["view."]).but_not(&[
                 "view.toggle-knife",
                 "view.toggle-timing",
+                "view.toggle-levels",
                 "view.toggle-keyboard",
                 "view.toggle-history",
+                "view.toggle-notepad",
                 "view.insert-",
                 "view.close-plugin-windows",
                 "view.browse-",

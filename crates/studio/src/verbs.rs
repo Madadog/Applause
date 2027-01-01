@@ -99,6 +99,8 @@ verbs! {
     "view.toggle-looper"  => "Looper",
     // LFOs and macros, under the arrangement as the mixer and the looper are.
     "view.toggle-modulation" => "LFOs and Macros",
+    // Words and remarks, saved with the song.
+    "view.toggle-notepad" => "Notepad",
     "view.detach-looper"  => "Looper in Its Own Window",
     "view.detach-mixer"   => "Mixer in Its Own Window",
     "view.detach-piano"   => "Piano Roll in Its Own Window",
@@ -203,6 +205,7 @@ verbs! {
     // `clip.split-at-playhead` emits.
     "view.toggle-knife"   => "Knife",
     "view.toggle-timing"  => "Show the Hits in Recordings",
+    "view.toggle-levels"  => "Show the Volume Lines of Recordings",
     // The full roll, framed on the selected clips — what double-clicking a
     // MIDI clip does.
     "view.open-piano"     => "Open the Selected Clips in the Piano Roll",
@@ -249,6 +252,7 @@ verbs! {
     "roll.shape-ends"     => "Reshape: Scoops and Falls…",
     "roll.shape-vibrato"  => "Reshape: Vibrato…",
     "roll.shape-swell"    => "Reshape: Modulation of Each Note…",
+    "roll.shape-groove"   => "Reshape: Play in the Copied Groove…",
 }
 
 /// Open a project beside the ones already open. Not in [`VERBS`], whose verbs

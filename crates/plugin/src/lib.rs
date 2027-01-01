@@ -535,7 +535,13 @@ pub trait Plugin: Send {
     /// Whether it ever has outputs to be had apart: see
     /// [`process_outs`](Self::process_outs).
     fn has_outs(&self) -> bool {
-        false
+        !self.outs().is_empty()
+    }
+
+    /// Those of an instrument that nobody here has made, which is the only one to know
+    /// what they are. What a built-in has to offer is in the project.
+    fn outs(&self) -> Vec<Out> {
+        Vec::new()
     }
 
     fn params(&self) -> Vec<ParamInfo> {
@@ -909,10 +915,14 @@ pub enum BuiltinId {
     Split,
     /// A synth on the other end of a cable, which is sent the notes.
     External,
+    /// The de-esser: what is sharp in a voice turned down.
+    DeEsser,
+    /// What is there all the time in a recording turned down under what is not.
+    NoiseRemover,
 }
 
 impl BuiltinId {
-    pub const ALL: [BuiltinId; 59] = [
+    pub const ALL: [BuiltinId; 61] = [
         BuiltinId::PolySynth,
         BuiltinId::Gain,
         BuiltinId::LowPass,
@@ -972,6 +982,8 @@ impl BuiltinId {
         BuiltinId::Shaper(ShaperId::KeyRange),
         BuiltinId::Split,
         BuiltinId::External,
+        BuiltinId::DeEsser,
+        BuiltinId::NoiseRemover,
     ];
 
     pub fn display_name(self) -> &'static str {
@@ -1018,6 +1030,8 @@ impl BuiltinId {
             BuiltinId::Shaper(s) => s.name(),
             BuiltinId::Split => "Split",
             BuiltinId::External => "External Instrument",
+            BuiltinId::DeEsser => "De-esser",
+            BuiltinId::NoiseRemover => "Noise Remover",
         }
     }
 
@@ -1247,6 +1261,8 @@ mod builtin_id {
             BuiltinId::Shaper(ShaperId::KeyRange) => "KeyRange",
             BuiltinId::Split => "Split",
             BuiltinId::External => "External",
+            BuiltinId::DeEsser => "DeEsser",
+            BuiltinId::NoiseRemover => "NoiseRemover",
         }
     }
 

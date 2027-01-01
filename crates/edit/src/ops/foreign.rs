@@ -409,6 +409,7 @@ mod tests {
             soft: false,
             resampling: None,
             timing: Default::default(),
+            levels: Default::default(),
         };
         let land_at = |bpm: f64| {
             let here = doc_at(bpm, &[]);

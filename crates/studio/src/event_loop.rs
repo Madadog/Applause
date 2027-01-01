@@ -76,9 +76,17 @@ pub fn run(
     let shared = Rc::new(RefCell::new(None));
     let made = Rc::clone(&shared);
     let mut events = EventLoop::with_user_event().build()?;
+    // Files dragged over the window, where winit says nothing of them. It has to be gone
+    // before the loop is, whose connection to the desktop it listens to.
+    #[cfg(target_os = "linux")]
+    let listening = Rc::new(RefCell::new(None));
+    #[cfg(target_os = "linux")]
+    let listens = Rc::clone(&listening);
     let creator: eframe::AppCreator<'_> = Box::new(move |cc| {
         let mut app = build(&cc.egui_ctx, cc.wgpu_render_state.clone());
         app.watched = true;
+        #[cfg(target_os = "linux")]
+        listens.replace(files_over(cc));
         *made.borrow_mut() = Some(Shared {
             app,
             ctx: cc.egui_ctx.clone(),
@@ -100,13 +108,35 @@ pub fn run(
         drew: false,
         costs: costs.then(|| Costs::new(Instant::now())),
     };
-    events.run_app_on_demand(&mut around)?;
+    let ran = events.run_app_on_demand(&mut around);
+    #[cfg(target_os = "linux")]
+    drop(listening.take());
+    ran?;
     let made = shared.borrow().is_some();
     match made {
         true => Ok(()),
         // eframe keeps the reason to itself when it is run like this, and logs
         // it: see `main`.
         false => Err(eframe::Error::AppCreation("no window".into())),
+    }
+}
+
+/// Be told of files that another program drags over the window, if this is Wayland.
+#[cfg(target_os = "linux")]
+fn files_over(cc: &eframe::CreationContext<'_>) -> Option<crate::arrivals::wayland::Listening> {
+    use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+    use winit::raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+
+    let (display, window) = (cc.display_handle().ok()?, cc.window_handle().ok()?);
+    match (display.as_raw(), window.as_raw()) {
+        (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(window)) => {
+            let heard = crate::arrivals::heard(&cc.egui_ctx);
+            let (display, window) = (display.display.as_ptr(), window.surface.as_ptr());
+            // SAFETY: both are winit's own, and its loop outlives what this returns: see
+            // `run`.
+            unsafe { crate::arrivals::wayland::Listening::to(display, window, heard) }
+        }
+        _ => None,
     }
 }
 

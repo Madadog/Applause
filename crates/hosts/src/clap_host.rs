@@ -41,7 +41,7 @@ use crate::clap_ports::Ports;
 use crate::ending::{gone, Half, Home, Remains};
 use crate::held::{seven, Held};
 use crate::song::{clap_transport, Told};
-use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition};
+use applause_plugin::{NoteEvent, NoteExpr, Out, Outs, ParamInfo, Plugin, PluginKind, SongPosition};
 
 // --- host boilerplate ------------------------------------------------------
 //
@@ -537,7 +537,7 @@ pub fn instantiate_plugin_ref(
                 .ok_or_else(|| format!("plugin id {id:?} not found in bundle {bundle:?}"))?;
             instantiate(&desc, sr, block)
         }
-        other => crate::instantiate_plugin_ref(other, sr, block),
+        other => crate::instantiate_plugin_ref(other, sr, block, false),
     }
 }
 
@@ -546,19 +546,26 @@ struct PortLayout {
     /// its side-chain.
     inputs: Vec<usize>,
     outputs: Vec<usize>,
+    /// What the outputs are called.
+    names: Vec<String>,
     note_clap: bool,
     note_midi: bool,
 }
 
 fn query_ports(instance: &mut PluginInstance<ApplauseHost>) -> PortLayout {
     let mut h = instance.plugin_handle();
+    let mut names = Vec::new();
     let (inputs, outputs) = if let Some(ap) = h.get_extension::<PluginAudioPorts>() {
         let mut buf = AudioPortInfoBuffer::new();
         let mut widths = |input| {
             (0..ap.count(&mut h, input))
                 .map(|k| {
-                    ap.get(&mut h, k, input, &mut buf)
-                        .map_or(2, |port| port.channel_count as usize)
+                    let port = ap.get(&mut h, k, input, &mut buf);
+                    if !input {
+                        let name = port.as_ref().map(|p| String::from_utf8_lossy(p.name).into_owned());
+                        names.push(name.unwrap_or_default());
+                    }
+                    port.map_or(2, |port| port.channel_count as usize)
                 })
                 .collect()
         };
@@ -587,6 +594,7 @@ fn query_ports(instance: &mut PluginInstance<ApplauseHost>) -> PortLayout {
     PortLayout {
         inputs,
         outputs,
+        names,
         note_clap,
         note_midi,
     }
@@ -689,6 +697,7 @@ fn instantiate_entry(
         use_midi,
         inputs: Ports::new(layout.inputs, block),
         outputs: Ports::new(layout.outputs, block),
+        outs: crate::outs_named(kind, layout.names.into_iter()),
         keyed: false,
         // Pre-allocate the event buffers so the audio thread never reallocates:
         // notes + params per block stay well under these capacities, and
@@ -1416,6 +1425,8 @@ struct ClapPlugin {
     use_midi: bool,
     inputs: Ports,
     outputs: Ports,
+    /// Those past the first, for a track that wants one.
+    outs: Vec<Out>,
     /// The side-chain port holds a detector fed for the coming block. If not,
     /// it is silent: a key from an earlier block must not linger.
     keyed: bool,
@@ -1717,7 +1728,21 @@ impl Plugin for ClapPlugin {
         self.song.set(song);
     }
 
+    fn outs(&self) -> Vec<Out> {
+        self.outs.clone()
+    }
+
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {
+        self.process_outs(l, r, notes, &mut Outs::none());
+    }
+
+    fn process_outs(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        notes: &[NoteEvent],
+        outs: &mut Outs<'_>,
+    ) {
         let n = (l.len().min(r.len()))
             .min(self.inputs.room())
             .min(self.outputs.room());
@@ -1802,7 +1827,11 @@ impl Plugin for ClapPlugin {
         self.collect_param_edits();
 
         self.steady += n as u64;
-        self.outputs.take(&mut l[..n], &mut r[..n]);
+        self.outputs.take(0, &mut l[..n], &mut r[..n]);
+        for (place, &id) in outs.ids().iter().enumerate() {
+            let [l, r] = outs.at(place);
+            self.outputs.take(id.into(), &mut l[..n], &mut r[..n]);
+        }
         self.keyed = false;
     }
 
@@ -2905,6 +2934,7 @@ mod tests {
             use_midi: false,
             inputs: Ports::new(Vec::new(), MAX_BLOCK),
             outputs: Ports::new(vec![2], MAX_BLOCK),
+            outs: Vec::new(),
             keyed: false,
             in_events: EventBuffer::with_capacity(PARAM_EVENT_CAPACITY + 256),
             out_events: EventBuffer::with_capacity(256),

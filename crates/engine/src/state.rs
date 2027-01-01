@@ -124,6 +124,80 @@ pub struct DelayLine {
     delay: usize,
 }
 
+/// The last of a sound, to be heard from as many samples ago as whoever asks for it likes:
+/// where several hear the same thing, each later than it is made by a time of its own.
+pub struct Line<const C: usize> {
+    last: [Vec<f32>; C],
+    write: usize,
+    /// Whether what is in it goes on to the sample before the next.
+    fed: bool,
+}
+
+impl<const C: usize> Line<C> {
+    /// For being heard up to `capacity` late, and written `block` at a time.
+    pub fn new(capacity: usize, block: usize) -> Self {
+        let n = if capacity == 0 { 0 } else { capacity + block };
+        Self { last: std::array::from_fn(|_| vec![0.0; n]), write: 0, fed: false }
+    }
+
+    /// What was before is not to be heard after.
+    pub fn clear(&mut self) {
+        self.fed = false;
+    }
+
+    /// The next of the sound, if anybody is going to ask for it.
+    pub fn feed(&mut self, wanted: bool, sound: [&[f32]; C]) {
+        let (n, size) = (sound[0].len(), self.last[0].len());
+        if !wanted || n > size {
+            self.fed = false;
+            return;
+        }
+        if !self.fed {
+            self.last.iter_mut().for_each(|x| x.fill(0.0));
+            (self.write, self.fed) = (0, true);
+        }
+        let most = n.min(size - self.write);
+        for (last, new) in self.last.iter_mut().zip(sound) {
+            last[self.write..self.write + most].copy_from_slice(&new[..most]);
+            last[..n - most].copy_from_slice(&new[most..]);
+        }
+        self.write = (self.write + n) % size;
+    }
+
+    /// What was fed last, `wait` samples late. Silence if it is not being fed.
+    pub fn heard(&self, wait: usize, out: [&mut [f32]; C]) {
+        let (n, size) = (out[0].len(), self.last[0].len());
+        if !self.fed || n > size {
+            out.into_iter().for_each(|x| x.fill(0.0));
+            return;
+        }
+        let from = (self.write + 2 * size - n - wait.min(size - n)) % size;
+        let most = n.min(size - from);
+        for (last, out) in self.last.iter().zip(out) {
+            out[..most].copy_from_slice(&last[from..from + most]);
+            out[most..].copy_from_slice(&last[..n - most]);
+        }
+    }
+}
+
+/// What a node keeps for those who hear it late: see [`Lined`](crate::program::Lined).
+pub struct Lines {
+    pub out: Line<2>,
+    pub pre: Line<2>,
+    pub said: Line<1>,
+    /// Where its own sound waits for what its effects are keyed by.
+    pub hold: DelayLine,
+}
+
+impl Lines {
+    pub fn clear(&mut self) {
+        self.out.clear();
+        self.pre.clear();
+        self.said.clear();
+        self.hold.clear();
+    }
+}
+
 /// The most samples [`DelayLine::process`] moves at once.
 const AT_ONCE: usize = 64;
 
@@ -253,6 +327,7 @@ pub struct NodeCell {
     /// is the difference between a seamless edit and a gap on every latent
     /// branch in the session.
     pub align: DelayLine,
+    pub lines: Lines,
     /// Post-fader mono, kept **across** the block-start bus clear so a
     /// sidechain can key off this node whatever the render order — at most one
     /// block stale when the source renders after the sink, which is inaudible
@@ -336,6 +411,12 @@ impl NodeCell {
             shelf_gains: [Smoother::new(1.0, GAIN_SMOOTH); 2],
             shelf_corners: [Smoother::new(0.0, GAIN_SMOOTH); 2],
             align: DelayLine::new(delay_capacity),
+            lines: Lines {
+                out: Line::new(delay_capacity, cfg.max_block),
+                pre: Line::new(delay_capacity, cfg.max_block),
+                said: Line::new(delay_capacity, cfg.max_block),
+                hold: DelayLine::new(delay_capacity),
+            },
             tap: vec![0.0; cfg.max_block],
             said: vec![0.0; cfg.max_block],
             level: crate::level::Level {
@@ -572,6 +653,11 @@ pub struct Scratch {
     /// addends kept.
     pub listen_l: Vec<f32>,
     pub listen_r: Vec<f32>,
+    /// What is routed beside the mix: see [`crate::program::Route::Reference`].
+    pub reference_l: Vec<f32>,
+    pub reference_r: Vec<f32>,
+    /// What goes to each pair of outputs after the first, one side and then the other.
+    pub pairs: Vec<[Vec<f32>; 2]>,
     /// This block's device input, interleaved exactly as the host handed it
     /// over. Written by [`Engine::write_input`](crate::Engine::write_input);
     /// `in_frames` is how much of it is real, and `in_from` how much of that
@@ -617,6 +703,11 @@ impl Scratch {
             master_r: vec![0.0; cfg.max_block],
             listen_l: vec![0.0; cfg.max_block],
             listen_r: vec![0.0; cfg.max_block],
+            reference_l: vec![0.0; cfg.max_block],
+            reference_r: vec![0.0; cfg.max_block],
+            pairs: (0..crate::LAST_PAIR)
+                .map(|_| [vec![0.0; cfg.max_block], vec![0.0; cfg.max_block]])
+                .collect(),
             input: vec![0.0; cfg.max_block * cfg.max_in_channels.max(1)],
             in_frames: 0,
             in_from: 0,

@@ -105,7 +105,25 @@ pub fn install(r: &mut Registry) {
         Action::new("master.reset-loudness", "Reset Loudness Meter", t, |_| {
             Outcome::request(Request::ResetLoudness)
         }),
-        // --- scenes ---------------------------------------------------------
+        // --- two mixes, and scenes ------------------------------------------
+        Action::new("scene.compare", "Hear the Other Mix (A/B)", routing, |_| {
+            Outcome::command(RoutingCommand::SwapMix)
+        })
+        .when(has_tracks_at_all)
+        .switch(|c| c.doc.other_mix.as_ref().is_some_and(|o| o.hears_b)),
+        Action::new("scene.compare-even", "Make This Mix as Loud as the Other", routing, |_| {
+            Outcome::request(Request::EvenMixes)
+        })
+        .when(|c| c.doc.other_mix.is_some() && !has_gain_lane(&c.doc.master.strip))
+        .or_say(|c| match c.doc.other_mix.is_some() {
+            true => Some("The master's fader goes by its automation"),
+            false => Some("There is only one mix"),
+        }),
+        Action::new("scene.compare-end", "Keep This Mix, Drop the Other", routing, |_| {
+            Outcome::command(RoutingCommand::DropOtherMix)
+        })
+        .when(|c| c.doc.other_mix.is_some())
+        .or_say(|_| Some("There is only one mix")),
         Action::new("scene.save", "Save Mixer Scene…", routing, |c| {
             match c.text().map(str::trim).filter(|s| !s.is_empty()) {
                 Some(name) => Outcome::command(RoutingCommand::SaveScene { name: name.into() }),
@@ -436,6 +454,10 @@ fn fade(c: &mut Ctx, out: bool) -> Outcome {
 }
 
 // ---------------------------------------------------------------------------
+
+fn has_gain_lane(strip: &applause_model::track::Track) -> bool {
+    strip.lanes.iter().any(|l| l.target == applause_model::automation::AutomationTarget::TrackGain)
+}
 
 fn has_scene(c: &Ctx) -> bool {
     !c.doc.scenes.is_empty()

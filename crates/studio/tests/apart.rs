@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use applause_model::ids::{ProcessorId, TrackId};
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
 use applause_model::track::{TrackCommand, TrackKind};
-use applause_session::apart::{made, run, Program};
+use applause_plugin::{NoteEvent, Out, Plugin, PluginKind};
+use applause_session::apart::{made, run, Made, Program};
 use applause_studio::{App, Intent};
 use egui_kittest::{kittest::Queryable, Harness};
 
@@ -22,7 +23,27 @@ const AS_A_PROCESS: &str = "APPLAUSE_TEST_APART";
 #[test]
 fn be_a_process() {
     if std::env::var_os(AS_A_PROCESS).is_some() {
-        run(&|_, rate, block| made(&PluginRef::Builtin(BuiltinId::Gain), rate, block));
+        run(&|plugin, rate, block, outs| match plugin {
+            PluginRef::Vst3 { .. } => Ok(Made { plugin: Box::new(Kit), main: None }),
+            _ => made(&PluginRef::Builtin(BuiltinId::Gain), rate, block, outs),
+        });
+    }
+}
+
+/// An instrument with three outputs and nothing in them.
+struct Kit;
+
+impl Plugin for Kit {
+    fn kind(&self) -> PluginKind {
+        PluginKind::Instrument
+    }
+    fn name(&self) -> &str {
+        "Kit"
+    }
+    fn prepare(&mut self, _: f32, _: usize) {}
+    fn process(&mut self, _: &mut [f32], _: &mut [f32], _: &[NoteEvent]) {}
+    fn outs(&self) -> Vec<Out> {
+        [(1, "Snare"), (2, "Toms")].map(|(id, name)| Out { id, name: name.into() }).into()
     }
 }
 
@@ -201,4 +222,33 @@ fn a_crashed_plugin_as_it_looks() {
     kill(&mut h);
     menu(&mut h, 0);
     h.snapshot("apart-crashed");
+}
+
+/// By the plugin's own names, from the menu of its track.
+#[test]
+fn the_outputs_of_a_plugin_get_tracks_of_their_own() {
+    let kit = TrackId(2);
+    let mut h = rig(|app| {
+        app.session.set_every_plugin_apart(true);
+        let plugin = PluginRef::Vst3 { module: "/nowhere/to/be/Kit.vst3".into(), uid: "k".into() };
+        let (slot, id) = (PluginSlot::Instrument, ProcessorId(9));
+        let add = TrackCommand::Add { id: kit, kind: TrackKind::Midi, name: "Drums".into() };
+        let insert = PluginCommand::Insert { track: kit, slot, id, plugin };
+        app.dispatch(vec![Intent::Command(vec![add.into(), insert.into()])]);
+    });
+    let names = |h: &Harness<'static, App>| -> Vec<String> {
+        h.state().session.document().tracks.iter().map(|t| t.name.clone()).collect()
+    };
+    h.state_mut().open_editor(ProcessorId(9));
+    h.run();
+    // The ids above were made up here and not handed out.
+    let used = h.state().session.document().clone();
+    h.state_mut().session.ids().observe(&used);
+    h.get_by_label("outputs").click();
+    h.run();
+    h.snapshot("plugin-outputs");
+    h.get_by_label("Toms");
+    h.get_by_label("Each Output").click();
+    h.run();
+    assert_eq!(names(&h), ["Guitar", "Drums", "Snare", "Toms"]);
 }

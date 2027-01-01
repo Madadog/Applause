@@ -163,6 +163,12 @@ fn populated() -> (History, IdAlloc, Parts) {
         len: MusicalTime(8 * BEAT),
         offset_samples: 0,
     });
+    let level = |at, db| applause_model::levels::Level { at, db };
+    h.edit(ClipCommand::SetAudioLevels {
+        track: audio,
+        clip: audio_clip,
+        levels: applause_model::levels::Levels::of(vec![level(0.1, 0.0), level(0.2, -6.0)]),
+    });
     let alt = ids.clip();
     h.edit(ClipCommand::AddAudio {
         track: audio,
@@ -235,6 +241,8 @@ fn populated() -> (History, IdAlloc, Parts) {
     h.edit(RoutingCommand::SaveScene {
         name: "Rough".into(),
     });
+    // So that there is something to recall it for.
+    h.edit(RoutingCommand::SetMasterPan { pan: 0.25 });
     h.edit(LearnCommand::SetCcBinding {
         cc: 7,
         track: midi,
@@ -673,6 +681,61 @@ fn benches() -> Vec<Bench> {
             b.edit.selection.select_track(bus);
             b
         },
+        // A double of another recording.
+        {
+            use applause_model::track::TrackKind;
+            let mut b = Bench::new("a double", false, Clipboard::Empty, false);
+            let had = |t: &&applause_model::Track| !t.audio_clips.is_empty();
+            let t = b.history.document().tracks.iter().find(had).unwrap();
+            let (track, was) = (t.id, t.audio_clips[0].clone());
+            let (lead, clip) = (b.ids.track(), b.ids.clip());
+            b.history.edit(TrackCommand::Add { id: lead, kind: TrackKind::Audio, name: "lead".into() });
+            b.history.edit(ClipCommand::AddAudio {
+                track: lead,
+                clip,
+                source: was.source.clone(),
+                start: was.start,
+                len: was.len,
+                offset_samples: 0,
+            });
+            b.edit.selection = Selection::new();
+            b.edit.selection.add_clip(track, was.id);
+            b
+        },
+        // The groove of a part copied, for clips and for notes.
+        {
+            let mut b = Bench::new("a groove was copied", false, Clipboard::Empty, false);
+            let off = |k: i64| applause_edit::ops::groove::Hit {
+                at: MusicalTime(k * BEAT / 2 + k % 2 * 200),
+                hard: 1.0 - (k % 2) as f32 * 0.5,
+            };
+            let hits: Vec<_> = (0..8).map(off).collect();
+            b.edit.groove = applause_edit::ops::groove::of(&b.history.document().tempo, &hits);
+            assert!(b.edit.groove.is_some());
+            b
+        },
+        // A finished song to compare with.
+        {
+            use applause_model::track::TrackKind;
+            let mut b = Bench::new("a reference", false, Clipboard::Empty, false);
+            let tracks = &b.history.document().tracks;
+            let id = tracks.iter().find(|t| t.kind == TrackKind::Audio).unwrap().id;
+            b.history.edit(TrackCommand::SetReference { id, on: true });
+            b.edit.selection = Selection::new();
+            b.edit.selection.select_track(id);
+            b
+        },
+        // A mix for headphones.
+        {
+            use applause_model::track::TrackKind;
+            let mut b = Bench::new("headphones", false, Clipboard::Empty, false);
+            let (id, name) = (b.ids.track(), "Phones".to_string());
+            b.history.edit(TrackCommand::Add { id, kind: TrackKind::Bus, name });
+            b.history.edit(TrackCommand::SetOutputs { id, pair: Some(1) });
+            b.edit.selection = Selection::new();
+            b.edit.selection.select_track(id);
+            b
+        },
         // A track whose notes go through an arpeggiator.
         {
             use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot, ShaperId};
@@ -854,6 +917,12 @@ fn benches() -> Vec<Bench> {
             b.history.edit(NoteCommand::SetTune { track, clip, note, cents: 12.0 });
             b
         },
+        // Two mixes held against each other.
+        {
+            let mut b = Bench::new("two mixes", true, Clipboard::Empty, false);
+            b.history.edit(RoutingCommand::SwapMix);
+            b
+        },
         // Two beats of the song picked out, across an end of a clip.
         {
             let mut b = Bench::new("a stretch of time selected", false, Clipboard::Empty, false);
@@ -888,6 +957,7 @@ fn typed(id: &str) -> Option<Value> {
         // The fixture already has a gain lane, so the default would refuse.
         "automation.add-lane" => text("pan"),
         "automation.remove-lane" => text("gain"),
+        "clip.line-up" => text("lead"),
         "track.assign-vca-selected" => text("vca"),
         "track.set-send-level" => text("bus, -12"),
         "track.toggle-send-pre" | "track.remove-send" => text("bus"),
@@ -919,7 +989,7 @@ fn typed(id: &str) -> Option<Value> {
         "clip.set-warp-selected" => text("1.2, 2"),
         "clip.fit-to-bars" => Some(Value::Number(3.0)),
         "clip.match-tempo" => Some(Value::Number(77.0)),
-        "clip.import-wav" => text("/tmp/applause-test.wav"),
+        "clip.import-wav" | "reference.add" => text("/tmp/applause-test.wav"),
         "plugin.load-soundfont" => text("/tmp/applause-test.sf2"),
         "plugin.external-port" => text("Synth 28:0"),
         "plugin.load-voice" => text("/tmp/applause-test.onnx"),
@@ -933,6 +1003,8 @@ fn typed(id: &str) -> Option<Value> {
         "project.save-as-template" | "project.new-from-template" => {
             text("/tmp/applause-template.applause")
         }
+        "project.export-daw" => text("/tmp/applause-test.dawproject"),
+        "project.import-daw" => text("/tmp/applause-test.dawproject"),
         "project.export-midi" => text("/tmp/applause-test.mid"),
         "project.export-musicxml" => text("/tmp/applause-test.musicxml"),
         "project.import-midi" => text("/tmp/applause-test.mid"),
@@ -943,6 +1015,7 @@ fn typed(id: &str) -> Option<Value> {
         "midi.learn-cc" => text("gain"),
         "midi.clear-cc" => Some(Value::Number(7.0)),
         "note.set-channel" => Some(Value::Number(10.0)),
+        "outputs.set" => Some(Value::Number(5.0)),
         _ => None,
     }
 }

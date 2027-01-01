@@ -12,11 +12,12 @@ use applause_model::track::{Track, TrackCommand, TrackKind};
 use applause_music::drums::Piece;
 use applause_session::drums::{Slot, INFO};
 use applause_session::sampler::map::{Map, Zone};
-use applause_session::{Out, OUTS};
+use applause_session::{Offers, Out, OUTS};
 
 /// What an instrument has to offer: every drum of a kit, a SoundFont's too, and of a
-/// sampler every key that has a recording to itself. Others have nothing.
-pub fn offered(plugin: &PluginInstance) -> Vec<Out> {
+/// sampler every key that has a recording to itself. A plugin from elsewhere has the
+/// outputs it has past its first, which are in `offers`. Others have nothing.
+pub fn offered(plugin: &PluginInstance, offers: Option<&Offers>) -> Vec<Out> {
     match plugin.plugin {
         PluginRef::Builtin(BuiltinId::DrumMachine) => (INFO.iter().enumerate())
             .map(|(id, slot)| Out { id: id as u16, name: slot.name.into() })
@@ -28,8 +29,14 @@ pub fn offered(plugin: &PluginInstance) -> Vec<Out> {
         PluginRef::SoundFont { .. } if plugin.is_kit() => (0..128u8)
             .filter_map(|key| Some(Out { id: key.into(), name: Piece::from_gm(key)?.name().into() }))
             .collect(),
-        _ => Vec::new(),
+        _ => offers.and_then(|o| o.get(&plugin.id)).cloned().unwrap_or_default(),
     }
+}
+
+/// Whether what it has to offer is known only to the plugin: which notes go to which output
+/// is set in its own window, and what goes to none of them is in its first.
+pub fn is_elsewhere(plugin: &PluginInstance) -> bool {
+    !matches!(plugin.plugin, PluginRef::Builtin(_) | PluginRef::SoundFont { .. })
 }
 
 /// What is on a key of a sampler that is for that key alone.
@@ -48,11 +55,15 @@ fn pad(map: &Map, key: u8) -> Option<String> {
     })
 }
 
-/// Which of them a track plays, in the order they are offered in.
-pub fn played(t: &Track) -> Vec<Out> {
+/// Which of them a track plays, in the order they are offered in. All of them, where that
+/// cannot be known.
+pub fn played(t: &Track, offers: Option<&Offers>) -> Vec<Out> {
     let Some(plugin) = &t.instrument else {
         return Vec::new();
     };
+    if is_elsewhere(plugin) {
+        return offered(plugin, offers);
+    }
     let drums = plugin.plugin == PluginRef::Builtin(BuiltinId::DrumMachine);
     let out = |pitch: u8| match drums {
         true => Piece::from_gm(pitch).map(|p| Slot::of(p) as u16),
@@ -61,7 +72,7 @@ pub fn played(t: &Track) -> Vec<Out> {
     let clips = t.clips.iter().filter(|c: &&Clip| !c.muted);
     let notes = clips.flat_map(|c| c.notes.iter()).filter(|n| !n.expression.muted);
     let used: std::collections::BTreeSet<u16> = notes.filter_map(|n| out(n.pitch)).collect();
-    let mut all = offered(plugin);
+    let mut all = offered(plugin, offers);
     all.retain(|o| used.contains(&o.id));
     all
 }

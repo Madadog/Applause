@@ -59,6 +59,7 @@ pub fn diff(old: &Document, new: &Document) -> Vec<Event> {
     crate::routing::diff_scenes(&mut events, w, new);
     crate::harmony::diff_harmony(&mut events, w, new);
     crate::tuning::diff_tuning(&mut events, w, new);
+    crate::words::diff_words(&mut events, w, new);
 
     // The track set: remove what is gone, add what is new. Removal comes first
     // so an id that was removed and re-added under a different kind is not
@@ -141,6 +142,7 @@ mod tests {
     use crate::routing::RoutingCommand;
     use crate::takes::TakeCommand;
     use crate::tempo::TempoCommand;
+    use crate::levels::Levels;
     use crate::timing::{Held, Timing};
     use crate::track::{TrackCommand, TrackKind};
     use crate::transport::TransportCommand;
@@ -225,6 +227,7 @@ mod tests {
                 usage: Use::Never,
             }
             .into(),
+            crate::words::WordsCommand::Set { text: "Down by the river".into() }.into(),
             MoverCommand::Add {
                 id: MoverId(800),
                 name: "Macro".into(),
@@ -326,6 +329,7 @@ mod tests {
                 name: "chorus".into(),
             }
             .into(),
+            RoutingCommand::SwapMix.into(),
             // A plugin chain, reordered, with a side-chain and a tweaked param.
             PluginCommand::Insert {
                 track: TrackId(1),
@@ -567,6 +571,12 @@ mod tests {
                 track: TrackId(2),
                 clip: ClipId(20),
                 timing: Timing::of(vec![Held { at: 1.0, to: 1.25 }]),
+            }
+            .into(),
+            ClipCommand::SetAudioLevels {
+                track: TrackId(2),
+                clip: ClipId(20),
+                levels: Levels::default().with(1.5, -4.0),
             }
             .into(),
             ClipCommand::SetResampling {
@@ -1001,6 +1011,8 @@ mod tests {
                 isolate: true,
             }
             .into(),
+            TrackCommand::SetReference { id: TrackId(2), on: true }.into(),
+            TrackCommand::SetOutputs { id: TrackId(2), pair: Some(1) }.into(),
             TrackCommand::Insert {
                 track: Box::new(crate::track::Track::new(
                     TrackId(40),
@@ -1021,6 +1033,7 @@ mod tests {
             }
             .into(),
             TuningCommand::Set { tuning: None }.into(),
+            crate::words::WordsCommand::Set { text: String::new() }.into(),
             TrackCommand::SetHarmonyUse {
                 id: TrackId(1),
                 usage: Use::Always,
@@ -1121,6 +1134,8 @@ mod tests {
                 name: "bridge".into(),
             }
             .into(),
+            RoutingCommand::SwapMix.into(),
+            RoutingCommand::DropOtherMix.into(),
             RoutingCommand::DeleteScene { index: 0 }.into(),
             RoutingCommand::RenameScene {
                 index: 0,
@@ -1303,6 +1318,12 @@ mod tests {
                 track: TrackId(2),
                 clip: ClipId(20),
                 timing: Timing::default(),
+            }
+            .into(),
+            ClipCommand::SetAudioLevels {
+                track: TrackId(2),
+                clip: ClipId(20),
+                levels: Levels::default(),
             }
             .into(),
             ClipCommand::SetResampling {
@@ -1652,6 +1673,7 @@ mod tests {
                 Command::Mover(x) => x.meta().id,
                 Command::Loop(x) => x.meta().id,
                 Command::Version(x) => x.meta().id,
+                Command::Words(x) => x.meta().id,
             })
             .collect();
         let missing: Vec<&str> = crate::document::registry()

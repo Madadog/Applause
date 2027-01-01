@@ -339,11 +339,13 @@ pub struct PreviewClock {
 
 /// What a preview plays.
 pub enum PreviewBody {
-    /// A buffer at the engine's rate, once through. `start` is the timeline
-    /// sample to wait for if the transport is rolling.
+    /// A buffer at the engine's rate, once through or round and round. `start` is the
+    /// timeline sample to wait for if the transport is rolling, which one that goes round
+    /// keeps to wherever the song jumps.
     Audio {
         source: Arc<Source>,
         start: Option<u64>,
+        looped: bool,
     },
     Notes {
         pattern: PreviewPattern,
@@ -362,6 +364,7 @@ enum Body {
     Audio {
         source: Arc<Source>,
         start: Option<u64>,
+        looped: bool,
     },
     Band {
         parts: Box<[Part]>,
@@ -382,7 +385,9 @@ struct Part {
 impl From<PreviewBody> for Body {
     fn from(body: PreviewBody) -> Self {
         let (parts, clock) = match body {
-            PreviewBody::Audio { source, start } => return Body::Audio { source, start },
+            PreviewBody::Audio { source, start, looped } => {
+                return Body::Audio { source, start, looped }
+            }
             PreviewBody::Notes {
                 pattern,
                 voice,
@@ -910,7 +915,7 @@ impl Player {
     }
 
     fn audio(&mut self, cell: &mut PreviewCell, n: usize, roll: Roll) -> bool {
-        let Body::Audio { source, start } = &cell.body else {
+        let Body::Audio { source, start, looped } = &cell.body else {
             return true;
         };
         let mut from = 0;
@@ -935,8 +940,19 @@ impl Player {
             cell.begun = true;
         }
         self.sounds = true;
+        let long = source.frames() as u64;
+        let looped = *looped && long > 0;
+        // Where the song goes, it goes: in step with the bars there too.
+        if let (true, true, Some(at)) = (looped, cell.rolling && from == 0, *start) {
+            if roll.playhead != cell.expect {
+                cell.frame = (roll.playhead + long - at % long) % long;
+            }
+        }
         let step = 1.0 / (FADE * roll.sample_rate).max(1.0);
         for j in from..n {
+            if looped && cell.frame >= long {
+                cell.frame = 0;
+            }
             let i = cell.frame as usize;
             if i >= source.frames() {
                 cell.played = true;

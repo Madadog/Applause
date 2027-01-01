@@ -586,6 +586,7 @@ impl Keymap {
         // Clips.
         g(&mut m, KeyChord::ch('b'), "clip.split-at-playhead");
         g(&mut m, KeyChord::ctrl('j'), "clip.merge-selected");
+        g(&mut m, KeyChord::ctrl('r'), "reference.toggle");
         g(
             &mut m,
             KeyChord::new(Mods::ALT, Key::Char('d')),

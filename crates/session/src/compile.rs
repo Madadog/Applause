@@ -459,8 +459,9 @@ pub fn compile_again(
     let inserts = inserts(document, ctx, kept);
     let many = document.tracks.len() + usize::from(inserts.is_some());
     for track in &document.tracks {
-        for (_, plugin) in track.chain() {
-            builder.proc(processor(plugin, ctx));
+        for (slot, plugin) in track.chain() {
+            let plays = matches!(slot, applause_model::plugin::PluginSlot::Instrument);
+            builder.proc(processor(plugin, ctx).plays(plays));
         }
         let mut node = node(track, document, ctx, plays, kept);
         node.tuned = document.tuning_of(track.id).map(|t| Arc::new(tuned(t, track)));
@@ -719,13 +720,18 @@ fn node(
                 .collect(),
         );
 
-    spec.route = match track.route {
-        Route::Master => RouteSpec::Master,
-        Route::Track(dest) => RouteSpec::Node(NodeId(dest.get())),
+    spec.route = match (track.reference, track.route) {
+        (true, _) => RouteSpec::Reference,
+        _ if track.outputs.is_some() => RouteSpec::Outputs {
+            pair: track.outputs.unwrap_or(1),
+            phones: track.kind == TrackKind::Bus,
+        },
+        (_, Route::Master) => RouteSpec::Master,
+        (_, Route::Track(dest)) => RouteSpec::Node(NodeId(dest.get())),
     };
-    spec.sends = track
-        .sends
-        .iter()
+    // Nothing of a reference gets into the mix.
+    let sends = track.sends.iter().filter(|_| !track.reference);
+    spec.sends = sends
         .map(|s| SendSpec {
             dest: NodeId(s.dest.get()),
             level_db: s.level_db,
@@ -1265,7 +1271,7 @@ fn soft_ends(clips: &List<AudioClip>, tempo: &TempoMap, counted: u32) -> Vec<(bo
 /// Whether `b`, which begins where `a` ends, goes on with the sound `a` was
 /// playing, as the two sides of a cut do.
 fn goes_on(a: &AudioClip, b: &AudioClip, samples: impl Fn(MusicalTime) -> u64) -> bool {
-    a.gain_db == b.gain_db && reads_on(a, b, samples)
+    a.gain_db == b.gain_db && a.levels == b.levels && reads_on(a, b, samples)
 }
 
 /// Whether `b`, which begins where `a` ends, reads on in the recording from where `a`
@@ -1390,6 +1396,15 @@ fn placed(
                     .fades(fades.0, fades.1);
             }
         }
+    }
+    if !c.levels.is_empty() {
+        // Where its moments are in the clip as it is heard.
+        let (long, speed) = (len as i64, c.read_rate());
+        spec = spec.line(c.levels.points().iter().map(|p| {
+            let under = c.timing.heard(p.at) * f64::from(rate) - offset as f64;
+            let at = (under / speed).round() as i64;
+            (if c.reversed { long - at } else { at }, p.db)
+        }));
     }
     Some((spec, there))
 }

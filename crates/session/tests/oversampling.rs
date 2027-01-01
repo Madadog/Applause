@@ -165,10 +165,12 @@ fn only_in_an_export_it_is_plain_when_played_and_the_same_in_every_file() {
         until: MusicalTime::BEAT,
         to: to.clone(),
         each_track: false,
+        sections: Vec::new(),
         format: SoundFormat::WavFloat,
         rate: None,
         level: HowLoud::AsItIs,
         ring_out: false,
+        about: Default::default(),
     };
     s.begin_export(export()).unwrap();
     s.finish_export().unwrap().unwrap();

@@ -172,6 +172,8 @@ pub struct Driver {
     /// is a question about this client and nothing else, and a surface has to be
     /// able to say so.
     pub learn: crate::learn::Learn,
+    /// The mixers with motor faders that are this client's — see [`crate::surface`].
+    pub surface: crate::surface::Surface,
     /// The controls being moved by hand while their lanes have them, for the
     /// gesture in progress — see [`crate::ops::lanes::Trim`].
     trims: Vec<crate::ops::lanes::Trim>,
@@ -236,6 +238,7 @@ impl Driver {
             trims: Vec::new(),
             as_played: false,
             learn: crate::learn::Learn::default(),
+            surface: crate::surface::Surface::default(),
             entropy: 0x243f_6a88_85a3_08d3,
             written: Vec::new(),
             save_meanwhile: false,
@@ -340,6 +343,7 @@ impl Driver {
             ctx.sample_rate = rate;
             ctx.entropy = self.entropy;
             ctx.from = self.copied_elsewhere(session);
+            ctx.offers = Some(session.offers());
             ctx.value = value;
             self.registry.resolve(id, &mut ctx)?
         };
@@ -392,6 +396,7 @@ impl Driver {
         self.edit = EditState {
             clipboard,
             keep_pitch: self.edit.keep_pitch,
+            groove: self.edit.groove,
             ..EditState::new()
         };
         self.touched = None;
@@ -1084,9 +1089,30 @@ impl Driver {
                 Vec::new()
             }
 
-            R::ImportAudio { track, path, at } => {
-                let events = session.import_audio(track, &path, at)?;
-                done.status = Some(format!("Imported {}", name_of(&path)));
+            R::ImportAudio { track, path, at, fit } => {
+                let song = session.document().tempo.bpm_at_tick(at);
+                let (events, own) = session.import_audio_at(track, &path, at, fit)?;
+                let name = name_of(&path);
+                done.status = Some(match own.filter(|own| (own / song - 1.0).abs() > 1e-6) {
+                    Some(own) => {
+                        let short = |bpm: f64| (bpm * 100.0).round() / 100.0;
+                        let (own, song) = (short(own), short(song));
+                        format!("Imported {name}: its {own} bpm brought to the song's {song}")
+                    }
+                    None => format!("Imported {name}"),
+                });
+                events
+            }
+            R::ImportFiles { track, paths, at, fit } => {
+                let many = paths.len();
+                let (events, failed) = session.import_files(track, &paths, at, fit);
+                done.status = Some(match &failed[..] {
+                    [] => format!("Imported {many} files"),
+                    [(path, why), ..] => {
+                        let of = many - failed.len();
+                        format!("Imported {of} of {many} files. {}: {why}", name_of(path))
+                    }
+                });
                 events
             }
             R::Stems { from, until, to } => {
@@ -1134,6 +1160,44 @@ impl Driver {
                 });
                 session.edit_all(cmds)
             }
+            R::RideClips { clips, much } => {
+                let hand = applause_session::Hand { much, most: 12.0 };
+                let rate = session.config().sample_rate as u32;
+                let mut cmds = Vec::new();
+                for (track, line) in session.ridden(&clips, hand)? {
+                    let doc = session.document();
+                    let its = doc.track(track).into_iter().flat_map(|t| &t.audio_clips);
+                    let its = its.filter(|c| clips.contains(&(track, c.id)));
+                    let its: Vec<_> = its.map(|c| (track, c.clone())).collect();
+                    cmds.extend(crate::ops::levels::drawn(doc, rate, &its, &line));
+                }
+                done.status = Some(match cmds.len() {
+                    0 => "They have that line already".into(),
+                    n => format!("Drew the volume line of {n} clip(s), to be changed by hand"),
+                });
+                session.edit_all(cmds)
+            }
+            R::MatchReference { asked } => {
+                let (_, _, song) = session.loudness();
+                // Anything under this is a song that has not begun.
+                if !(song.is_finite() && song > -60.0) {
+                    let why = "Play some of the song first: there is nothing yet to go by";
+                    return match asked {
+                        true => Err(why.into()),
+                        false => {
+                            done.status = Some(
+                                "Added. Once the song has been played for a while, make the \
+                                 reference as loud as it is"
+                                    .into(),
+                            );
+                            Ok(Vec::new())
+                        }
+                    };
+                }
+                let cmds = session.references_at(song)?;
+                done.status = Some(format!("The reference is as loud as the song: {song:.1} LUFS"));
+                session.edit_all(cmds)
+            }
             R::CutSilence { clips, below } => {
                 let (cmds, left) = session.without_silence(&clips, below)?;
                 done.status = Some(format!("Cut out the silence: {left} clip(s) left"));
@@ -1160,6 +1224,125 @@ impl Driver {
                         }
                     ),
                 });
+                session.edit_all(cmds)
+            }
+            R::HearGroove { clips } => {
+                use crate::ops::groove;
+                let hits = session.struck_in(&clips)?;
+                let tempo = &session.document().tempo;
+                let hit = |&(at, hard): &(f64, f32)| groove::Hit {
+                    at: applause_time::MusicalTime::from_beats(tempo.beat_at_seconds(at)),
+                    hard,
+                };
+                let hits: Vec<_> = hits.iter().map(hit).collect();
+                let heard = groove::of(tempo, &hits).ok_or("Too little is struck in it")?;
+                done.status = Some(heard.said(tempo, hits[0].at, hits.len()));
+                self.edit.groove = Some(heard);
+                Vec::new()
+            }
+            R::GiveGroove { before, clips, groove } => {
+                use crate::ops::tighten;
+                let ids: Vec<_> = clips.clips().iter().map(|(t, c)| (*t, c.id)).collect();
+                let hits = session.hits_of(&ids)?;
+                let (doc, rate) = (session.document(), session.sample_rate() as u32);
+                let to = |at| groove.line(&doc.tempo, at);
+                let (moves, did) = tighten::targets_by(&doc.tempo, &hits, groove.step, to);
+                let mut cmds = before;
+                cmds.extend(tighten::moved(doc, rate, &clips, &moves));
+                let ms = |s: f64| (s * 1000.0).round();
+                done.status = Some(match did.on {
+                    0 => "Nothing was heard in it that is near a line of the groove".into(),
+                    on => format!(
+                        "{on} hits are in the groove now, moved by {} ms on average and {} at most",
+                        ms(did.mean),
+                        ms(did.most),
+                    ),
+                });
+                session.edit_all(cmds)
+            }
+            R::LineUp { lead, each } => {
+                use crate::ops::tighten;
+                let (mut cmds, mut off) = (Vec::new(), Vec::new());
+                for clips in &each {
+                    let ids: Vec<_> = clips.clips().iter().map(|(t, c)| (*t, c.id)).collect();
+                    let moves = session.with_the_lead(lead, &ids)?;
+                    let (doc, rate) = (session.document(), session.sample_rate() as u32);
+                    cmds.extend(tighten::moved(doc, rate, clips, &moves));
+                    off.extend(moves.iter().map(|(at, to)| (at - to).abs() * 1000.0));
+                }
+                let name = session.document().track(lead).map_or("", |t| &t.name);
+                let most = off.iter().copied().fold(0.0, f64::max);
+                let mean = off.iter().sum::<f64>() / off.len().max(1) as f64;
+                done.status = Some(match (off.is_empty(), cmds.is_empty()) {
+                    (true, _) => format!("Nothing in it was heard to be the same as on {name}"),
+                    (_, true) => format!("It is together with {name} already"),
+                    _ => format!(
+                        "{} sounds are together with {name} now, moved by {mean:.0} ms on average \
+                         and {most:.0} at most",
+                        off.len()
+                    ),
+                });
+                session.edit_all(cmds)
+            }
+            R::MatchTone { part } => {
+                let (ours, theirs) = session.tones()?;
+                let rate = session.sample_rate();
+                let id = session.ids().processor();
+                let doc = session.document();
+                let (cmds, off) =
+                    crate::ops::tone::matched(doc, rate, (&ours, &theirs), part, id);
+                done.status = Some(match cmds.is_empty() {
+                    true => "The song is as like the reference as eight bands make it".into(),
+                    false => format!(
+                        "An EQ at the beginning of the master brings the song {:.0} % of the way to \
+                         the reference, from which it was {off:.1} dB off on average",
+                        100.0 * part
+                    ),
+                });
+                session.edit_all(cmds)
+            }
+            R::EvenMixes => {
+                let (now, other) = session.both_mixes()?;
+                let by = other - now;
+                let db = session.document().master.strip.gain_db + by;
+                done.status = Some(match by.abs() < 0.1 {
+                    true => format!("Both mixes are equally loud: {now:.1} LUFS"),
+                    false => {
+                        let way = if by > 0.0 { "up" } else { "down" };
+                        let by = by.abs();
+                        format!("The master is turned {way} by {by:.1} dB: both mixes are at {other:.1} LUFS")
+                    }
+                });
+                match by.abs() < 0.1 {
+                    true => Vec::new(),
+                    false => session.edit(applause_model::routing::RoutingCommand::SetMasterGain { db }),
+                }
+            }
+            R::RemoveNoise(tracks) => {
+                use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
+                let plugin = PluginRef::Builtin(BuiltinId::NoiseRemover);
+                let (mut cmds, mut said): (Vec<Command>, _) = (Vec::new(), Vec::new());
+                for track in tracks {
+                    let noise = session.noise_on(track)?;
+                    let Some(t) = session.document().track(track) else {
+                        continue;
+                    };
+                    said.push(format!("{:.0} dB on {}", noise.loud(), t.name));
+                    let has = t.fx.iter().position(|f| f.plugin == plugin);
+                    let params = has.map_or_else(Vec::new, |k| t.fx[k].params.clone());
+                    let slot = PluginSlot::Fx(has.unwrap_or(0));
+                    if has.is_none() {
+                        let id = session.ids().processor();
+                        cmds.push(PluginCommand::Insert { track, slot, id, plugin: plugin.clone() }.into());
+                    }
+                    let state = Some(noise.to_bytes().into());
+                    let patch = Patch { params, state, sounds: Vec::new() };
+                    cmds.push(PluginCommand::SetPatch { track, slot, patch }.into());
+                }
+                done.status = Some(format!(
+                    "The noise is at {}. How far it is turned down is set in the Noise Remover",
+                    said.join(", ")
+                ));
                 session.edit_all(cmds)
             }
             R::TuneVoice { clips, tones } => {
@@ -1250,6 +1433,24 @@ impl Driver {
                     .map_err(|e| format!("could not write {}: {e}", path.display()))?;
                 done.status = Some(format!("Exported the score to {}", path.display()));
                 Vec::new()
+            }
+            R::ExportDawProject(path) => {
+                let stays = session.export_daw_project(&path)?;
+                let name = name_of(&path);
+                done.status = Some(match &stays[..] {
+                    [] => format!("Exported the whole song to {name}"),
+                    stays => format!("Exported to {name}. Not in it: {}", stays.join("; ")),
+                });
+                Vec::new()
+            }
+            R::ImportDawProject(path) => {
+                let (events, brought) = session.import_daw_project(&path)?;
+                let said = format!("Imported {} track(s) from {}", brought.tracks, name_of(&path));
+                done.status = Some(match &brought.missing[..] {
+                    [] => said,
+                    missing => format!("{said}. Not here: {}", missing.join(", ")),
+                });
+                events
             }
             R::ImportMidi(path) => {
                 let before = session.document().tracks.len();

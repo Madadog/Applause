@@ -95,6 +95,17 @@ pub struct Track {
     /// Independent of `solo`.
     #[serde(default)]
     pub solo_isolate: bool,
+    /// Not part of the song but something to hold it up to, a finished recording as a
+    /// rule: heard only instead of the song and when that is asked for
+    /// ([`SessionPrefs::monitor_reference`](crate::prefs::SessionPrefs::monitor_reference)),
+    /// past the master channel, and never in what is exported.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reference: bool,
+    /// The pair of outputs of the sound card it goes straight to, past the master and not
+    /// in the song, as a mix for somebody's headphones does: 1 is outputs 3 and 4, the one
+    /// after that 2. `None`, and for a reference always, is where its route goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outputs: Option<u8>,
     /// A VCA master: another track whose fader scales this one's gain, without
     /// routing any audio.
     #[serde(default)]
@@ -290,7 +301,22 @@ fn is_auto(u: &Use) -> bool {
     *u == Use::Auto
 }
 
+/// The last pair of outputs a track can go to: 15 and 16.
+pub const LAST_PAIR: u8 = 7;
+
+/// What a pair of outputs is called, as they are numbered on a sound card.
+pub fn pair_name(pair: u8) -> String {
+    let first = 2 * u32::from(pair) + 1;
+    format!("Outputs {first} and {}", first + 1)
+}
+
 impl Track {
+    /// Whether it is part of the song: neither what that is compared with nor what goes
+    /// past it to somewhere else.
+    pub fn in_song(&self) -> bool {
+        !self.reference && self.outputs.is_none()
+    }
+
     /// Whether it is known to be a drum kit, whatever it plays: somebody said so, or
     /// its instrument is one.
     pub fn is_kit(&self) -> bool {
@@ -317,6 +343,8 @@ impl Track {
             input_trim_db: 0.0,
             polarity: false,
             solo_isolate: false,
+            reference: false,
+            outputs: None,
             vca: None,
             route: Route::Master,
             hears: None,
@@ -521,6 +549,18 @@ pub enum TrackCommand {
         id: TrackId,
         isolate: bool,
     },
+    /// Make an audio track something to compare the song with, or part of it again. See
+    /// [`Track::reference`].
+    SetReference {
+        id: TrackId,
+        on: bool,
+    },
+    /// Send it straight to a pair of outputs of the sound card, or where its route goes
+    /// again. See [`Track::outputs`].
+    SetOutputs {
+        id: TrackId,
+        pair: Option<u8>,
+    },
     SetArm {
         id: TrackId,
         arm: bool,
@@ -624,6 +664,14 @@ pub enum TrackEvent {
     SoloIsolateChanged {
         id: TrackId,
         isolate: bool,
+    },
+    ReferenceChanged {
+        id: TrackId,
+        on: bool,
+    },
+    OutputsChanged {
+        id: TrackId,
+        pair: Option<u8>,
     },
     ArmChanged {
         id: TrackId,
@@ -876,6 +924,26 @@ impl Document {
                 }
                 vec![E::SoloIsolateChanged { id, isolate }.into()]
             }
+            C::SetReference { id, on } => {
+                match self.track_mut(id) {
+                    Some(t) if on && t.kind != TrackKind::Audio => {
+                        return reject("only an audio track can be a reference".to_string())
+                    }
+                    Some(t) => t.reference = on,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::ReferenceChanged { id, on }.into()]
+            }
+            C::SetOutputs { id, pair } => {
+                if pair.is_some_and(|p| !(1..=LAST_PAIR).contains(&p)) {
+                    return reject("there are no such outputs".to_string());
+                }
+                match self.track_mut(id) {
+                    Some(t) => t.outputs = pair,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::OutputsChanged { id, pair }.into()]
+            }
             C::SetArm { id, arm } => {
                 match self.track_mut(id) {
                     Some(t) => t.arm = arm,
@@ -1028,6 +1096,16 @@ impl Document {
             E::SoloIsolateChanged { id, isolate } => {
                 if let Some(t) = self.track_mut(*id) {
                     t.solo_isolate = *isolate;
+                }
+            }
+            E::ReferenceChanged { id, on } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.reference = *on;
+                }
+            }
+            E::OutputsChanged { id, pair } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.outputs = *pair;
                 }
             }
             E::ArmChanged { id, arm } => {
@@ -1254,6 +1332,14 @@ pub(crate) fn diff_track(events: &mut Vec<Event>, work: &mut Document, nt: &Trac
             }
             .into(),
         );
+    }
+    if wt.reference != nt.reference {
+        let on = nt.reference;
+        emit(events, work, TrackEvent::ReferenceChanged { id, on }.into());
+    }
+    if wt.outputs != nt.outputs {
+        let pair = nt.outputs;
+        emit(events, work, TrackEvent::OutputsChanged { id, pair }.into());
     }
     if wt.arm != nt.arm {
         emit(

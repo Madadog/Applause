@@ -514,21 +514,4 @@ pub fn name_of(clip: &AudioClip) -> String {
     format!("{own} {}", file.unwrap_or_default())
 }
 
-/// The tempo that a name like "Funk Loop 98bpm" or "bpm_124_drums" says.
-pub fn said_tempo(name: &str) -> Option<f64> {
-    let name = name.to_lowercase();
-    let at = name.find("bpm")?;
-    let gap = |c: char| matches!(c, ' ' | '_' | '-' | '=' | ':');
-    let digits = |c: char| c.is_ascii_digit() || c == '.';
-    let before = name[..at].trim_end_matches(gap);
-    let before = &before[before.trim_end_matches(digits).len()..];
-    let after = name[at + 3..].trim_start_matches(gap);
-    let after = &after[..after.len() - after.trim_start_matches(digits).len()];
-    let sane = |s: &str| {
-        s.trim_matches('.')
-            .parse()
-            .ok()
-            .filter(|bpm| (20.0..=400.0).contains(bpm))
-    };
-    sane(before).or_else(|| sane(after))
-}
+pub use applause_session::own_tempo::said_tempo;

@@ -123,6 +123,9 @@ fn print_track(track: &applause_model::Track) {
     if let Route::Track(dest) = track.route {
         line.push_str(&format!("  -> track {}", dest.0));
     }
+    if let Some(pair) = track.outputs {
+        line.push_str(&format!("  -> outputs {} and {}", 2 * pair + 1, 2 * pair + 2));
+    }
     if let Some(vca) = track.vca {
         line.push_str(&format!("  vca {}", vca.0));
     }
@@ -130,6 +133,7 @@ fn print_track(track: &applause_model::Track) {
         ("mute", track.mute),
         ("solo", track.solo),
         ("iso", track.solo_isolate),
+        ("reference", track.reference),
         ("arm", track.arm),
     ] {
         if on {
@@ -298,13 +302,11 @@ fn document_end(document: &Document) -> applause_time::MusicalTime {
 /// is precisely the thing to find out *before* opening it somewhere.
 fn missing_audio(document: &Document, folder: &Path) -> Vec<PathBuf> {
     let mut missing = Vec::new();
-    for track in document.strips() {
-        for source in track.audio_sources() {
-            if let AudioSource::File(p) = source {
-                let resolved = package::resolve_audio(folder, p);
-                if !resolved.exists() && !missing.contains(&resolved) {
-                    missing.push(resolved);
-                }
+    for source in document.audio_sources() {
+        if let AudioSource::File(p) = source {
+            let resolved = package::resolve_audio(folder, p);
+            if !resolved.exists() && !missing.contains(&resolved) {
+                missing.push(resolved);
             }
         }
     }

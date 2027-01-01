@@ -125,9 +125,9 @@ impl Pull {
             return Err("That would feed back: the sound already comes from there");
         }
         if let Pull::Cord(Cord::Output(_)) = self {
-            let there = doc.track(id).is_some_and(|t| t.route == to);
-            let go = RoutingCommand::SetRoute { id, route: to };
-            return Ok(if there { Vec::new() } else { vec![go.into()] });
+            let Some(t) = doc.track(id) else { return Ok(Vec::new()) };
+            let there = t.route == to && t.in_song();
+            return Ok(if there { Vec::new() } else { crate::mixer::into_song(t, to) });
         }
         if onto == TrackId::MASTER {
             return Err("Sends go to other channels, and only an output to the master");
@@ -762,9 +762,11 @@ fn about(doc: &Document, t: &Track) -> String {
         out += &format!("\n{}", chain.join(", "));
     }
     if t.id != TrackId::MASTER {
-        let to = match t.route {
-            Route::Master => "Master",
-            Route::Track(d) => name(d),
+        let past = crate::mixer::past_the_song(t);
+        let to = match (&past, t.route) {
+            (Some(past), _) => past,
+            (_, Route::Master) => "Master",
+            (_, Route::Track(d)) => name(d),
         };
         out += &format!("\nGoes to {to}");
         if let Some(heard) = crate::outs::heard(doc, t) {

@@ -126,8 +126,8 @@ fn speaks(desk: &mut Desk<'_, '_>, ui: &mut Ui, layout: u32) {
         });
     });
     desk.knob(ui, p::WAIT, "wait", Unit::Ms).on_hover_text(
-        "Keeps this track back for a side-chain that comes late; \
-         the rest of the song waits for it",
+        "Keeps this track back, and the rest of the song with it. What plugins on the \
+         side-chain keep back is waited for already",
     );
 }
 

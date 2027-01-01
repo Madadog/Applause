@@ -227,6 +227,8 @@ pub struct Ctx<'a> {
     /// which case the track ids in it mean nothing here. `None` for a paste in
     /// the project the copy was made in. See [`crate::ops::foreign`].
     pub from: Option<&'a crate::clipboard::Origin>,
+    /// The outputs of the plugins that only they can name.
+    pub offers: Option<&'a applause_session::Offers>,
 }
 
 impl<'a> Ctx<'a> {
@@ -242,6 +244,7 @@ impl<'a> Ctx<'a> {
             sample_rate: 48_000,
             entropy: 0,
             from: None,
+            offers: None,
         }
     }
 
@@ -341,6 +344,8 @@ pub enum Edit {
     Slot(usize),
     /// See [`crate::EditState::keep_pitch`].
     KeepPitch(bool),
+    /// See [`crate::EditState::groove`].
+    Groove(crate::ops::groove::Groove),
 }
 
 /// Something only the assembled session can do.
@@ -412,6 +417,18 @@ pub enum Request {
         clips: Vec<(TrackId, applause_model::ids::ClipId)>,
         to: applause_session::ClipLevel,
     },
+    /// Draw the volume lines of these clips by what is heard of them, so that all of it is
+    /// as loud as the rest: so much of the way, 1 being all of it. See `Session::ridden`.
+    RideClips {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+        much: f32,
+    },
+    /// Set the level of every reference track's clips so that they are as loud, all in
+    /// all, as the song has been since it was last measured. Where it has not been
+    /// played, that is an error if it was `asked` for, and otherwise only said.
+    MatchReference {
+        asked: bool,
+    },
     /// Cut out of these clips where they stay under a level, in dB — see
     /// `Session::without_silence`.
     CutSilence {
@@ -424,6 +441,32 @@ pub enum Request {
         clips: crate::ops::stretch::Together,
         grid: MusicalTime,
     },
+    /// Listen to these clips for the groove they are played in, and remember it —
+    /// see [`crate::ops::groove`].
+    HearGroove {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+    },
+    /// Play these clips in the groove that was copied, with what goes before it.
+    GiveGroove {
+        before: Vec<Command>,
+        clips: crate::ops::stretch::Together,
+        groove: crate::ops::groove::Groove,
+    },
+    /// Have what is sung or played in each of these be together with what it is in the
+    /// recordings of another track — see [`crate::ops::tighten::leads`].
+    LineUp {
+        lead: TrackId,
+        each: Vec<crate::ops::stretch::Together>,
+    },
+    /// Bring the tone of the song this much of the way to that of its reference tracks, as
+    /// an equalizer before the other effects of the master.
+    MatchTone { part: f32 },
+    /// Turn the master up or down until this mix is as loud as the other of the two that are
+    /// compared.
+    EvenMixes,
+    /// Listen for the noise that is there all the time on these tracks, and have a noise
+    /// remover take it out: the one each has, or a new one before its other effects.
+    RemoveNoise(Vec<TrackId>),
     /// Put every note that is sung in these clips on the nearest of these, by listening to
     /// them — see [`crate::ops::voice`].
     TuneVoice {
@@ -455,6 +498,16 @@ pub enum Request {
         track: TrackId,
         path: PathBuf,
         at: MusicalTime,
+        /// Bring one that is a loop to the song's tempo.
+        fit: bool,
+    },
+    /// The same with several, as one step: one after another on `track`, or with none a track
+    /// each, all beginning there.
+    ImportFiles {
+        track: Option<TrackId>,
+        paths: Vec<PathBuf>,
+        at: MusicalTime,
+        fit: bool,
     },
     ExportMidi(PathBuf),
     /// Write these notes, and nothing else of the song's but its tempo, as a
@@ -467,6 +520,9 @@ pub enum Request {
     /// The score as MusicXML — see [`crate::score`].
     ExportScore(PathBuf),
     ImportMidi(PathBuf),
+    /// The whole song for another program, as a `.dawproject`.
+    ExportDawProject(PathBuf),
+    ImportDawProject(PathBuf),
     /// Every note in a MIDI file as one clip on an existing MIDI track, at a
     /// position — what dropping the file on the track means.
     ImportMidiOnto {

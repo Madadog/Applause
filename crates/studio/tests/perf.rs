@@ -135,6 +135,7 @@ fn arrange_over(
                 overview,
                 links: Default::default(),
                 moments: Default::default(),
+                levels: Default::default(),
                 headers: applause_studio::header::Headers {
                     meters: &mut Default::default(),
                     width: &mut 168.0,
@@ -953,7 +954,7 @@ fn reshaping_ten_thousand_notes_is_a_frame_or_two_and_a_small_change_is_small() 
         Reshape::Arpeggio(Default::default()),
     ] {
         let start = clock::now();
-        let next = phrase::shaped(&base, shape, min, None, &mut ids);
+        let next = phrase::shaped(&base, shape, min, &Default::default(), None, &mut ids);
         let cmds = phrase::diff(&base, &next);
         let took = start.elapsed();
         println!(
@@ -971,7 +972,7 @@ fn reshaping_ten_thousand_notes_is_a_frame_or_two_and_a_small_change_is_small() 
     );
 
     // A slider nudged: only the notes it changed are sent.
-    let a = phrase::shaped(&base, Reshape::Velocity(Velocity::default()), min, None, &mut ids);
+    let a = phrase::shaped(&base, Reshape::Velocity(Velocity::default()), min, &Default::default(), None, &mut ids);
     let b = phrase::shaped(
         &base,
         Reshape::Velocity(Velocity {
@@ -979,6 +980,7 @@ fn reshaping_ten_thousand_notes_is_a_frame_or_two_and_a_small_change_is_small() 
             ..Velocity::default()
         }),
         min,
+        &Default::default(),
         None,
         &mut ids,
     );

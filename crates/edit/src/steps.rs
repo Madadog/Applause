@@ -105,6 +105,10 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 T::ArmChanged { id, arm } => {
                     (kind(5, "", format!("Record arm {}", on_off(*arm))), id)
                 }
+                T::ReferenceChanged { id, on } => {
+                    (kind(5, "", format!("Reference {}", on_off(*on))), id)
+                }
+                T::OutputsChanged { id, .. } => (kind(5, "", "Output"), id),
                 T::VcaAssigned { id, .. } => (kind(5, "", "VCA"), id),
                 T::HarmonyUseChanged { id, .. }
                 | T::TunedChanged { id, .. }
@@ -126,6 +130,8 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 R::SendRemoved { id, .. } => (kind(5, "send", "removed"), id),
                 R::SendLevelChanged { id, .. } => (kind(5, "", "Send level"), id),
                 R::SendPreChanged { id, .. } => (kind(5, "", "Send before or after the fader"), id),
+                R::OtherMixChanged { other: Some(_) } => return song(kind(0, "", "The other mix")),
+                R::OtherMixChanged { other: None } => return song(kind(0, "", "This mix kept")),
                 R::SceneSaved { .. } => return song(kind(5, "scene", "saved")),
                 R::SceneDeleted { .. } => return song(kind(5, "scene", "deleted")),
                 R::SceneRenamed { .. } => return song(kind(5, "scene", "renamed")),
@@ -235,7 +241,8 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 | C::AudioSoftChanged { track, .. }
                 | C::AudioStretchAlgoChanged { track, .. }
                 | C::AudioResamplingChanged { track, .. }
-                | C::AudioTimingChanged { track, .. } => (kind(7, "clip", "changed"), track),
+                | C::AudioTimingChanged { track, .. }
+                | C::AudioLevelsChanged { track, .. } => (kind(7, "clip", "changed"), track),
                 C::ResamplingChanged { .. } => return song(kind(7, "", "Resampling")),
             };
             return on(k, t);
@@ -289,6 +296,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
         }
         Event::Learn(_) => (kind(7, "", "Controller assigned"), None),
         Event::Mover(_) => (kind(4, "", "LFO or macro"), None),
+        Event::Words(_) => (kind(3, "", "Notepad"), None),
         Event::Tuning(_) => (kind(3, "", "Tuning"), None),
         Event::Harmony(_) => (kind(6, "", "Chords or key"), None),
         Event::Take(_) => (kind(5, "", "Takes"), None),

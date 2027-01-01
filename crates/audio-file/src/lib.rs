@@ -1,5 +1,5 @@
 //! Sound files: written as WAV, of 16 or 24 bits (dithered) or 32-bit float, as FLAC
-//! or as Opus ([`SoundWriter`]), read from those and from most others there are
+//! or as MP3 or Opus ([`SoundWriter`]), read from those and from most others there are
 //! ([`Kind`]), and resampled.
 //!
 //! The writers either take a whole buffer, or — [`WavWriter`] — take one a
@@ -15,6 +15,7 @@ use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod about;
 mod adpcm;
 mod aiff;
 mod caf;
@@ -24,6 +25,7 @@ mod flac_write;
 mod kind;
 mod marks;
 mod mp4;
+mod mp3_write;
 mod mpeg;
 mod ogg;
 mod packed;
@@ -35,6 +37,7 @@ mod source;
 mod stored;
 mod table;
 mod write;
+pub use about::About;
 pub use kind::{is_sound, Kind, ENDINGS, KINDS};
 pub use marks::{marks, Loop, Marks};
 pub use reader::{encode, Codec, WavInfo, WavReader};
@@ -152,7 +155,14 @@ impl Form {
     /// is a piece for the true lengths: then it is an RF64, which is read by
     /// most of what is made to read files that long.
     fn head(self, data: u64, room: bool) -> Vec<u8> {
-        let size = |room: bool| 36 + data + if room { 8 + LENGTHS as u64 } else { 0 };
+        self.head_and(data, room, 0)
+    }
+
+    /// And with so many bytes of something else after the sound.
+    fn head_and(self, data: u64, room: bool, after: u64) -> Vec<u8> {
+        let size = |room: bool| {
+            36 + data + after + if room { 8 + LENGTHS as u64 } else { 0 }
+        };
         let long = u32::try_from(size(room)).is_err();
         let room = room || long;
         let short = |n: u64| match long {

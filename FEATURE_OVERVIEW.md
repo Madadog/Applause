@@ -202,6 +202,15 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   goes there and selects it; double-click the name to rename it; move to the
   playhead; remove; add), and every mixer scene (recall, rename in place,
   delete, save the mixer as a new one).
+- Notepad — **[GUI]** File ▸ Notepad: plain text at the right of the arrangement,
+  saved with the song: its words, who plays what, what is still to be done.
+  - **+ Place** writes where the playhead is, as "bar 17" or "bar 17 beat 3". Any place
+    written like that, typed or not, is shown in another colour, and a Ctrl-click on it
+    goes there.
+  - What is written under a place is lit while the song plays from there to the next, so
+    the words can be sung from the screen. For that the place begins its line.
+  - Typing that goes on without a pause of two seconds is one step of undo. No fonts, no
+    pictures, and no words sung by themselves: the words on notes are their own.
 - Health — **[GUI]** DSP load always, xruns when nonzero, and what a recording
   lost (frames / MIDI events / whole takes) when nonzero, beside the device.
 
@@ -383,11 +392,68 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   at any height. The width is kept in the settings.
 - Loudness (LUFS) — **[GUI]** read-only readout on the master strip; reset is
   **[Menu]**.
+- **Two mixes, A and B** — **[GUI]** *Compare Two Mixes* in the Locations window, **[Menu]**
+  Mixer ▸ Two Mixes ▸ *Hear the Other Mix (A/B)* (`scene.compare`). The mix as it is now
+  is kept as A, and you go on as B; from then on the same verb, the two letters in that window or the
+  letter at the foot of the master strip go from one to the other, while the song plays. Each
+  has its own faders, pans, widths, shelves, mutes and send levels, its own effects with
+  every setting, and its own master. *Keep This One* (`scene.compare-end`) lets go of the
+  other. Both are saved with the song, and going over is a step that can be undone.
+  - *As Loud as the Other* (`scene.compare-even`) listens to both, here and there through the
+    song, and turns the master of the one that is heard up or down until they are equally
+    loud, since the louder of two sounds better.
+  - Nothing is lost on the way: an effect the other mix does not have is off there, and
+    still on the strip with its settings and its automation. One that was deleted since is
+    put back.
+  - What is the same in both: instruments, clips, automation (a control with a lane goes by
+    its lane), where tracks go, and tracks made since A was kept. Solo is not touched.
 - Mixer scenes — **[GUI]** the Locations window: save, recall, rename, delete.
-  Also **[Menu]**. A scene keeps every fader, pan, width, shelf, mute and send.
+  Also **[Menu]**. A scene keeps what a mix is, as above, under a name. One saved before
+  scenes had the effects in them brings back the faders, pans, mutes and sends only.
 - Monitor / control-room mono, dim (−20 dB), cut — **[GUI]** three switches at
   the foot of the master strip; also **[Menu]**. On what reaches the speakers,
   the click included; a bounce is never affected.
+- Reference songs — **[Menu]** *Add a Reference Song…*, which is in *+ Add track* too:
+  a finished song to hold this one up to. It gets an audio track that is not in
+  the song: it goes past the master channel and its effects, a solo leaves it
+  alone, and no export, stem or length of the song has any of it.
+  - **Ctrl+R**, the **ref** switch beside mono, dim and cut, or **[Menu]** *Hear the
+    Reference, Not the Song* goes over to it and back while both play on, so it is the
+    same bar of each. The top of the window says *reference* while it is on. The
+    loudness readout goes on measuring the song, and the switch is off again when the
+    program is opened.
+  - What is louder sounds better, so it is made as loud as the song is when it is
+    added, if any of the song has been played, and with **[Menu]** *Make the Reference as
+    Loud as the Song* at any time. It goes by the loudness of what has been
+    played since the readout was last reset, and sets the clips' own levels.
+    Effects on the reference track are heard, but not counted.
+  - **[Menu]** *Match the Tone of the Reference…* brings the balance of lows, middle and
+    highs nearer to its own: both are listened to in eight places (all of a short one),
+    and what lies between them, spread over about an octave and no more than 12 dB, becomes
+    an ordinary EQ at the beginning of the master channel, to be looked at, changed or
+    switched off. It asks how far of the way to go; half is a good start, as no two songs
+    should be quite alike. Asked for again, it sets the same EQ anew, unless you moved its
+    bands or changed how wide they are: then there is another.
+  - Any audio track can be one: **[Menu]** *Use the Track as a Reference*, or the output
+    button of its strip. Several are heard together, so mute those you do not want.
+- Headphone mixes — **[Menu]** Mixer ▸ Outputs ▸ *Add a Headphone Mix*: what the singer
+  hears, apart from what the speakers play, on outputs 3 and 4 of the sound card (the
+  next one on 5 and 6, as far as 15 and 16). It is a bus that is not in the song, with a
+  send before the fader from everything that goes to the master, as loud as it is just
+  then. Turn a send up for more of that in the headphones, or put a reverb on the bus for
+  the singer alone; the faders of those tracks change nothing there.
+  - Tracks that go to a bus are in it by way of their bus, so as the bus has them. For one
+    of them by itself, give it a send of its own.
+  - *Make the Headphone Mix Like the Song* sets the sends to the faders again, and takes in
+    tracks added since.
+  - The click is in both. *Metronome in the Headphones Only* keeps it off the speakers, and
+    so out of an open microphone. Mono, dim and cut are about the speakers alone.
+  - Any track can go straight to other outputs, to play it through an amplifier, say: the
+    output button of its strip ▸ *Straight to*, or **[Menu]** *Send the Track Straight to
+    Outputs…*. Put back to the master or a bus, it is in the song again. No export or stem,
+    nor the length of the song, has any of it.
+  - The sound card is opened with as many outputs as the song asks for, except while
+    something is recorded. If it has fewer, the line at the foot says so.
 - Track colour — **[GUI]** right-click a header or a strip's name ▸ Colour:
   twelve named swatches, None, or Other… for any `#rrggbb`. Applies to the
   selection when the track is in it. The header wears it as a bar down its
@@ -519,9 +585,7 @@ Limits:
   under the picture says how many milliseconds. Playback is never held up.
 - With many tracks the pictures take turns: the sum and the lit track are read
   every frame, the rest as time allows.
-- Points are lined up with each other by the latency the engine has computed. A
-  send into a bus that is differently late can really be heard out of step; the
-  picture shows it lined up.
+- Points are lined up with each other by the latency the engine has computed.
 - How the window was being used (picture, averaging, tilt) is not saved.
 - Sampling reaches back only as far as the point has been on screen.
 
@@ -565,7 +629,7 @@ Limits:
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
   Split at Playhead, Glue Clips, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
   the row says what it will do), Rename…, Reverse, Set Gain…,
-  Normalise…, Even Out Loudness, Crossfade, Cut Out Silence…, Write as Notes,
+  Normalise…, Even Out Loudness, Volume Line, Crossfade, Cut Out Silence…, Write as Notes,
   Stretch and Resampling (audio), Delete. A clip outside the selection is selected first;
   inside it, the menu acts on the whole selection. Right-clicking an empty
   stretch of a track offers **Paste Here**, a paste at the playhead, all the
@@ -587,7 +651,8 @@ Limits:
   track, so their ids change.
 - Audio clips — **[GUI]** move, resize, select, and **drawn with their
   waveform** (peaks summarised when the audio arrives; the drawing follows the
-  clip's read offset, stretch, pitch and reverse).
+  clip's read offset, stretch, pitch and reverse, and is as tall as the clip is loud:
+  its gain, its volume line and its fades, also while they are dragged).
 - **What a clip shows** — **[GUI]** its notes however short the row or narrow the
   clip, in the middle of it where they are of one or two pitches; a name on a
   darker strip of its own. Every other bar is a little lighter behind the tracks
@@ -608,6 +673,24 @@ Limits:
     nothing else: **wherever one clip's fade-out and the next one's fade-in both
     cover just the overlap, both are heard**, so it can be made by hand too, and
     dragging either fade away from the other's length takes it apart.
+  - **A volume line inside each clip**: how loud the recording is from one moment to the
+    next, before every effect of the track, so that a compressor is given an even voice.
+    - **Drawn for you** — *Volume Line* inside Clip, and in a right-click on the clip:
+      **Even Out Inside Clips…** (`clip.ride-levels`) listens to every
+      phrase and draws a line that brings the soft ones up and the loud ones down, by 12 dB
+      at the most. It asks how much of the way to go: 100 % makes all of it as loud, 70 %
+      leaves some of the playing. Silence and breath between the phrases are not brought
+      up. The selected clips of one track are listened to together.
+    - **By hand** — *Volume lines of recordings, to draw them* under **Show** in the
+      toolbar, or *Volume Line* ▸ *Show the Lines, to Draw Them* in a right-click on the
+      clip. Press on the line and drag to make a point, drag a point up, down or along
+      between its neighbours, double-click it to remove it. A plate says how many decibels:
+      a third of the way down is as recorded, the top is +12 dB and the bottom is silent.
+      Without the switch a line that was drawn is still shown, and the clip is moved as ever.
+    - The points belong to the recording and not to the song: they stay on their word when
+      the clip is moved, cut, glued, stretched, reversed or its timing is changed. The
+      pieces of one recording that have the same line are drawn on together.
+    - **Clear Volume Lines** (`clip.clear-levels`) takes them away. Each is one undo step.
   - **Cut Out Silence…** (`clip.cut-silence-selected`): the clip is cut into the
     parts louder than the level typed (−45 dB unless told otherwise), each left
     where it was with a little room before and after.
@@ -816,6 +899,38 @@ Limits:
     recording that was cut up and still reads on.
   - A hit cannot be dragged past the one beside it. The new timing is worked out beside
     the song, as a stretch is, and the clip is heard as it was until it is ready.
+- **A double lined up with the lead** — **[GUI]** right-click a double, a harmony or a
+  second guitar ▸ *Timing* ▸ *Line Up With* ▸ the track it is to be together with. The two
+  are listened to side by side and every syllable or note of the double is heard when the
+  same one is in the lead. They need not be the same voice nor the same notes, only the
+  same words or the same playing. The lead stays as it is; the pitch and the sound of the
+  double do too, and *Half as Tight* gives back some of what was between them.
+  - What is not found in both stays between its neighbours, and nothing is moved by more
+    than 0.4 seconds: put the clip roughly in place first. Several doubles can be
+    selected, and each is lined up by itself.
+  - **[Menu]** Clip ▸ Timing ▸ Line Up with Another Track… asks for the name, and begins
+    with the nearest track that has a recording at the same time.
+  - Of a line sung twice by the built-in singer, the second time four semitones higher and 55
+    ms off on average, every syllable came to within 45 ms and most to within 10. It has
+    not been tried on real singers.
+- **The groove of a part, put on another** — **[GUI]** how far off the grid a part is
+  played, and how loud, at each place in the bar: a drummer's late backbeat, a shaker's
+  push, the swing of a loop. Any recording with clear hits has one, and so has any MIDI
+  clip; a bass can be made to sit with the drums it was not played to.
+  - *Copy the Groove* and *Play It in the Copied Groove* are in a right-click on a clip
+    (for audio under *Timing*) and in *Timing* inside Clip. Copying says how many hits
+    there were and how far off they are. It is kept until another is copied, and
+    from one song to the next while Applause is open.
+  - It is one bar long, the average of all the bars that were copied, in eighths if that
+    is what was played, swung or not, and otherwise in sixteenths. Where nothing was
+    played in one beat it goes by the others.
+  - **Notes** take all of its timing and half of its loudness, so that a part's own
+    accents are still there; the piano roll has a panel with both by a slider
+    (*Reshaping a phrase, live*, below). A chord stays as spread as it was, and notes
+    between the lines of the groove go along with those around them.
+  - **Recordings** take the timing, stretched between the hits as above, and *Half as
+    Tight* and *As It Was Played* work on it. Their loudness stays. Clips of both kinds
+    can be given it at once, as one undo step.
 - **The pitch of a recorded voice, note by note** — what is sung is heard by listening, and
   any note of it can be put where it was meant. Its loudness, its words and the colour of
   the voice stay, and so does everything that is not near a note that was changed: that is
@@ -1228,9 +1343,11 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   - Bends are played by all the instruments here but the organ (one shaft turns
     all its notes); modulation by all but the organ, the electric pianos and the
     drums, each as its wheel does, mostly vibrato. **CLAP** instruments that take
-    CLAP note events play both (`TUNING` and `BRIGHTNESS`). Those two are not
-    sent to MIDI-only CLAP plugins, LV2 or VST3, not recorded from a keyboard
-    (there is no MPE input) and not written to MIDI files; pressure is all of these.
+    CLAP note events play both (`TUNING` and `BRIGHTNESS`), and **VST3** ones that
+    say they know a note's tuning and brightness. Those two are not
+    sent to MIDI-only CLAP plugins or LV2 and not written to MIDI files; pressure is
+    both of these. All three are recorded from a keyboard that plays them (*MPE*, under
+    MIDI inputs).
 - **Writing on notes** — **[GUI]** double-click a note with the Cursor to write
   on it: a syllable for a voice to sing, or a way of playing such as `mute`.
   Enter or a click elsewhere keeps it, **Tab** keeps it and goes on to the next
@@ -1459,6 +1576,10 @@ the panel and keeps what it had done.
   with a slow bend that is there, and stops for a slide.
 - **Modulation** (Shift+M) — from one amount to another, over each note or once
   over all of them, curved or not.
+- **Copied groove** (Shift+U) — the notes as another part is played, the one *Copy the
+  Groove* was used on (in this menu too, for the selected notes). The panel has a
+  picture of its bar, each place as far off its line and as high as it was played late
+  and loud, and two sliders: how much of its timing and how much of its loudness.
 
 ### Choosing notes by rule
 
@@ -1576,6 +1697,16 @@ Besides the tools (1–4) and the keys above:
 - A Sampler offers every key that has a recording for that key alone: pads, slices and
   drum kits, not an instrument spread over the keys. Up to 32 sounds of one instrument.
 - Another kit can be chosen afterwards: its snare is still on the snare's track.
+- **Plugins from elsewhere** — an instrument in CLAP, VST3 or LV2 with more than one
+  output offers each past its first, by its own name for it, in the same menus; *Each
+  Output* takes them all. Which drum plays into which is set in the plugin's own window,
+  and what goes into an output that has no track is not heard, as it was before. LV2
+  does not say which outputs are a pair, so they are taken two by two. It works for
+  one in a process of its own too.
+  - Many a VST3 plugin plays everything into its first output until it is told that the
+    others are wanted, and can be told only as it is made. So it is made again, with what
+    it has in it, when the first of its outputs gets a track and when the last is taken
+    away: a big library is read again then.
 
 ## Synths and drum machines outside the computer
 
@@ -1985,6 +2116,32 @@ stepped by hand are left alone, and so are those that are not selected.
   trim. One bound to a fader now reaches −∞ at the bottom of its throw; a
   binding made before still stops at −60.
 
+**A mixer with motor faders** — **[GUI]** tick its port at *Mixer on* in the audio device
+window, and set it to Mackie Control (MC), which most of them speak: Mackie's own, Behringer's
+X-Touch, iCON's, and others. Its faders, lamps and displays show the song as it is, whatever
+moves it, and go along with a ride. Several boxes are side by side in the order they were
+ticked in. It is looked for at every launch, and again when it is unplugged.
+
+- **Faders** are the tracks', or the buses', that the mixer shows, and the master's. From the
+  first touch to the last finger off is one undo step. A ride is trimmed as on the screen, and
+  recorded in Touch for as long as the finger is on. **Flip** gives the faders what the dials
+  have.
+- **Arm, solo, mute, select**, with their lamps; Select with Shift adds a track. **Bank** and
+  **Channel** go along the tracks; *MIDI Tracks*, *Audio Tracks* and *Busses* leave only
+  those, and *Global View* brings all back.
+- **Dials**: *Pan*; *Track*, the width; *EQ*, the low shelf and pressed again the high one;
+  *Send*, the first send of each track, and pressed again the next; *Instrument*, the
+  parameters of the one on the selected track; *Plugin*, its plugins, one of which is then
+  picked by pressing its dial. The left and right arrows turn the page. A dial pressed goes
+  back to its default, and with Shift it is finer.
+- **The displays** have the track's name (or the parameter's) and the value under it, in the
+  track's colour on an X-Touch, the meters, and the time in bars or minutes (*SMPTE/Beats*).
+- **Transport**: play, stop, record, *Cycle*, *Click*; *Rewind* and *Fast Forward* go bar by
+  bar, and with Shift to the markers; the wheel goes by the grid. *Marker* puts one here, and
+  F1 to F8 go to the first eight; with Shift they recall mixer scenes. *Undo* (with Shift,
+  redo), *Save*, and two foot switches: play or stop, and record.
+- *Read*, *Touch*, *Latch* and *Write* are for all lanes of the selected track.
+
 **Follow a sound** — **[GUI]** right-click a fader, a pan, an `M`, a send or a
 parameter's name ▸ **Follow a Sound…**, or the same in a lane's `▾` and its
 right-click menu; **[Menu]** Automation ▸ Follow a Sound…. A window in which the
@@ -2384,6 +2541,38 @@ lane with points is in charge for the whole song, not only under its clips.
   - Bypassed, it lets the sound through as it came, and what is on its parts is
     skipped.
   - 7 presets, which set how it splits and put no effects on the parts.
+- **Noise Remover** — **[GUI]** right-click a recording ▸ *Take Out Steady Noise* (also
+  **[Menu]** Clip ▸ Recording), or from any effect picker: hiss, a hum, a fan, whatever is
+  there all the time, turned down under what is not.
+  - It listens to the recordings on the track for the moments with nothing but noise in
+    them, and an effect that knows that noise goes before the track's others. It needs a
+    second or two of them, and says so where there are none. The recording itself stays as
+    it is, and the noise learned is kept with the song.
+  - The window draws what goes in, what comes out and the noise by frequency. *Learn the
+    Noise* listens again, after a change of clip gain, say. *By* is how far it goes down:
+    less sounds more natural. *Smooth* keeps what is left from chirping; turn it down for
+    what is plucked. *What is taken* should have only noise in it.
+  - It is 43 ms late at 48 kHz, which the mix makes up for: turn it off while you sing
+    through it. 0.6 % of a core. 4 presets, which leave the learned noise alone.
+  - In a test with hiss and a hum under three notes, the noise between them went down by
+    14 dB when asked for 14, that under them by 11, and the notes' overtones stayed within
+    half a dB. It does not follow a noise that changes, such as traffic, and has not been
+    tried on real recordings. A project with one in it does not open in a version from
+    before it.
+- **De-esser** — **[GUI]** in every effect picker: turns what is sharp in a voice down for
+  as long as it is sharp.
+  - It goes by how much there is over a frequency beside how much there is under it, and
+    not by how loud the voice is, so a line sung softly needs no other setting. What is not
+    sharp comes out as it went in, to the bit.
+  - The picture is the last four seconds: how sharp the voice was, and from the top what
+    was taken. Drag the line across to where a sound begins to be too sharp.
+  - *At most* is how much may go before a voice lisps. *What is high* turns down a shelf,
+    *All of it* the whole voice. *What is taken* lets you hear that by itself: there
+    should be an "s" in it here and there, and no words.
+  - No latency, 0.2 % of a core. 7 presets, two of them for guitar strings and cymbals.
+  - On the built-in singer's "she sells sea shells" the "s" came down by 3 dB or so as it is
+    set at first, and the vowels by nothing. It has not been tried on real singers. A
+    project with one in it does not open in a version from before it.
 - **Transient Shaper** — **[GUI]** *attack* and *sustain*, up or down by as much as
   24 dB. It goes by how a sound moves and not by how loud it is: there is no
   threshold, and a soft hit is shaped like a hard one.
@@ -2583,8 +2772,9 @@ lane with points is in charge for the whole song, not only under its clips.
     on the other side, *freeze* holds it, *even synth* brings up what the synth has
     little of.
   - Consonants: *hiss*, or the top of the voice's own.
-  - No latency. *Wait* keeps its own track back, up to 100 ms, for a side-chain that
-    comes late, and the song waits with it.
+  - No latency. A side-chain that comes late is waited for without being asked. *Wait*
+    keeps its own track back by up to 100 ms more, and the song waits with it. Songs made
+    before side-chains were waited for may have it set for that: put it back to nothing.
   - 0.7 % of a core with 16 bands, 1.5 % with 40 crisp ones, 1.6 % with the synth in
     it as well, 0.05 % while nobody speaks. 17 presets.
 - In time with the song means at the song's place: the same bar sounds the same
@@ -4228,8 +4418,8 @@ lane with points is in charge for the whole song, not only under its clips.
   a second after the engine has let go of it (`hosts::ending`). The last copy
   from any one library stays in memory until another takes its place, because
   some toolkits cannot be shut down and started again.
-- A CLAP plugin is handed every port it has. The first output is the one heard;
-  a second input is the side-chain.
+- A CLAP plugin is handed every port it has. The first output is the one heard, and the
+  others on tracks of their own; a second input is the side-chain.
 - A plugin is made in clean memory: what it asks for while it is being made is
   wiped first (`hosts::clean`). Surge XT Effects reads fields it has not set, and
   ended the program when it was made a second time. It costs memory in a plugin
@@ -4303,6 +4493,12 @@ lane with points is in charge for the whole song, not only under its clips.
   or upgrades. Loading one is a single undo step that puts back exactly what
   was playing.
 - Plugin delay compensation — **[Headless]** (engine behaviour; no UI wanted).
+  Whatever a plugin keeps back, everything is together again: tracks on their way to a
+  bus or the master, each send, before the fader or after it, and so a headphone mix, and
+  what an effect is keyed by. A compressor on the bass hears a kick at the moment it was
+  played, whichever of the two tracks has something late on it: the earlier waits for
+  the later. What is drawn for a fader, a mute, a pan, a send, a shelf, a plugin's
+  knob or its being on is on the sound it was drawn over, however late that gets there.
 
 ## Recording & input
 
@@ -4328,6 +4524,15 @@ an audio strip's **in** button, the Audio Device dialog.
   armed, recording from that socket, one undo); a **trim**; **Tune**. Up to
   64 inputs. Nothing has to be armed for a meter to move, and the inputs are
   only measured while something is showing them.
+- Long recordings — nothing to switch on. A song may have **more sound in it
+  than fits in memory**: once what it plays adds up to more than half a gigabyte
+  (about three quarters of an hour of one microphone), the longest recordings,
+  imported files and frozen tracks are moved to a file on the disk, beside the
+  song and never while something is recorded, and are played from there. The
+  program reads ten seconds ahead of the song, and of where its loop begins. The
+  file is in the folder takes are kept in, has no name, and is gone when the song
+  is closed or the program ends, however it ends. The sound is the same to the
+  last bit. Not in the browser.
 - Names — **[GUI]** typed in that window, kept **per interface on this
   machine**, and shown wherever an input is picked: `in 3 Kick` on a strip,
   `In 5–6 OH L + OH R` in a menu. A socket nobody has named is called **what
@@ -4448,6 +4653,17 @@ an audio strip's **in** button, the Audio Device dialog.
   a keyboard switched on later needs no trip to the dialog. Matched by name
   without the ALSA client numbers, which change when a USB device is
   replugged.
+- Keyboards that bend every note by itself (MPE) — a Seaboard, a LinnStrument, a
+  Continuum. Each finger bends its own note, leans on it (pressure) and slides up the key
+  (modulation, counted from where the finger came down, so that no note begins half way
+  up), on every instrument that plays what is drawn on a note, and it is all recorded as
+  lines on the notes, thinned to the few points a hand would have drawn. The notes are on
+  one channel, as from any other keyboard. One that says what it is when it is plugged in
+  is known by that; for one that does not there is **[GUI]** an *MPE* tick beside its port
+  in the same dialog, remembered for the port. Two zones are two channels, 1 and 16. The
+  range of a bend is 48 semitones unless the keyboard says otherwise, of which a note
+  takes 24 either way. What a finger does after its key is up is not heard. It has been
+  tried with messages made for the purpose, not with such a keyboard.
 - Live MIDI — **[GUI]** playing the keyboard sounds the armed track's
   instrument, or — with nothing armed — **the selected MIDI track's**. **A press
   on an instrument's window** (a built-in's or a plugin's own) selects its track
@@ -4571,6 +4787,18 @@ an audio strip's **in** button, the Audio Device dialog.
   notes on the selected track, through its own instrument and effects, rather
   than on the drum machine or a synth. Also Transport ▸ Autoplay in the Browser
   and Stop the Preview.
+- **Sample loops at the song's tempo** — **[GUI]** **How…** ▸ *Sample loops at the song's
+  tempo*, on until it is switched off. A click on a loop plays it round and round at the
+  song's tempo, at its own pitch, and on the song's bars while the song plays; the line
+  below says what its own tempo is. Dropped on the timeline, or used by a double-click, it
+  is a clip that is stretched like that and exactly as many beats long, and the status line
+  says by what; *Back to Its Own Speed* on the clip undoes it, as Ctrl+Z does the drop.
+  - It is a loop if the file says so (what makers of sample packs write into a WAV), if its
+    name has a tempo in it that its length bears out (`Funk 98bpm`, `drums_124_Am`), or if
+    it is heard to have a beat and is a whole number of bars of it long. Of half and twice a
+    tempo it is the one nearer the song's, where nothing says which. What rings on after the
+    last bar is left off.
+  - Everything else is as it was: a hit, a sound, and anything longer than a minute.
 - Browser keys — **[GUI]** once a list has been clicked (or Down is pressed in
   the search): the arrows, Page Up/Down, Home and End move through it, and play
   with Autoplay on; Enter uses the marked one; Shift+Enter plays or stops it;
@@ -4591,8 +4819,17 @@ an audio strip's **in** button, the Audio Device dialog.
   track that does (one undo); an effect onto any track — its row, or its mixer
   strip — goes on the end of its chain; a project opens, through the
   unsaved-changes guard. Only a target that takes what is dragged lights up.
-  **Double-click** does the same with the selected track. Not done: importing
-  the tracks *of* another project into this one.
+  **Double-click** does the same with the selected track.
+- **Files from another program** — **[GUI]** let go over the window, out of a file manager
+  or a browser, land as what is dragged out of the browser at the side does: on the track
+  they are over, below the tracks on a new one, in the mixer, in a slot of the looper, or in
+  the window of a plugin that takes files. While they are over the window it says so,
+  and on a Wayland desktop the track they would land on lights up.
+  - **Several at once, or a folder**: sounds go one after another on an audio track, and
+    anywhere else on a track each that all begin together, which is how the stems of a song
+    are brought in. It is one step to undo. The status line names what could not be read.
+  - A project opens, and a `.dawproject` is imported, as their menus do it.
+  - Let go where nothing takes them, they get tracks of their own at the playhead.
 - **Templates** — **[Menu]** File ▸ *Save as Template…* keeps the whole project
   as it is, recordings and all, in a folder of this machine's; *New from
   Template…* begins a song from one. The song has no file until it is saved, so
@@ -4625,12 +4862,23 @@ an audio strip's **in** button, the Audio Device dialog.
 - **Export Audio…** — **[GUI]** File menu, Ctrl+Shift+E: a window for writing the
   song to a file.
   - **What**: the mix, or a file from each track (each track and bus by itself, after
-    its fader and effects and without the master's; together they are the mix).
+    its fader and effects and without the master's; together they are the mix), or a file
+    from each section of the song (the mix, cut where the markers are, in one of the kinds of
+    file below; played in a row they have no gap, and all are turned up by the same). Those
+    are numbered and have the section's name, `02-Chorus.flac`, for the songs of a record
+    made in one project.
     **Part**: the whole song, the loop, or the stretch of time that is selected. It
     opens on the last of those there is.
   - **File**: WAV (16 or 24 bits, or 32-bit float), FLAC (16 or 24 bits; the same
-    sound in about half the room) or Opus (96, 160 or 256 kbit/s; not for a file from
-    each track). **Rate**: the project's, or 44.1, 48 or 96 kHz.
+    sound in about half the room), MP3 (128, 192 or 320 kbit/s), which everything plays,
+    or Opus (96, 160 or 256 kbit/s), which is better for its size. Neither of the last two
+    is for a file from each track. **Rate**: the project's, or 44.1, 48 or 96 kHz; an MP3
+    has one of the first two, and an Opus 48.
+  - **Title, Artist, Album** go into the file, for whatever plays it to show. The title is
+    the project's name until you write another, and the track's name for a file from each
+    track; the other two are there again the next time. In a WAV few programs look for them.
+  - An MP3 is as long as the song to the sample, where what plays it reads what the file
+    says of that, so that a loop stays a loop.
   - **Loudness**: as it is, the highest peak at −1 dB, or −14, −16 or −23 LUFS. Only
     the level is changed, and no peak goes over −1 dB, counting what is between the
     samples: where peaks are in the way the file is quieter than was asked, and the
@@ -4665,6 +4913,28 @@ an audio strip's **in** button, the Audio Device dialog.
   knows no gradual change of tempo: one goes out as the steps it is played in,
   and steps are read as one again only where they are exactly that, between
   tempos of no more than two decimals. Others stay as many changes.
+- **Whole songs to and from other DAWs** — **[Menu]** File ▸ *Export for Another DAW…* and
+  *Import from Another DAW…* (`project.export-daw`, `project.import-daw`), as a
+  `.dawproject`. That is an open format: Bitwig Studio, Studio One 6.5 and Cubase 14 read
+  and write it.
+  - **Going out** — the tracks with their names and colours, clips of notes with each note's
+    velocity, bends and pressure, recordings with their fades, the faders, pans, mutes, sends
+    and buses, automation, tempo, meter and markers, and CLAP and VST3 plugins with their
+    settings. The song sounds there as it does here: a track that is played by an instrument
+    of this program, or goes through its effects, is there as a recording of that, and under
+    it, muted, is a track with its notes or its clips as they were, to go on with. A clip
+    that is stretched, tuned, turned round or has a volume line is a recording of what is
+    heard of it.
+  - What cannot go is said underneath: this program's effects on a bus and on the master
+    (there is nothing to record there, since the tracks are to be mixed again), the shelves
+    and the width of a strip, and side-chains. Takes that are not in use, chords, what
+    the looper holds and the links between clips stay behind too.
+  - **Coming in** — the same things, behind the tracks that are there, and in one undo step.
+    An empty project takes the song's tempo, meter, markers and master as well. Clips that go
+    round are laid out, one that is stretched to the beat is stretched here, with what was
+    moved inside it held where it was put. A group of tracks is a bus they go to. Plugins
+    that are installed are there as they were set; those that are not, and the other
+    program's own, are named underneath. Clips that wait in a launcher are left out.
 - Autosave and crash recovery — **[GUI]**. While there are unsaved changes, a
   copy is written aside every 30 seconds, without holding up the window
   (`$XDG_STATE_HOME/applause/autosave`:
@@ -4985,8 +5255,9 @@ start again, with what was autosaved.
   Arpeggiator; the other effects for notes hand it on. A project with one in it
   does not open in a version from before them.
 
-- Plugins from elsewhere have one stereo output here: their sounds cannot be given
-  tracks of their own yet. An instrument whose sounds have them cannot be frozen.
+- An instrument whose sounds have tracks of their own cannot be frozen. Those of plugins
+  from elsewhere have been tried with made-up plugins only, and not with a real drum
+  sampler; one that changes how many outputs it has while it is open is not followed.
 - The external instrument and the clock have been tried against made-up ports only, and
   not with a synth on a cable. The bend of one note among several, and so most tunings
   of chords, cannot be sent; nor can SysEx. There is none of it in the browser version.
@@ -4994,6 +5265,14 @@ start again, with what was autosaved.
 - Tightening a recording has been tried on made-up drums only, not on real playing. Two
   microphones that are tightened one after the other, and not together, can end up with
   different timings.
+
+- The MP3 writer is this program's own. It was compared with LAME by measure, on one made-up
+  mix and sounds made to be hard, and not by ear. It writes one size throughout, not one that
+  goes by what is in the music.
+
+- Headphone mixes, and tracks that go straight to other outputs, have been tried with a
+  made-up sound card only. A project with one in it does not open in a version from before
+  them.
 
 - Correcting a voice has been tried on the built-in singer only, not on a real
   recording. It goes by the twelve ordinary keys, whatever tuning the song has. A project
@@ -5008,8 +5287,7 @@ start again, with what was autosaved.
 - The library's balance and feel have been checked by numbers, not by ear. So
   have the string ensembles and the two large rooms.
 - Lanes have no mute or solo of their own; split the drum out for that.
-- Automation: a send's lane is left on the track when the send is removed. The
-  sliders in a plugin's box do not move with their lanes while the song plays.
+- Automation: a send's lane is left on the track when the send is removed.
 - Playing live into a split kit records every note on the armed track, whichever
   lane it is. Arm one, then move the hits across.
 - Addictive Drums and General MIDI cannot be told apart by a plain beat's notes;
@@ -5034,6 +5312,18 @@ start again, with what was autosaved.
 - A split is at most four parts. Its effects are dragged from one part to another in
   the mixer strip and not in its window. A preset of a split does not hold the
   effects on its parts; a saved track does.
+- A long recording is read whole into memory once, when it is opened or while it is
+  recorded, before it goes to the disk. After a jump to somewhere far off, a slow disk
+  may be late for the first moment there. Only tried on this project's test machine,
+  not on an old disk.
+- Files dragged in from another program have been tried in real Wayland desktops (Sway, and
+  GNOME's own, run inside another window) with a small program to drag them out of, and on
+  X11, Windows and a Mac not at all. GNOME refuses them the first time if Applause has been
+  in front only once since it was opened; after a click back into it they are taken. Over a
+  window that was popped out they are not taken on Wayland. Except on Wayland the system
+  does not say where they are until they are let go, so no track lights up before.
+- Sample loops were found out with made-up ones only. One that is played in the browser
+  keeps the tempo it was begun at when the song's is changed, until it is clicked again.
 - The sampler reads whole recordings into memory: there is no playing from the
   disk, and an instrument of more than 256 million samples (about 45 minutes of
   stereo at 48 kHz) is refused.
@@ -5073,6 +5363,18 @@ start again, with what was autosaved.
   far up. *Best* is a help, and the warps of harmonics are clean.
 - A filter pushes an oscillator a third of a thousandth of a second late, because a
   note's oscillators are worked out before its filters.
+- Of two mixes, an older version of the program opens the one that was heard.
+  Plugins from elsewhere are asked for their settings as a save asks them; this has not been
+  tried with one.
+- The volume line of a recording is not heard in a sampler made from the clip. An older
+  version of the program opens the song without the lines.
+- Mixers with motor faders have been tried with a made-up one only. What their messages are
+  was held against another open program's. Scrub, zoom, nudge, drop, replace, group, cancel
+  and enter do nothing. None of it is in the browser version, where nothing can be sent.
+- Songs for and from other DAWs have been held against the format's own rules and against
+  one song Bitwig Studio wrote, and read back here; none has been opened in another DAW.
+  VST3 settings go out as `.vstpreset` and CLAP settings as Bitwig has them, neither tried
+  with a plugin there. AU and VST2 plugins are left out.
 - While a table that is sounding is drawn in, each new version of it is taken at
   once, with a small step.
 - The electric piano and the organ have been made by measurement, against what is
@@ -5080,9 +5382,8 @@ start again, with what was autosaved.
   them yet.
 - The machinery has been made by measurement and by looking at spectra, not beside
   recordings of machines. Nobody has listened to it yet.
-- A side-chain is not kept back for plugins that are late on its own track. A
-  voice with Vocal Tune on it comes 27 ms late to a vocoder on another track;
-  *wait* there makes up for it.
+- An instrument that is keyed by another track hears it as late as that track is: its
+  notes are not kept back for it.
 - Where the track that listens is routed into the one it listens to, or two listen
   to each other, one of them hears a block late.
 - Below 65 Hz *Playing live* does not follow a voice.
@@ -5100,7 +5401,8 @@ start again, with what was autosaved.
   shaper, Glitch, Granular, Vocal Tune and the vocoder have been checked by
   numbers, not by ear; and no recorded voice has been through the last two.
 - Tunings: the organ and the drum machine cannot put a single note off its key, and
-  play the nearest semitone; so do plugins that are not CLAP. A MIDI file goes out with
+  play the nearest semitone; so do plugins that are neither CLAP nor a VST3 that knows a
+  note's own tuning. A MIDI file goes out with
   its keys and not its tuning. Patterns from the library of loops, auditioned on their
   own instrument, are in twelve equal steps, and *Used rows* and *Fit* go by keys.
 - Notes at ratios are measured from the lowest note there; to go by another, select it

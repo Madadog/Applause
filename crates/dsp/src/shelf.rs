@@ -31,6 +31,8 @@ pub fn presets(id: BuiltinId) -> &'static [Preset] {
         BuiltinId::Multiband => crate::effects::multiband::presets(),
         BuiltinId::Split => crate::effects::split::presets(),
         BuiltinId::Transient => crate::effects::transient::presets(),
+        BuiltinId::DeEsser => crate::effects::deesser::presets(),
+        BuiltinId::NoiseRemover => crate::effects::denoise::presets(),
         BuiltinId::Convolution => crate::effects::convolution::presets(),
         BuiltinId::Granular => crate::effects::granular::presets(),
         BuiltinId::Glitch => crate::effects::glitch::presets(),

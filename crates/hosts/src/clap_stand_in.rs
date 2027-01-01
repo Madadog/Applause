@@ -198,6 +198,12 @@ unsafe extern "C" fn process(
             *to = from * it.gain + key * 0.5 + it.patch + it.down as f32 * 0.1;
         }
     }
+    // How many keys are down, in its second output.
+    let second = &*p.audio_outputs.add(1);
+    for c in 0..second.channel_count as usize {
+        let to = std::slice::from_raw_parts_mut(*second.data32.add(c), frames);
+        to.fill(it.down as f32 * (c + 1) as f32);
+    }
     CLAP_PROCESS_CONTINUE
 }
 
@@ -266,8 +272,8 @@ unsafe extern "C" fn latency(_: *const clap_plugin) -> u32 {
     7
 }
 
-/// Two stereo ports each way: the second in is the side-chain, and the second
-/// out is there to be got wrong.
+/// Two stereo ports each way: the second in is the side-chain, and the second out is the
+/// one that can be had apart.
 static PORTS: clap_plugin_audio_ports = clap_plugin_audio_ports {
     count: Some(ports),
     get: Some(port),
@@ -283,6 +289,10 @@ unsafe extern "C" fn port(
 ) -> bool {
     (*info).id = k;
     (*info).name = [0; 256];
+    if k == 1 {
+        let name = [b'K', b'i', b't'].map(|c| c as c_char);
+        (&mut (*info).name)[..3].copy_from_slice(&name);
+    }
     (*info).flags = 0;
     (*info).channel_count = 2;
     (*info).port_type = null();
@@ -458,4 +468,26 @@ fn an_editor_that_says_it_was_not_shown_is_open_all_the_same() {
     assert!(handle.show_gui());
     let what: Vec<&str> = said().into_iter().map(|(what, _)| what).collect();
     assert_eq!(what, ["editor made"]);
+}
+
+/// Its second output by whoever asks for it, here or in a process of its own.
+#[cfg(test)]
+pub(crate) fn has_its_kit_apart(kit: &mut dyn Plugin) {
+    let outs = kit.outs();
+    assert_eq!(outs.iter().map(|o| (o.id, o.name.as_str())).collect::<Vec<_>>(), [(1, "Kit")]);
+    let note = NoteEvent::On { frame: 0, pitch: 60, velocity: 0.5, channel: 0 };
+    let (mut l, mut r) = ([0.0; 64], [0.0; 64]);
+    let mut to = vec![[(); 2].map(|_| vec![0.0; 64]); 2];
+    // One that it does not have stays silent.
+    let mut outs = Outs::new(&[9, 1], &mut to);
+    kit.process_outs(&mut l, &mut r, &[note], &mut outs);
+    assert_eq!((l[63], r[63]), (0.1, 0.1));
+    assert_eq!([to[0][0][63], to[0][1][63], to[1][0][63], to[1][1][63]], [0.0, 0.0, 1.0, 2.0]);
+}
+
+#[test]
+fn what_is_in_another_output_is_had_by_whoever_asks_for_it_and_not_in_the_first() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    has_its_kit_apart(&mut *made_as(PluginKind::Instrument).plugin);
+    assert!(made().plugin.outs().is_empty(), "an effect has nothing to be had apart");
 }

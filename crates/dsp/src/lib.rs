@@ -40,6 +40,7 @@ pub mod effects;
 pub mod external;
 pub mod fft;
 pub mod fm;
+pub mod line_up;
 pub mod follow;
 pub mod keys;
 pub mod machinery;
@@ -60,6 +61,8 @@ pub mod synth;
 pub mod tune;
 pub mod wavetable;
 pub mod winds;
+pub mod even;
+pub mod tone;
 pub mod written;
 
 use std::f32::consts::PI;
@@ -135,6 +138,8 @@ pub fn make(id: BuiltinId) -> Box<dyn Plugin> {
         BuiltinId::Machinery => machinery::make(),
         BuiltinId::Shaper(s) => shapers::make(s),
         BuiltinId::External => external::make(),
+        BuiltinId::DeEsser => effects::deesser::make(),
+        BuiltinId::NoiseRemover => effects::denoise::make(),
     }
 }
 
@@ -779,6 +784,8 @@ mod tests {
             // It has to have heard a cycle or two before it knows the pitch.
             let late = match id {
                 BuiltinId::VocalTune => 1_280,
+                // And this one a piece of it to look at.
+                BuiltinId::NoiseRemover => 2_048,
                 _ => 0,
             };
             assert_eq!(

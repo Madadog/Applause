@@ -29,6 +29,11 @@ impl Rig {
         Self::of(App::mix(), track, None, id, sets, theme)
     }
 
+    /// The same in a song that is not the mix.
+    pub fn within(song: App, track: TrackId, id: BuiltinId, sets: &[(u32, f32)], theme: Theme) -> Self {
+        Self::of(song, track, None, id, sets, theme)
+    }
+
     /// The mix with `id` playing the notes of `track`.
     pub fn playing(track: TrackId, id: BuiltinId, sets: &[(u32, f32)], theme: Theme) -> Self {
         let slot = Some(PluginSlot::Instrument);

@@ -732,6 +732,7 @@ const SURFACES: &[(&str, Open)] = &[
     }),
     ("graph in its own window", |h| act(h, &["view.detach-graph"])),
     ("routing", |h| act(h, &["view.toggle-routing"])),
+    ("notepad", |h| act(h, &["view.toggle-notepad"])),
     ("locations", |h| act(h, &["view.toggle-locations"])),
     ("plugin picker", |h| {
         select_clip(h, 0);

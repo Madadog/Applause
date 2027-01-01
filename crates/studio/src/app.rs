@@ -27,6 +27,7 @@ mod left;
 mod listening;
 mod looper;
 mod modulation;
+mod notepad;
 mod loops;
 mod panes;
 mod projects;
@@ -275,6 +276,9 @@ pub struct App {
     pub knife: bool,
     /// Whether the hits of the recordings are shown on their clips, to be moved.
     pub timing: bool,
+    /// Whether the volume lines of recordings are shown, to be drawn — see
+    /// [`crate::arrange::levels`].
+    pub volume_lines: bool,
     /// Whether the mixer panel is showing along the bottom.
     pub mixer: bool,
     /// Whether the tempo lane is drawn under the ruler.
@@ -340,6 +344,8 @@ pub struct App {
     /// When a device that went away was last looked for, and how long to
     /// leave it before looking again, in seconds.
     lost_tried: (f64, f64),
+    /// The device that was last found to have too few outputs, and how many were asked for.
+    wide_tried: Option<(String, usize)>,
     /// Draw the meters as they stand rather than moving them on from the
     /// engine — for a snapshot or a QA shot of a meter in a given state,
     /// which a session with no device would otherwise empty on the first
@@ -408,6 +414,8 @@ pub struct App {
     pub looper: crate::looper::State,
     /// Whether the panel of LFOs and macros is open.
     pub modulation: bool,
+    /// The song's words and remarks, at the right of the arrangement.
+    notepad: crate::notepad::Notepad,
     /// Whether the piano roll is in a window of its own. While it is, the main
     /// window is the arrangement, whatever the layout says.
     pub roll_detached: bool,
@@ -555,6 +563,7 @@ impl App {
             follow: true,
             knife: false,
             timing: false,
+            volume_lines: false,
             mixer: true,
             tempo_lane: true,
             sections_lane: true,
@@ -576,6 +585,7 @@ impl App {
             tuner: Default::default(),
             looking: false,
             lost_tried: (0.0, 2.0),
+            wide_tried: None,
             sidebar: Default::default(),
             freeze_meters: false,
             watched: false,
@@ -602,6 +612,7 @@ impl App {
             mixer_detached: false,
             looper: Default::default(),
             modulation: false,
+            notepad: Default::default(),
             roll_detached: false,
             status: String::new(),
             moving: BTreeSet::new(),
@@ -752,6 +763,7 @@ impl App {
             None => 0,
         }
         .min(desk.inputs());
+        let out_wide = request.output_channels.unwrap_or(2).clamp(2, crate::fake::OUTPUTS);
         let rate = request
             .sample_rate
             .map_or(self.session.config().sample_rate, |r| r as f32);
@@ -769,6 +781,7 @@ impl App {
             let input = (wide > 0).then_some(FAKE_CARD);
             device.pretend(FAKE_CARD, input, period as u32, CALLBACKS);
             device.pretend_ports(&desk.ports());
+            device.pretend_outputs(out_wide);
             // Unplugged, it stops asking for sound, and is found out as a
             // soundcard is.
             device.watch();
@@ -779,7 +792,7 @@ impl App {
             let all = desk.inputs().max(1);
             let mut voices = Voices::new(&desk, cfg.sample_rate);
             let mut made = vec![0.0f32; all * period];
-            let mut out = vec![0.0f32; 2 * period];
+            let mut out = vec![0.0f32; out_wide * period];
             let began = std::time::Instant::now();
             let mut played = 0u64;
             while !player.closed() {
@@ -792,7 +805,8 @@ impl App {
                             }
                         }
                     }
-                    player.play(&mut out, 2, cfg.sample_rate);
+                    player.play(&mut out, out_wide, cfg.sample_rate);
+                    desk.heard(&out, out_wide);
                 }
                 played += period as u64;
                 let due = began
@@ -901,6 +915,33 @@ impl App {
         }
     }
 
+    /// Open as many outputs as the song sends something to, if the device has them, and say
+    /// so if it has not. Not while something is recorded, since it is a gap in the sound.
+    fn tend_outputs(&mut self) {
+        let pairs = self.session.document().tracks.iter().filter_map(|t| t.outputs);
+        let Some(need) = pairs.max().map(|p| 2 * usize::from(p) + 2) else {
+            return;
+        };
+        let Some(device) = self.session.device() else {
+            return;
+        };
+        let tried = (device.output_name.clone(), need);
+        let enough = device.output_channels >= need;
+        if enough || self.wide_tried.as_ref() == Some(&tried) || self.session.transient().recording {
+            return;
+        }
+        let mut request = self.session.device_request().clone();
+        request.output_channels = Some(need);
+        self.open_device(request);
+        if let Some(d) = self.session.device().filter(|d| d.output_channels < need) {
+            self.wide_tried = Some(tried);
+            self.status = format!(
+                "{} has {} outputs: what goes to the others is not heard",
+                d.output_name, d.output_channels
+            );
+        }
+    }
+
     /// Make the record plan fit the device that is open **now**.
     ///
     /// Called after every device change: the plan's entries are channel
@@ -954,7 +995,9 @@ impl App {
             // The loops going round, with the song or without it.
             || (self.looper.open && self.session.loop_clock().running)
             // With nobody else to see to it, what comes from outside.
-            || (!self.watched && (self.hears() || self.heeds() || self.heeds_pads()))
+            || (!self.watched && (self.hears() || self.heeds() || self.heeds_pads() || self.has_boxes()))
+            // A hand is on a mixer with faders of its own, or was just now.
+            || self.driver.surface.busy()
     }
 
     /// Whether an armed track has a meter that its input would move.
@@ -970,12 +1013,17 @@ impl App {
                 || !self.session.document().cc_bindings.is_empty())
     }
 
-    /// Whether any strip's level is on screen: the mixer's, or the track
+    /// Whether there is a mixer with motor faders to see to, plugged in or to be looked for.
+    fn has_boxes(&self) -> bool {
+        !self.driver.surface.boxes.is_empty()
+    }
+
+    /// Whether any strip's level is on screen, or on such a mixer: the mixer's, or the track
     /// headers' when there is room for them — see [`crate::header`].
     fn metering(&self) -> bool {
         let headers = matches!(self.layout, Layout::Arrange | Layout::Split)
             && crate::header::metered(self.view.row_h, self.settings.header_width);
-        self.mixer || headers
+        self.mixer || headers || self.driver.surface.boxes.any()
     }
 
     /// How fast the playhead is crossing the screen, in pixels a second.
@@ -1265,6 +1313,34 @@ impl App {
                 self.status = format!("MIDI in: {port} closed, and no longer opened at launch");
             }
             self.remember_midi(remembered);
+        }
+        for (port, on) in asked.mpe {
+            self.settings.midi_mpe.retain(|p| !crate::device::same_port(p, &port));
+            if on {
+                self.settings.midi_mpe.push(port.clone());
+            }
+            self.status = match on {
+                true => format!("Every note of {port} has its own bend, slide and pressure"),
+                false => format!("{port} is read as an ordinary keyboard, unless it says otherwise"),
+            };
+            self.tell_mpe();
+            self.save_settings();
+        }
+        for (port, on) in asked.mixers {
+            let same = |p: &String| crate::device::same_port(p, &port);
+            self.settings.mixers.retain(|p| !same(p));
+            self.status = match on {
+                true => format!("The mixer on {port} goes with the song"),
+                false => format!("The mixer on {port} is left alone"),
+            };
+            if on {
+                let open = self.session.midi_ports_open();
+                open.iter().filter(|p| same(p)).for_each(|p| self.session.close_midi_port_named(p));
+                self.settings.midi_inputs.retain(|p| !same(p));
+                self.settings.mixers.push(port);
+            }
+            self.driver.surface.boxes.set(&self.settings.mixers);
+            self.save_settings();
         }
         for (port, on) in asked.clocks {
             self.settings.midi_clocks.retain(|p| !crate::device::same_port(p, &port));
@@ -2479,14 +2555,22 @@ impl App {
             self.export.came = Some(came);
             self.sidebar.refresh();
         }
+        // One that was never saved has no name that means anything.
+        let project = self.project_name();
+        let name = match self.session.path() {
+            Some(_) => project.as_str(),
+            None => "",
+        };
         let live = Live {
             doc: self.session.document(),
             end: self.session.end(),
             selected: self.driver.edit.selection.span(),
             rate: self.session.config().sample_rate as u32,
             progress: self.session.exporting(),
+            name,
+            project: &project,
         };
-        let mut choice = self.settings.export;
+        let mut choice = self.settings.export.clone();
         match self.export.show(ui, &live, &mut choice) {
             Asked::Nothing => {}
             Asked::Cancel => {
@@ -2506,9 +2590,10 @@ impl App {
         let extensions: &[&str] = match export.format.ending() {
             "flac" => &["flac"],
             "opus" => &["opus"],
+            "mp3" => &["mp3"],
             _ => &["wav"],
         };
-        let picking = match export.each_track {
+        let picking = match export.each_track || !export.sections.is_empty() {
             true => Picking::directory("Export Here"),
             false => Picking::save("Export", extensions),
         };
@@ -2778,6 +2863,14 @@ impl App {
             }
             other => other,
         };
+        if let D::Files(paths) = what {
+            return self.drop_files(paths, onto);
+        }
+        if let D::File { path, kind: F::Foreign } = &what {
+            let path = Value::Text(path.display().to_string());
+            self.dispatch(vec![Intent::act_with("project.import-daw", path)]);
+            return;
+        }
         // A project opens wherever it lands, through the unsaved-changes guard.
         if let D::File {
             path,
@@ -2857,7 +2950,7 @@ impl App {
                 Some(TrackKind::Midi),
                 name.clone(),
             ),
-            (D::Loop { .. }, None) => return,
+            (D::Loop { .. } | D::Files(_), None) => return,
         };
         // A MIDI file onto nothing is Import MIDI, which makes its own tracks.
         if let (
@@ -2902,6 +2995,7 @@ impl App {
                     track: target,
                     path,
                     at,
+                    fit: self.settings.browsers.fit,
                 });
             }
             D::File {
@@ -2951,12 +3045,72 @@ impl App {
                 );
                 outcome.status = Some(format!("Added {name}"));
             }
-            D::Loop { .. } => return,
+            D::Loop { .. } | D::Files(_) => return,
         }
         let done = self.driver.apply(&mut self.session, outcome);
         self.absorb(done);
         if let Some(then) = then {
             self.dispatch(vec![then]);
+        }
+    }
+
+    /// Several files from another program let go at once. Sounds go one after another on an
+    /// audio track, and on a track each anywhere else, which is how a song's stems are
+    /// brought in. What goes on a track of notes goes there if it is the only one.
+    fn drop_files(&mut self, paths: Vec<PathBuf>, onto: crate::sidebar::Onto) {
+        use crate::sidebar::{accepts, Dragged as D, FileKind as F, Onto as O};
+
+        let of = |path: &PathBuf| {
+            F::of(path).map(|kind| D::File { path: path.clone(), kind })
+        };
+        // A song opens in place of this one, so nothing is brought into that.
+        let all: Vec<D> = paths.iter().filter_map(of).collect();
+        let song = |d: &&D| matches!(d, D::File { kind: F::Project | F::Foreign, .. });
+        if let Some(song) = all.iter().find(song) {
+            return self.drop_in(song.clone(), onto);
+        }
+        let (track, at) = match onto {
+            O::Track { track, at } => (Some(track), at),
+            O::NewTrack { at } => (None, at),
+            O::Slot { .. } | O::Selected => (None, None),
+        };
+        if all.is_empty() {
+            self.status = match &paths[..] {
+                [] => "There is nothing in that folder this program can open".into(),
+                _ => format!("{} cannot be opened here", D::Files(paths).name()),
+            };
+            return;
+        }
+        let playhead = self.session.transient().playhead;
+        let at = at.unwrap_or_else(|| self.driver.edit.snap.floor(playhead));
+        let (sounds, rest): (Vec<D>, Vec<D>) =
+            all.into_iter().partition(|d| matches!(d, D::File { kind: F::Audio, .. }));
+        let kind = track.and_then(|t| self.session.document().track(t)).map(|t| t.kind);
+        let sounds: Vec<PathBuf> = sounds
+            .into_iter()
+            .filter_map(|d| match d {
+                D::File { path, .. } => Some(path),
+                _ => None,
+            })
+            .collect();
+        if !sounds.is_empty() {
+            let asked = Request::ImportFiles {
+                track: track.filter(|_| kind == Some(TrackKind::Audio)),
+                paths: sounds,
+                at,
+                fit: self.settings.browsers.fit,
+            };
+            let done = self.driver.apply(&mut self.session, Outcome::request(asked));
+            self.absorb(done);
+        }
+        let only = rest.len() == 1;
+        for what in rest {
+            let here = only && kind.is_some() && accepts(&what, kind);
+            let onto = match track.filter(|_| here) {
+                Some(track) => O::Track { track, at: Some(at) },
+                None => O::NewTrack { at: Some(at) },
+            };
+            self.drop_in(what, onto);
         }
     }
 
@@ -3544,6 +3698,7 @@ impl App {
             "view.detach-mixer" => self.mixer_detached,
             "view.toggle-looper" => self.looper.open,
             "view.toggle-modulation" => self.modulation,
+            "view.toggle-notepad" => self.notepad.open,
             "view.detach-looper" => self.looper.open && self.looper.detached,
             "view.detach-piano" => self.roll_detached,
             "view.toggle-tempo" => self.tempo_lane,
@@ -3571,6 +3726,7 @@ impl App {
             "view.toggle-inline" => self.inline,
             "view.toggle-knife" => self.knife,
             "view.toggle-timing" => self.timing,
+            "view.toggle-levels" => self.volume_lines,
             "view.editor-arrange" => self.layout == Layout::Arrange,
             "view.editor-split" | "view.toggle-split" => self.layout == Layout::Split,
             "view.editor-piano" => self.layout == Layout::Piano,
@@ -3624,6 +3780,7 @@ impl App {
             sample_rate: (self.session.document()).rate(self.session.config().sample_rate as u32),
             entropy: 0,
             from: self.driver.copied_elsewhere(&self.session),
+            offers: Some(self.session.offers()),
         };
         f(&self.driver.registry, &self.keymap, &ctx)
     }
@@ -3980,6 +4137,7 @@ impl App {
         self.session.set_memory_seconds(settings.remember_secs);
         self.session.set_song_previews(settings.song_previews);
         self.session.set_midi_clocks(settings.midi_clocks.clone());
+        self.driver.surface.boxes.set(&settings.mixers);
         self.settings = settings;
         self.tell_colours();
         self.open_as_left();
@@ -4040,6 +4198,7 @@ impl App {
         self.keymap = settings.keymap(&self.driver.registry);
         self.session.set_song_previews(settings.song_previews);
         self.session.set_midi_clocks(settings.midi_clocks.clone());
+        self.driver.surface.boxes.set(&settings.mixers);
         self.settings = settings;
         self.save_settings();
     }
@@ -4053,9 +4212,19 @@ impl App {
         self.save_settings();
     }
 
+    /// Tell the session which open ports have a keyboard on them that bends every note by
+    /// itself.
+    fn tell_mpe(&mut self) {
+        for port in self.session.midi_ports_open() {
+            let told = self.settings.midi_mpe.iter().any(|p| crate::device::same_port(p, &port));
+            self.session.tell_mpe(&port, told);
+        }
+    }
+
     /// Keep this machine's default MIDI inputs, and write them down.
     fn remember_midi(&mut self, ports: Vec<String>) {
         self.settings.midi_inputs = ports;
+        self.tell_mpe();
         self.save_settings();
     }
 
@@ -4099,6 +4268,7 @@ impl App {
             }
         }
         if !opened.is_empty() {
+            self.tell_mpe();
             self.status = format!("MIDI in: {}", opened.join(", "));
         }
         opened
@@ -4184,6 +4354,7 @@ impl App {
             }
             "view.toggle-routing" => self.routing = !self.routing,
             "view.toggle-modulation" => self.modulation = !self.modulation,
+            "view.toggle-notepad" => self.notepad.open = !self.notepad.open,
             "view.toggle-locations" => self.locations = !self.locations,
             "view.toggle-history" => self.history.open = !self.history.open,
             "view.toggle-sidebar" => {
@@ -4547,7 +4718,11 @@ impl App {
             }
             id if id.starts_with("roll.shape-") => {
                 let kind = piano::shape::Kind::ALL.into_iter().find(|k| k.verb() == id);
+                let without = kind == Some(piano::shape::Kind::Groove) && self.driver.edit.groove.is_none();
                 match self.piano_target() {
+                    Some(_) if without => {
+                        self.status = "Copy the groove of a clip or of some notes first".into()
+                    }
                     Some(_) => self.shape_ask = kind,
                     None => {
                         self.status = "Open a clip in the piano roll to reshape its notes".into()
@@ -4577,6 +4752,14 @@ impl App {
                 self.status = match self.timing {
                     true => "Drag a line on a recording to move what is struck there; double-click to hold or let go",
                     false => "The hits are not shown",
+                }
+                .into();
+            }
+            "view.toggle-levels" => {
+                self.volume_lines = !self.volume_lines;
+                self.status = match self.volume_lines {
+                    true => "Drag the line on a recording to make it louder or softer there; double-click a point to remove it",
+                    false => "Only the volume lines that were drawn are shown",
                 }
                 .into();
             }
@@ -5257,7 +5440,7 @@ impl App {
     /// has come: a note on a keyboard with the transport stopped, the input of an
     /// armed track, a knob bound to a fader.
     pub fn watches(&self) -> bool {
-        (self.metered() || self.heeds() || self.heeds_pads()) && !self.wants_frames()
+        (self.metered() || self.heeds() || self.heeds_pads() || self.has_boxes()) && !self.wants_frames()
     }
 
     /// Whether it has come, or the bar's figures are no longer true. Looked at as
@@ -5267,7 +5450,7 @@ impl App {
     ///
     /// `now` is egui's time, as if a frame were drawn.
     pub fn stirring(&mut self, now: f64) -> bool {
-        if self.heeds() && self.session.controllers_moved() {
+        if self.driver.surface.boxes.stirs() || self.heeds() && self.session.controllers_moved() {
             return true;
         }
         if self.heeds_pads() && self.session.button_pressed() {
@@ -6043,6 +6226,7 @@ impl App {
     /// `eframe` in the signature, so the whole app runs under `egui_kittest`
     /// with no window and no audio device.
     pub fn frame(&mut self, ui: &mut Ui) {
+        crate::arrivals::listen(ui.ctx());
         // The roll's sidebar changes its tools in place; they are saved once
         // the frame is over if it did.
         let tools = self.settings.roll_tools;
@@ -6109,6 +6293,16 @@ impl App {
         // drawn, and touch the recorder before the recorder samples.
         let done = self.driver.cc_tick(&mut self.session);
         self.absorb(done);
+        let (boxes, meters) = (&self.driver.surface.boxes, &self.meters);
+        if !boxes.is_empty() {
+            let peak = |t| Some(meters.get(t)?.columns.iter().map(|c| c.peak).fold(crate::meter::FLOOR_DB, f32::max));
+            let loud: BTreeMap<TrackId, f32> = (self.session.document().tracks.iter())
+                .filter_map(|t| Some((t.id, peak(t.id)?)))
+                .collect();
+            let of = |t| loud.get(&t).copied().unwrap_or(crate::meter::FLOOR_DB);
+            let done = self.driver.surface_tick(&mut self.session, of);
+            self.absorb(done);
+        }
 
         // One tick of live automation, at the playhead this frame is about to
         // draw. Before the surfaces, so a pass that finished on the transport
@@ -6268,6 +6462,7 @@ impl App {
         // And taken after the device is seen to: one that has gone files what
         // was being recorded on it, under ids of the session's own.
         self.tend_device(ui.input(|i| i.time));
+        self.tend_outputs();
         self.watch_inputs(ui.ctx());
         let mut ids = self.session.ids().clone();
 
@@ -6457,6 +6652,7 @@ impl App {
 
         intents.extend(self.looper_panel(ui));
         intents.extend(self.modulation_panel(ui));
+        intents.extend(self.notepad_panel(ui));
 
         // The arrangement and the roll — of the project in front, or of two of
         // them side by side.
@@ -6514,6 +6710,11 @@ impl App {
             .map(|t| (t.id, t.name.clone()))
             .collect();
         let midi_open = self.session.midi_ports_open();
+        let says_mpe: Vec<String> =
+            midi_open.iter().filter(|p| self.session.says_mpe(p)).cloned().collect();
+        let boxes = &self.driver.surface.boxes;
+        let mixers: Vec<(String, bool)> =
+            (self.settings.mixers.iter()).map(|p| (p.clone(), boxes.is_there(p))).collect();
         let asked = settings.show(
             ui,
             crate::device::Live {
@@ -6529,8 +6730,11 @@ impl App {
                 remember: self.session.memory_seconds(),
                 midi_open: &midi_open,
                 midi_default: &self.settings.midi_inputs,
+                midi_mpe: &self.settings.midi_mpe,
+                midi_says_mpe: &says_mpe,
                 midi_outs: self.session.midi_outs(),
                 midi_clocks: &self.settings.midi_clocks,
+                mixers: &mixers,
                 midi_seen: self.session.health().midi_in,
                 midi_plays: plays.as_ref().map(|(name, _)| name.as_str()),
                 midi_in_hand: applause_session::compile::in_hand(
@@ -6647,6 +6851,14 @@ impl App {
             }
         }
 
+        // Files from another program that were let go where nothing takes them, or nobody can
+        // say where, are for the song all the same.
+        if let Some(what) = crate::arrivals::left(ui.ctx()) {
+            self.drop_in(what, crate::sidebar::Onto::NewTrack { at: None });
+            ui.ctx().request_repaint();
+        }
+        crate::arrivals::hint(ui);
+
         // Repaint while something on screen is moving, and otherwise not at
         // all: an idle DAW should cost nothing.
         if self.wants_frames() {
@@ -6745,6 +6957,7 @@ impl App {
                 "looper_detached": self.looper.detached,
                 "roll_detached": self.roll_detached,
                 "modulation": self.modulation,
+                "notepad": self.notepad.open,
                 "routing": self.routing,
                 "graph": self.graphing.open,
                 "graph_detached": self.graphing.detached,
@@ -6979,6 +7192,7 @@ fn roll<'a>(
             strip: true,
             revision: session.revision(),
             grid: Some(note_grid),
+            groove: edit.groove,
             ..Default::default()
         },
     }

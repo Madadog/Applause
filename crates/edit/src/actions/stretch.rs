@@ -10,13 +10,18 @@
 
 use applause_model::clip::{ClipCommand, StretchAlgo};
 use applause_model::command::Category;
+use applause_model::ids::TrackId;
+use applause_model::track::Track;
 use applause_time::MusicalTime;
 
 use super::clip::has_audio;
 use super::clips;
 use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Request, Value};
 use crate::ops::clips::Kind;
+use crate::ops::groove::{self, Put};
+use crate::ops::notes::{self, Group};
 use crate::ops::stretch::{self as ops, End, Placed, Pull, Together};
+use crate::ops::tighten;
 use crate::ops::tonal::Tones;
 use crate::ops::voice;
 
@@ -55,6 +60,20 @@ pub fn install(r: &mut Registry) {
         tighten::<2>("clip.tighten-eighths", "Tighten to Eighths"),
         tighten::<3>("clip.tighten-triplets", "Tighten to Eighth Triplets"),
         tighten::<4>("clip.tighten-sixteenths", "Tighten to Sixteenths"),
+        Action::new("clip.line-up", "Line Up with Another Track…", k, line_up)
+            .when(|c| lead(c).is_some())
+            .or_say(|c| has_audio(c).then_some("No other track has a recording at the same time"))
+            .asking(ActionParam::Text {
+                prompt: "The track to be together with",
+                default: Some(|c| lead(c).map_or_else(String::new, |t| t.name.clone())),
+            }),
+        Action::new("clip.remove-noise", "Take Out Steady Noise", k, remove_noise)
+            .when(|c| has_audio(c) || c.number().is_some()),
+        Action::new("clip.copy-groove", "Copy the Groove", k, copy_groove)
+            .when(|c| has_audio(c) || !played(c).is_empty()),
+        Action::new("clip.give-groove", "Play It in the Copied Groove", k, give_groove)
+            .when(|c| c.edit.groove.is_some() && (has_audio(c) || !played(c).is_empty()))
+            .or_say(|c| c.edit.groove.is_none().then_some("Copy the groove of a clip first")),
         Action::new("clip.loosen", "Half as Tight", k, |c| loosen(c, 0.5)).when(is_retimed),
         Action::new("clip.as-played", "As It Was Played", k, |c| loosen(c, 0.0))
             .when(is_retimed)
@@ -76,6 +95,102 @@ fn tighten<const N: i64>(id: &'static str, title: &'static str) -> Action {
         None => Outcome::refused("no audio clip is selected"),
     })
     .when(has_audio)
+}
+
+/// The track the selected recordings are most likely to be a double of.
+fn lead<'a>(c: &Ctx<'a>) -> Option<&'a Track> {
+    let clips = together(c)?;
+    c.doc.track(*tighten::leads(c.doc, clips.clips()).first()?)
+}
+
+/// The selected recordings put together with what is on the track that is named, those of
+/// each track by themselves: two doubles are two playings.
+fn line_up(c: &mut Ctx) -> Outcome {
+    let Some(name) = c.text().map(str::trim) else {
+        return Outcome::refused("no track was named");
+    };
+    let all = clips(c);
+    let Some(clips) = together(c) else {
+        return Outcome::refused("no audio clip is selected");
+    };
+    // Two tracks can have one name: the one there is something on is meant.
+    let leads = tighten::leads(c.doc, clips.clips());
+    let named = leads.iter().filter_map(|id| c.doc.track(*id));
+    let Some(lead) = named.clone().find(|t| t.name.eq_ignore_ascii_case(name)).map(|t| t.id) else {
+        return Outcome::refused("no other track of that name has a recording at the same time");
+    };
+    let mut tracks: Vec<TrackId> = all.iter().map(|r| r.track).collect();
+    tracks.sort_unstable();
+    tracks.dedup();
+    let of = |track: TrackId| {
+        Together::of(&all.iter().filter(|r| r.track == track).cloned().collect::<Vec<_>>())
+    };
+    Outcome::request(Request::LineUp { lead, each: tracks.into_iter().filter_map(of).collect() })
+}
+
+/// The noise of the tracks that the selected recordings are on, or of the one that is given
+/// by its number, as the window of a noise remover does.
+fn remove_noise(c: &mut Ctx) -> Outcome {
+    let named = c.number().map(|n| vec![TrackId(n as u64)]);
+    let mut tracks = named.unwrap_or_else(|| clips(c).iter().map(|r| r.track).collect());
+    tracks.sort_unstable();
+    tracks.dedup();
+    match tracks.is_empty() {
+        true => Outcome::refused("no audio clip is selected"),
+        false => Outcome::request(Request::RemoveNoise(tracks)),
+    }
+}
+
+/// The notes a groove is taken from or put on: the selected ones in the piano roll, and
+/// otherwise all those of the selected clips.
+fn played(c: &Ctx) -> Vec<Group> {
+    if matches!(super::edit::what(c), super::edit::What::Notes) {
+        return super::notes(c);
+    }
+    let all = clips(c).into_iter().filter(|r| r.is_midi());
+    let all = all.filter_map(|r| notes::all_in(c.doc, r.track, r.id));
+    all.filter(|g| !g.notes.is_empty()).collect()
+}
+
+/// The recordings, unless it is notes that are selected.
+fn recorded(c: &Ctx) -> Option<Together> {
+    let notes = matches!(super::edit::what(c), super::edit::What::Notes);
+    together(c).filter(|_| !notes)
+}
+
+fn copy_groove(c: &mut Ctx) -> Outcome {
+    // What is written says exactly how it is played, and is not listened for.
+    let hits = groove::struck(&played(c));
+    match (hits.first(), recorded(c)) {
+        (Some(first), _) => match groove::of(&c.doc.tempo, &hits) {
+            Some(g) => Outcome::edit(Edit::Groove(g)).saying(g.said(&c.doc.tempo, first.at, hits.len())),
+            None => Outcome::refused("it has too few notes for a groove"),
+        },
+        (None, Some(all)) => {
+            let clips = all.clips().iter().map(|(track, c)| (*track, c.id)).collect();
+            Outcome::request(Request::HearGroove { clips })
+        }
+        (None, None) => Outcome::refused("nothing is selected that has a groove"),
+    }
+}
+
+/// All of the groove's timing, and half the way to how loud it is: a part's own accents
+/// are still there. The panel in the piano roll has both by the slider.
+fn give_groove(c: &mut Ctx) -> Outcome {
+    let Some(groove) = c.edit.groove else {
+        return Outcome::refused("no groove was copied");
+    };
+    let mut now = played(c);
+    let mut next = groove::put(&c.doc.tempo, &now, Put { groove, time: 1.0, loud: 0.5 });
+    let mut cmds = notes::room_before(c.doc, &mut next, |clip, by| notes::later(&mut now, clip, by));
+    cmds.extend(crate::ops::phrase::diff(&now, &next));
+    match recorded(c) {
+        Some(clips) => Outcome::request(Request::GiveGroove { before: cmds, clips, groove }),
+        None => {
+            let count: usize = now.iter().map(|g| g.notes.len()).sum();
+            Outcome::commands(cmds).saying(format!("{count} notes are in the groove now"))
+        }
+    }
 }
 
 /// Whether something in one of the selected clips is heard at another moment than it was

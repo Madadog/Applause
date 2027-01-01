@@ -93,6 +93,8 @@ pub struct Remembered {
     pub volume_db: f32,
     /// Begin on the next bar while the song plays, in step with it.
     pub in_time: bool,
+    /// Play a sample that is a loop at the song's tempo, and have it so where it is dropped.
+    pub fit: bool,
     /// Play notes round and round.
     pub looped: bool,
     /// Play notes on the selected track's instrument, rather than one of the
@@ -119,6 +121,7 @@ impl Default for Remembered {
             autoplay: false,
             volume_db: -6.0,
             in_time: true,
+            fit: true,
             looped: true,
             on_track: false,
             starred: Vec::new(),
@@ -165,6 +168,7 @@ impl Remembered {
                 false => Start::Now,
             },
             looped: notes && self.looped,
+            fit: self.fit && matches!(sound, Sound::Audio(_)),
             gain_db: self.volume_db,
             ..Preview::of(sound)
         }
@@ -640,7 +644,7 @@ pub fn sound_of(path: &Path, kind: FileKind) -> Option<Sound> {
         FileKind::Audio => Sound::Audio(path),
         FileKind::Midi => Sound::Midi(path),
         FileKind::Instrument => Sound::Instrument(path),
-        FileKind::SoundFont | FileKind::Sfz => return None,
+        FileKind::SoundFont | FileKind::Sfz | FileKind::Foreign => return None,
     })
 }
 
@@ -745,7 +749,13 @@ pub fn controls(
                     format!("{} on the next bar", name(&n.sound)),
                     theme::text_dim(),
                 ),
-                Stage::Playing => (name(&n.sound), theme::text()),
+                Stage::Playing => match n.own_tempo {
+                    Some(own) => {
+                        let own = (own * 100.0).round() / 100.0;
+                        (format!("{}, {own} bpm, at the song's", name(&n.sound)), theme::text())
+                    }
+                    None => (name(&n.sound), theme::text()),
+                },
             },
         };
         let label = egui::Label::new(RichText::new(text.clone()).small().color(colour));
@@ -761,6 +771,12 @@ pub fn controls(
                     "Start on the bar, in time with the song",
                 )
                 .on_hover_text("While the song plays. Stopped, a preview starts at once");
+                ui.checkbox(&mut remembered.fit, "Sample loops at the song's tempo")
+                    .on_hover_text(
+                        "One whose name or file says its tempo, or that is heard to be some \
+                         bars long, goes round at the song's tempo and its own pitch, and is \
+                         like that where you drop it. Other sounds are left as they are",
+                    );
                 ui.checkbox(&mut remembered.looped, "Loop notes");
             }
             ui.checkbox(&mut remembered.on_track, "Play notes on the selected track")

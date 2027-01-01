@@ -41,7 +41,7 @@ use applause_model::ids::{ProcessorId, TrackId};
 use applause_model::prefs::SessionPrefs;
 use applause_model::plugin::PluginSlot;
 use applause_model::routing::{Route, RoutingCommand, Send};
-use applause_model::track::{Shelf, Track, TrackCommand, TrackKind};
+use applause_model::track::{pair_name, LAST_PAIR, Shelf, Track, TrackCommand, TrackKind};
 
 use crate::clicks::Twice as _;
 use crate::intent::{self, Intent};
@@ -50,6 +50,34 @@ use crate::strip::{Along, Controls};
 use crate::theme;
 
 pub use master::master_id;
+
+/// Where a track goes that is only there to compare the song with.
+const REFERENCE: &str = "Reference, not in the song";
+
+/// Where a track goes that is not in the song: a reference, or one that goes straight to
+/// other outputs of the sound card.
+pub(crate) fn past_the_song(t: &Track) -> Option<String> {
+    match t.reference {
+        true => Some(REFERENCE.to_string()),
+        false => t.outputs.map(pair_name),
+    }
+}
+
+/// What makes the track go to `route`, and be in the song if it was not.
+pub(crate) fn into_song(t: &Track, route: Route) -> Vec<applause_model::Command> {
+    let id = t.id;
+    let mut cmds: Vec<applause_model::Command> = Vec::new();
+    if t.reference {
+        cmds.push(TrackCommand::SetReference { id, on: false }.into());
+    }
+    if t.outputs.is_some() {
+        cmds.push(TrackCommand::SetOutputs { id, pair: None }.into());
+    }
+    if t.route != route {
+        cmds.push(RoutingCommand::SetRoute { id, route }.into());
+    }
+    cmds
+}
 
 /// One strip's width in points at 1× zoom. Wide enough for a readable name at
 /// the default font and for the gain and the peak to sit side by side.
@@ -1415,7 +1443,7 @@ impl Mixer<'_> {
             .on_hover_text(format!(
                 "{}, out to {}\n{}",
                 crate::abbrev::kind(t.kind).name,
-                name(t.route),
+                past_the_song(t).unwrap_or_else(|| name(t.route)),
                 crate::abbrev::kind(t.kind).does,
             ));
         crate::a11y::button(&resp, format!("Output {}", t.name));
@@ -1424,10 +1452,14 @@ impl Mixer<'_> {
             rect.center(),
             Align2::CENTER_CENTER,
             // Words, not an arrow: the bundled fonts have no arrow glyph.
-            format!(
-                "to {}",
-                theme::elide(&name(t.route), (rect.width() / 6.0).max(3.0) as usize)
-            ),
+            match (t.reference, t.outputs) {
+                (true, _) => "reference".to_string(),
+                (_, Some(pair)) => format!("out {} + {}", 2 * pair + 1, 2 * pair + 2),
+                _ => format!(
+                    "to {}",
+                    theme::elide(&name(t.route), (rect.width() / 6.0).max(3.0) as usize)
+                ),
+            },
             FontId::proportional(self.z(9.0).clamp(7.0, 11.0)),
             theme::text_dim(),
         );
@@ -1440,17 +1472,43 @@ impl Mixer<'_> {
                     .map(|d| Route::Track(d.id)),
             );
             for dest in dests {
-                let here = t.route == dest;
-                let can = !here && crate::matrix::possible(self.doc, t.id, dest);
+                let here = t.route == dest && t.in_song();
+                let can = !here && (t.route == dest || crate::matrix::possible(self.doc, t.id, dest));
                 if ui
                     .add_enabled(can, egui::Button::selectable(here, name(dest)))
                     .clicked()
                 {
-                    out.push(Intent::Command(vec![RoutingCommand::SetRoute {
-                        id: t.id,
-                        route: dest,
+                    out.push(Intent::Command(into_song(t, dest)));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            ui.menu_button("Straight to", |ui| {
+                for pair in 1..=LAST_PAIR {
+                    let here = t.outputs == Some(pair) && !t.reference;
+                    if ui.selectable_label(here, pair_name(pair)).clicked() && !here {
+                        let id = t.id;
+                        let mut cmds = vec![TrackCommand::SetOutputs { id, pair: Some(pair) }.into()];
+                        if t.reference {
+                            cmds.push(TrackCommand::SetReference { id, on: false }.into());
+                        }
+                        out.push(Intent::Command(cmds));
+                        ui.close();
                     }
-                    .into()]));
+                }
+            })
+            .response
+            .on_hover_text(
+                "Past the song, to other outputs of the sound card: a mix for headphones, or a \
+                 track to be played through an amplifier",
+            );
+            if t.kind == TrackKind::Audio {
+                let to = ui
+                    .add_enabled(!t.reference, egui::Button::selectable(t.reference, REFERENCE))
+                    .on_hover_text("Not in the song: heard instead of it with Ctrl+R, to compare");
+                if to.clicked() {
+                    let (id, on) = (t.id, true);
+                    out.push(Intent::Command(vec![TrackCommand::SetReference { id, on }.into()]));
                     ui.close();
                 }
             }

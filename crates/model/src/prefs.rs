@@ -30,9 +30,16 @@ pub struct SessionPrefs {
 
     /// Fold the monitor output to mono, for checking a mix.
     pub monitor_mono: bool,
+    /// The metronome is heard only in the headphones, where there are any: see
+    /// [`Track::outputs`](crate::track::Track::outputs).
+    #[serde(default)]
+    pub click_in_phones: bool,
     /// Drop the monitor level by a fixed amount.
     pub monitor_dim: bool,
     pub monitor_mute: bool,
+    /// Hear the reference tracks and not the song. Not kept: a song opens as itself.
+    #[serde(skip)]
+    pub monitor_reference: bool,
 
     /// The timeline's grid: where a clip, a marker or a point of a lane lands,
     /// in multiples of this.
@@ -284,6 +291,8 @@ impl Default for SessionPrefs {
             metronome: false,
             count_in_bars: 0,
             monitor_mono: false,
+            monitor_reference: false,
+            click_in_phones: false,
             monitor_dim: false,
             monitor_mute: false,
             snap: MusicalTime::note(16),
@@ -360,6 +369,12 @@ pub enum PrefsCommand {
     SetMonitorDim {
         on: bool,
     },
+    SetMonitorReference {
+        on: bool,
+    },
+    SetClickInPhones {
+        on: bool,
+    },
     SetMonitorMute {
         on: bool,
     },
@@ -432,6 +447,8 @@ pub enum PrefsEvent {
     MetronomeChanged { on: bool },
     CountInChanged { bars: u32 },
     MonitorMonoChanged { on: bool },
+    MonitorReferenceChanged { on: bool },
+    ClickInPhonesChanged { on: bool },
     MonitorDimChanged { on: bool },
     MonitorMuteChanged { on: bool },
     SnapChanged { grid: MusicalTime },
@@ -473,6 +490,14 @@ impl SessionPrefs {
                 let looper = looper.sane();
                 self.looper = looper;
                 PrefsEvent::LooperChanged { looper }
+            }
+            PrefsCommand::SetClickInPhones { on } => {
+                self.click_in_phones = on;
+                PrefsEvent::ClickInPhonesChanged { on }
+            }
+            PrefsCommand::SetMonitorReference { on } => {
+                self.monitor_reference = on;
+                PrefsEvent::MonitorReferenceChanged { on }
             }
             PrefsCommand::SetMonitorMono { on } => {
                 self.monitor_mono = on;
@@ -570,6 +595,8 @@ impl SessionPrefs {
             PrefsEvent::CountInChanged { bars } => self.count_in_bars = bars,
             PrefsEvent::LooperChanged { looper } => self.looper = looper,
             PrefsEvent::MonitorMonoChanged { on } => self.monitor_mono = on,
+            PrefsEvent::ClickInPhonesChanged { on } => self.click_in_phones = on,
+            PrefsEvent::MonitorReferenceChanged { on } => self.monitor_reference = on,
             PrefsEvent::MonitorDimChanged { on } => self.monitor_dim = on,
             PrefsEvent::MonitorMuteChanged { on } => self.monitor_mute = on,
             PrefsEvent::SnapChanged { grid } => self.snap = grid,

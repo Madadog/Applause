@@ -63,6 +63,7 @@ impl Meanwhile {
                     // Moved, or turned up or down, while it waits: what is heard of it
                     // goes along.
                     was.gain_db = clip.gain_db;
+                    was.levels = clip.levels.clone();
                     if waits.clip.len == clip.len {
                         let by = clip.start - waits.clip.start;
                         was.start = (was.start + by).at_least_zero();

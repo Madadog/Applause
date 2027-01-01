@@ -26,7 +26,7 @@ the map, and the rules that keep it a map.
 | `applause-music` | music as data: keys and chords and finding them in notes, writing notes out as notation, what each drum is and which note plays it on which kit, and a library of grooves, bass lines, chord parts and rhythm sections that follow them |
 | `applause-speech` | words into the sounds of speech: an English dictionary and rules for what is not in it, numbers read out, syllables shared among notes, rhythm and melody; and what a voice has to be able to do to say them |
 | `applause-voices` | speaking and singing voices opened from files (Piper, Kokoro, UTAU, Flite, HTS): recordings are joined on the audio thread, and everything else is worked out beforehand on a worker that stands back, a phrase at a time, and kept where the audio thread can borrow it without waiting. Networks run in `rten` |
-| `applause-audio-file` | sound files: WAV written, and WAV, AIFF, FLAC, CAF, MP3, Ogg Vorbis, Opus and M4A read, whole or a stretch at a time, with the root notes, loops and slices they carry; what is in a SoundFont (`soundfont/`), without reading its audio, and any of its samples as a WAV; resampling, dither. The finding of packets, and what of them is not the sound, is its own; what unpacks them is Symphonia's (MPL-2.0), claxon's and ruopus's. The one list of file endings is here (`kind.rs`) |
+| `applause-audio-file` | sound files: WAV, FLAC, MP3 (`mp3_write/`, all its own) and Opus written, with what a file says of itself (`about.rs`), and WAV, AIFF, FLAC, CAF, MP3, Ogg Vorbis, Opus and M4A read, whole or a stretch at a time, with the root notes, loops and slices they carry; what is in a SoundFont (`soundfont/`), without reading its audio, and any of its samples as a WAV; resampling, dither. The finding of packets, and what of them is not the sound, is its own; what unpacks them is Symphonia's (MPL-2.0), claxon's and ruopus's. The one list of file endings is here (`kind.rs`) |
 | `applause-stretch` | varispeed resampling, WSOLA and spectral time-stretch |
 | `applause-plugin` | the `Plugin` trait every processor implements, and `PluginRef`, the serialisable key |
 | `applause-dsp` | the built-in instruments (a synth, a chip synth, a speech synth, modelled strings, modelled winds, a SoundFont player, a drum machine) and effects, pan laws, R128 loudness |
@@ -146,9 +146,17 @@ newtypes allocated centrally by the model. A project is a `<name>.applause`
 package — a zip by default, or a folder — holding `project.json`, `prefs.json`
 and the audio it references, with paths relativised on save. Audio the session
 made (recorded takes, frozen tracks) lives in memory as a take until a save
-writes it to a file the package then copies in. Files written by
+writes it to a file the package then copies in. Once much is held, the longest
+recordings are lent to the engine from a mapped file without a name instead
+(`Source::lent`, `applause-session::on_disk`), and a thread touches their pages
+ahead of the song. Files written by
 1.0 open through `applause_model::import`, held to a frozen corpus of real 1.0
 files.
+
+A kept mix (`model::mixes`: a mixer scene, or the other of two that are compared)
+holds its strips' effects whole, ids included, and is put back as the `diff` to the
+document it would make, so that undo, lanes and the engine meet nothing new. What
+looks for audio asks `Document::audio_sources`, which has what only a kept mix plays.
 
 ## The engine
 
@@ -205,9 +213,28 @@ files.
   program is the one it always was. Latency, side-chains, probes and automation
   of its effects are those of any node; the desk's fader, the meters, the
   listening bus, the click, previews and the monitor section come after it.
+- **Each way through the graph has a wait of its own** (`apply_pdc`). A node's route has a
+  delay line; its sends and whoever is keyed by it read what it put out from as long ago
+  as each of them needs (`state::Line`). What a processor is keyed by has been rendered
+  before it, unless the two go round in a circle, and then it is a block late. A key that
+  is later than the sound has the whole chain after the instrument wait for it
+  (`NodePlan::hold`). `engine/tests/in_time.rs` takes one noise from another by each of
+  these ways, and nothing may be left.
+- **A reference track is beside the mix, not in it.** It is compiled to
+  `Route::Reference`, a pair of buffers of its own, and `Engine::refer` puts them in the
+  mix's place after everything that measures or writes the mix, and only live. So no export
+  has to leave it out; only what goes by the document (the song's length, stems, the song
+  preview) asks for `Track::reference`. It waits for the mix's latency, and the mix never
+  for its.
+- **What goes to other outputs is beside the mix too** (`Track::outputs`,
+  `Route::Outputs`): a pair of buffers for each pair of outputs, which only
+  `Engine::render_interleaved` reads. What goes by the document asks for
+  `Track::in_song()`, which is true of neither a reference nor these. Unlike a reference,
+  such a track can still send to others. The studio asks the sound card for the outputs
+  (`App::tend_outputs`, `DeviceRequest::output_channels`).
 - **The desk's fader, balance and mute have lanes of their own**
   (`ProgramBuilder::master_ride`), since the master is not a node. They are read as far
-  back as the mix is late (`Engine::ride_master`), so a fade is on the notes it was drawn
+  back as the mix is late, as a node's are by its own chain (`Engine::ride_master`), so a fade is on the notes it was drawn
   over; a shelf's or an effect's lane is the node's.
 
 - **A split is one list with a hole in it.** The effects of a strip are one flat
@@ -276,6 +303,41 @@ same thread works that out first, as a new recording of the piece the clip reads
 (`session/src/retimed.rs`), and stretches the result if the clip is stretched too. What
 to hold is decided in `edit/src/ops/tighten.rs`, for the actions and for the lines on a
 clip (`studio/src/arrange/moments.rs`) alike.
+
+How loud a recording is from one moment to the next (`model/src/levels.rs`) is kept in
+seconds of the recording too. The compiler puts the points where they are heard in the clip
+(`ClipSpec::line`) and the engine reads the line on a grid fixed to the clip, so nothing has
+to be worked out beforehand. `dsp/src/even.rs` listens and proposes a line;
+`edit/src/ops/levels.rs` turns it into points, and `studio/src/arrange/levels.rs` is the hand.
+
+A mixer with motor faders is in three layers. `midi/src/desk.rs` is the protocol: what a
+message means, and what to send for a `Face` to be on a box that has been `Told` another.
+`session/src/surfaces.rs` has the cables. `edit/src/surface.rs` says what each thing on it is
+for: it makes the commands the screen makes, and works out the face from the document each
+tick, so nothing has to tell it what changed.
+
+A song for another program is a `.dawproject` (`session/src/interchange/`): `write.rs` and
+`read.rs` are pure functions between a `Document` and its XML, and `session/daw_project.rs`
+has the archive and the sound. What only this program can play is rendered as a freeze is, all
+such tracks in one pass. On the way in every clip is laid out flat first, from a tree of clips
+in clips that each have a time of their own.
+
+A keyboard that bends every note by itself (MPE) puts each note on a channel of its own.
+Between its port and the engine is a `Reader` (`midi/src/mpe.rs`), one for each port, that
+turns this round: the notes on one channel, and with each the messages that are its own, in
+the same three bytes as the rest. So everything after it, live, recorded or kept in case,
+knows only notes with an expression, as they are drawn in the piano roll.
+
+Two recordings of the same thing are matched in `dsp/src/line_up.rs`, and what comes of it
+is held like everything else: a double's moments at the times of the lead's.
+
+The tone of a piece of music, and the eight bands of an equalizer that bring one nearer
+another, are in `dsp/src/tone.rs`; `Session::tones` plays it the song and its reference.
+
+How a part is played, by its place in the bar, is a `Groove` (`edit/src/ops/groove.rs`),
+worked out from notes or from the hits of a recording and kept with the clipboard, not in
+the song. Notes get it as one more way of reshaping them, and a recording as the lines its
+hits are held at, moved by the groove.
 
 The notes of a voice that are to be sung at another pitch are kept in the same place, and
 are of the recording too: they are made first (`dsp/src/tune/hand.rs`, which is the pitch
@@ -349,7 +411,11 @@ add up to the whole. Who asks is the destination. A bus names a track and an out
 another; the compiler finds the instrument, and the program orders the two nodes, lines
 them up in time and closes the output when the instrument's own track is muted
 (`NodePlan::gives`, `outs`, `feeds`). What an instrument has to offer, and the tracks made
-for it, are `edit/src/ops/outs.rs`.
+for it, are `edit/src/ops/outs.rs`. Of a plugin from elsewhere only the plugin can say
+(`Plugin::outs`), so it is asked when it is made and the answer is kept beside it
+(`PluginPark::offers`, which an action is given as `Ctx::offers`). A VST3 plugin has to be
+told that they are wanted as it is made: that is one more thing it can be unfit in
+(`plugins::Fit`), like the rate it runs at.
 
 **An instrument outside the machine** (`dsp/src/external.rs`) makes no sound and has MIDI
 bytes to say (`Plugin::sends`, `take_sent`). The engine collects them after each block,
@@ -389,6 +455,11 @@ engine, a freeze and a bounce know nothing of them. `Moving::value` is the same 
 whoever draws it. A mover's own number is an automation target of the master, and its lane
 may have moves too.
 
+**What is written in the notepad** is one string in the document
+(`model/src/words.rs`), set as a whole by each command, and typing continues the step of
+undo it began. The places in it are read from the text each time it is drawn
+(`studio/src/notepad.rs`); nothing keeps them, so bars put into the song do not move them.
+
 **A group of tracks is a bus and what plays into it**, and nothing more in the
 document. Which buses are folded is a preference of the project
 (`SessionPrefs::folded`). Every list of tracks that can be folded (the arrangement's
@@ -398,7 +469,9 @@ rows, the mixer's strips, next and previous track, moving a track) goes by
 **What only listening to a clip can say** is asked in `session/levels.rs`, which renders
 the clip by itself on an engine made for it (`sound_of`) and hands the samples to
 `applause-dsp`: `beat.rs` for a tempo and where its beats are, `written.rs` for a melody
-or drums. What is made of the answer is in `edit/src/ops/{beat,written}.rs`, as
+or drums, and `effects/denoise/noise.rs` for the noise that is there all the time, which
+becomes the state of a noise remover (`Request::RemoveNoise`). What is made of the other
+answers is in `edit/src/ops/{beat,written}.rs`, as
 ordinary commands. An engine that is made goes at 120: give it its program
 (`drain_updates`) before it is told where in the song to begin.
 

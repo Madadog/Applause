@@ -57,7 +57,7 @@ use applause_model::clip::AudioSource;
 use applause_model::ids::{ProcessorId, TrackId};
 use applause_model::plugin::{PluginInstance, PluginRef, PluginSlot, State};
 use applause_model::{Document, Event};
-use applause_plugin::{ParamInfo, Plugin, PluginKind, Recording, Watch, MAX_BLOCK};
+use applause_plugin::{Out, ParamInfo, Plugin, PluginKind, Recording, Watch, MAX_BLOCK};
 use applause_scan::Apart;
 
 use crate::foretell::coming;
@@ -70,6 +70,10 @@ const PARAM_BUDGET: Duration = Duration::from_millis(1);
 /// And reading those the document holds, once a preset was loaded in a plugin's
 /// window: it has just done more than that itself.
 const HELD_BUDGET: Duration = Duration::from_millis(50);
+
+/// The outputs of the instruments from elsewhere that have more than one, without their
+/// first, by the plugin's own names for them.
+pub type Offers = BTreeMap<ProcessorId, Vec<Out>>;
 
 /// What an instrument was told is coming.
 #[derive(Default)]
@@ -148,6 +152,8 @@ struct Parked {
     kind: PluginKind,
     /// How many times the project's rate it was made for.
     times: usize,
+    /// It was made with every output awake: see [`Fit::outs`].
+    awake: bool,
     /// Where it comes back to when the engine lets go of it, for one that
     /// another stands in for while the song is exported.
     home: Option<Home>,
@@ -156,11 +162,13 @@ struct Parked {
 }
 
 /// How a plugin is to be made: how many times the project's rate it is run at,
-/// and whether it is to be had back.
+/// whether it is to be had back, and whether its outputs past the first are heard, for
+/// one that has to know.
 #[derive(Clone, Copy, PartialEq)]
 struct Fit {
     times: usize,
     lent: bool,
+    outs: bool,
 }
 
 impl Parked {
@@ -168,6 +176,7 @@ impl Parked {
         Fit {
             times: self.times,
             lent: self.home.is_some(),
+            outs: self.awake,
         }
     }
 
@@ -258,6 +267,9 @@ pub struct PluginPark {
     moved_on: Vec<(ProcessorId, State, State)>,
     /// How often one was made, or was tried to be.
     pub(crate) tries: u64,
+    offers: Offers,
+    /// The instruments one of whose outputs is on a track of its own.
+    heard_apart: Vec<ProcessorId>,
 }
 
 impl PluginPark {
@@ -272,6 +284,8 @@ impl PluginPark {
             max_block: cfg.max_block,
             moved_on: Vec::new(),
             tries: 0,
+            offers: Offers::new(),
+            heard_apart: Vec::new(),
         }
     }
 
@@ -286,6 +300,8 @@ impl PluginPark {
             max_block: self.max_block,
             moved_on: Vec::new(),
             tries: 0,
+            offers: Offers::new(),
+            heard_apart: Vec::new(),
         }
     }
 
@@ -338,16 +354,19 @@ impl PluginPark {
             }
         }
         self.parked.retain(|id, _| wanted.contains(id));
+        self.offers.retain(|id, _| wanted.contains(id));
         self.standing_in.retain(|id, _| wanted.contains(id));
         Handover { fresh, moved }
     }
 
     /// How `instance` is to be made for playing.
     fn fit(&self, instance: &PluginInstance) -> Fit {
+        let told = matches!(instance.plugin, PluginRef::Vst3 { .. });
         let over = &instance.oversampling;
         Fit {
             times: over.at(self.sample_rate, false),
             lent: over.at(self.sample_rate, true) != over.at(self.sample_rate, false),
+            outs: told && self.heard_apart.contains(&instance.id),
         }
     }
 
@@ -380,6 +399,7 @@ impl PluginPark {
         let fit = Fit {
             times: instance.oversampling.at(self.sample_rate, true),
             lent: false,
+            outs: self.fit(instance).outs,
         };
         let (parked, plugin) = self.make(&now, hear, fit);
         self.standing_in.insert(instance.id, parked);
@@ -441,6 +461,19 @@ impl PluginPark {
             let rate = self.sample_rate * p.times as f32 / 1000.0;
             Some(format!("{name} could not be run at {rate} kHz: {why}"))
         })
+    }
+
+    /// Note which instruments have outputs on tracks of their own in `document`, which is
+    /// part of how some are made. First of all, before [`misfits`](Self::misfits).
+    pub(crate) fn hear_apart(&mut self, document: &Document) {
+        let heard = document.tracks.iter().filter_map(|t| t.hears);
+        let from = heard.filter_map(|of| document.track(of.track)?.instrument.as_ref());
+        self.heard_apart = from.map(|i| i.id).collect();
+    }
+
+    /// What there is to be had apart.
+    pub fn offers(&self) -> &Offers {
+        &self.offers
     }
 
     /// The plugins with an inside of their own that run at another rate than
@@ -648,7 +681,8 @@ impl PluginPark {
             // A failed load is "carried" too: there is nothing to hand over, and
             // retrying every recompile is a `dlopen` per fader move.
             Some(p) if p.failure.is_some() => {
-                p.plugin == instance.plugin && p.times == self.fit(instance).times
+                p.plugin == instance.plugin
+                    && (p.times, p.awake) == (self.fit(instance).times, self.fit(instance).outs)
             }
             Some(p) => {
                 p.plugin == instance.plugin
@@ -684,8 +718,8 @@ impl PluginPark {
             _ => MAX_BLOCK,
         };
         let built = match (apart, self.fell_over(plugin, times)) {
-            (false, _) => instantiate_plugin_ref(plugin, rate, block),
-            (true, None) => self.hosting.keeper.make(plugin, rate, block),
+            (false, _) => instantiate_plugin_ref(plugin, rate, block, fit.outs),
+            (true, None) => self.hosting.keeper.make(plugin, rate, block, fit.outs),
             (true, Some(why)) => Err(why.into()),
         };
         let mut built = match built {
@@ -710,6 +744,7 @@ impl PluginPark {
                     apart,
                     kind: PluginKind::Effect,
                     times,
+                    awake: fit.outs,
                     home: None,
                     away: false,
                 };
@@ -754,6 +789,10 @@ impl PluginPark {
             built.plugin.set_param(param, value as f32);
         }
 
+        match built.plugin.outs() {
+            outs if outs.is_empty() => drop(self.offers.remove(&instance.id)),
+            outs => drop(self.offers.insert(instance.id, outs)),
+        }
         // Around it last of all, when it is as late as it is going to be.
         let mut plugin = built.plugin;
         let home = fit.lent.then(Home::default);
@@ -792,6 +831,7 @@ impl PluginPark {
             apart,
             kind: plugin.kind(),
             times,
+            awake: fit.outs,
             home,
             away: false,
         };

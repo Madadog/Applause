@@ -549,6 +549,9 @@ impl Roll<'_> {
                         }
                     }
                     ui.separator();
+                    if crate::offer::row_on(ui, "Copy the Groove", "clip.copy-groove") {
+                        out.push(Intent::act("clip.copy-groove"));
+                    }
                     if crate::offer::row_on(ui, "Glue Notes", "note.glue") {
                         out.push(Intent::act("note.glue"));
                     }

@@ -65,7 +65,7 @@ fn main() {
 
 fn make(desc: &PluginDesc, keeper: Option<&Keeper>) -> Result<Instantiated, String> {
     match keeper {
-        Some(k) => k.make(&desc.key.plugin_ref(), RATE, 512),
+        Some(k) => k.make(&desc.key.plugin_ref(), RATE, 512, false),
         None => instantiate_desc(desc, RATE, 512),
     }
 }

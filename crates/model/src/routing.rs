@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 use crate::command::Commands;
 use crate::document::{reject, Document, Event};
 use crate::ids::TrackId;
+use crate::mixes::OtherMix;
+use crate::plugin::PluginInstance;
 use crate::track::{Shelves, TrackKind};
 
 pub use crate::master::Master;
@@ -105,6 +107,9 @@ pub struct SceneTrack {
     pub shelves: Shelves,
     pub mute: bool,
     pub sends: Vec<SceneSend>,
+    /// The effects on it, as they were set. `None` in one that was kept before they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fx: Option<Vec<PluginInstance>>,
 }
 
 /// A named, recallable snapshot of every track's mixer state.
@@ -113,6 +118,9 @@ pub struct MixerScene {
     pub name: String,
     /// One entry per track that existed at capture time, in order.
     pub tracks: Vec<SceneTrack>,
+    /// The master's strip. `None` in one that was kept before that was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master: Option<Box<SceneTrack>>,
 }
 
 /// Routing, master-bus and mixer-scene edits.
@@ -179,7 +187,7 @@ pub enum RoutingCommand {
         mode: SoloMode,
     },
 
-    /// Capture every track's current gain/pan/mute + sends into a new scene.
+    /// Keep the mix as it is now, effects and master with it: see [`crate::mixes`].
     #[cmd(title = "Save Mixer Scene")]
     SaveScene {
         name: String,
@@ -198,6 +206,14 @@ pub enum RoutingCommand {
     RecallScene {
         index: usize,
     },
+
+    /// Go over to the other of two mixes that are compared, or begin to compare: the other is a
+    /// copy of this one then.
+    #[cmd(title = "Hear the Other Mix (A/B)")]
+    SwapMix,
+    /// Keep the mix that is heard, and let go of the other.
+    #[cmd(title = "Keep This Mix")]
+    DropOtherMix,
 }
 
 /// What actually changed in the routing domain.
@@ -253,6 +269,10 @@ pub enum RoutingEvent {
     /// rather than re-capturing from a model that may have moved on.
     SceneSaved {
         scene: MixerScene,
+    },
+    /// The mix this one is held against is another, or there is none now.
+    OtherMixChanged {
+        other: Option<Box<OtherMix>>,
     },
     SceneDeleted {
         index: usize,
@@ -428,7 +448,7 @@ impl Document {
             // one — apply and fold agree by construction rather than by re-running
             // the capture.
             C::SaveScene { name } => {
-                let scene = self.capture_scene(name);
+                let scene = self.mix(name);
                 self.scenes.push(scene.clone());
                 vec![E::SceneSaved { scene }.into()]
             }
@@ -448,78 +468,16 @@ impl Document {
                 }
                 vec![E::SceneRenamed { index, name }.into()]
             }
-            // Re-emit the same granular events the individual setters emit, so
-            // every consumer downstream handles a recall through wiring it already
-            // has. Tracks and sends gone since capture are skipped, never
-            // mis-indexed; the values came from live, already-valid tracks, so
-            // they are set without re-validation (which is also what fold does).
-            C::RecallScene { index } => {
-                let Some(scene) = self.scenes.get(index).cloned() else {
+            C::RecallScene { index } => match self.scenes.get(index).cloned() {
+                Some(scene) => self.put_mix(&scene),
+                None => Vec::new(),
+            },
+            C::SwapMix => self.swap_mix(),
+            C::DropOtherMix => {
+                if self.other_mix.take().is_none() {
                     return Vec::new();
-                };
-                let mut events = Vec::new();
-                for st in &scene.tracks {
-                    let Some(t) = self.track_mut(st.track) else {
-                        continue;
-                    };
-                    t.gain_db = st.gain_db;
-                    t.pan = st.pan;
-                    t.width = st.width;
-                    t.shelves = st.shelves;
-                    t.mute = st.mute;
-                    events.push(
-                        crate::track::TrackEvent::GainChanged {
-                            id: st.track,
-                            db: st.gain_db,
-                        }
-                        .into(),
-                    );
-                    events.push(
-                        crate::track::TrackEvent::PanChanged {
-                            id: st.track,
-                            pan: st.pan,
-                        }
-                        .into(),
-                    );
-                    events.push(
-                        crate::track::TrackEvent::WidthChanged {
-                            id: st.track,
-                            width: st.width,
-                        }
-                        .into(),
-                    );
-                    events.extend(st.shelves.events(st.track).map(Event::from));
-                    events.push(
-                        crate::track::TrackEvent::MuteChanged {
-                            id: st.track,
-                            mute: st.mute,
-                        }
-                        .into(),
-                    );
-                    for ss in &st.sends {
-                        if let Some(s) = t.sends.iter_mut().find(|x| x.dest == ss.dest) {
-                            s.level_db = ss.level_db;
-                            s.pre = ss.pre;
-                            events.push(
-                                E::SendLevelChanged {
-                                    id: st.track,
-                                    dest: ss.dest,
-                                    level_db: ss.level_db,
-                                }
-                                .into(),
-                            );
-                            events.push(
-                                E::SendPreChanged {
-                                    id: st.track,
-                                    dest: ss.dest,
-                                    pre: ss.pre,
-                                }
-                                .into(),
-                            );
-                        }
-                    }
                 }
-                events
+                vec![E::OtherMixChanged { other: None }.into()]
             }
         }
     }
@@ -578,6 +536,7 @@ impl Document {
             E::SoloModeChanged { mode } => self.master.solo_mode = *mode,
 
             E::SceneSaved { scene } => self.scenes.push(scene.clone()),
+            E::OtherMixChanged { other } => self.other_mix.clone_from(other),
             E::SceneDeleted { index } => {
                 if *index < self.scenes.len() {
                     self.scenes.remove(*index);
@@ -597,32 +556,6 @@ impl Document {
             .sends
             .iter_mut()
             .find(|s| s.dest == dest)
-    }
-
-    /// Snapshot every track's recallable mixer state into a named scene.
-    fn capture_scene(&self, name: String) -> MixerScene {
-        let tracks = self
-            .tracks
-            .iter()
-            .map(|t| SceneTrack {
-                track: t.id,
-                gain_db: t.gain_db,
-                pan: t.pan,
-                width: t.width,
-                shelves: t.shelves,
-                mute: t.mute,
-                sends: t
-                    .sends
-                    .iter()
-                    .map(|s| SceneSend {
-                        dest: s.dest,
-                        level_db: s.level_db,
-                        pre: s.pre,
-                    })
-                    .collect(),
-            })
-            .collect();
-        MixerScene { name, tracks }
     }
 
     /// Whether signal put into `from` arrives at `to`, by any chain of routes
@@ -882,6 +815,7 @@ pub(crate) fn diff_master(events: &mut Vec<Event>, work: &mut Document, new: &Do
 /// [`diff_track`](crate::track::diff_track) already covers; only save, delete
 /// and rename reshape the list itself.
 pub(crate) fn diff_scenes(events: &mut Vec<Event>, work: &mut Document, new: &Document) {
+    crate::mixes::diff_other_mix(events, work, new);
     if work.scenes == new.scenes {
         return;
     }

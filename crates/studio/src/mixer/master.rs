@@ -151,39 +151,61 @@ impl Mixer<'_> {
     fn monitor(&self, ui: &Ui, rect: Rect) -> Vec<Intent> {
         let mut out = Vec::new();
         let p = ui.painter_at(rect);
-        let w = (rect.width() - 2.0) / 3.0;
         let prefs = self.prefs.clone();
+        // Only where there is one to hear.
+        let refers = prefs.monitor_reference || self.doc.tracks.iter().any(|t| t.reference);
+        let two = self.doc.other_mix.as_ref();
+        let many = 3 + usize::from(refers) + usize::from(two.is_some());
+        // The first word is longer than the others, which shows once there are four.
+        let share = |i: usize| if many > 3 && i == 0 { 1.5 } else { 1.0 };
+        let (heard, other) = match two.is_some_and(|o| o.hears_b) {
+            true => ("B", "You hear mix B. Click for A, with its own faders and effects"),
+            false => ("A", "You hear mix A. Click for B, with its own faders and effects"),
+        };
+        let w = (rect.width() - (many - 1) as f32) / (0..many).map(share).sum::<f32>();
+        let mut left = rect.min.x;
         for (i, (label, on, action, says)) in [
-            (
+            Some((
                 "mono",
                 prefs.monitor_mono,
                 "monitor.toggle-mono",
-                "Fold what you hear to mono",
-            ),
-            (
+                "Fold what you hear to mono. The mix and a bounce are untouched",
+            )),
+            Some((
                 "dim",
                 prefs.monitor_dim,
                 "monitor.toggle-dim",
-                "Turn what you hear down",
-            ),
-            (
+                "Turn what you hear down. The mix and a bounce are untouched",
+            )),
+            Some((
                 "cut",
                 prefs.monitor_mute,
                 "monitor.toggle-mute",
-                "Silence what you hear",
-            ),
+                "Silence what you hear. The mix and a bounce are untouched",
+            )),
+            refers.then_some((
+                "ref",
+                prefs.monitor_reference,
+                "reference.toggle",
+                "Hear the reference track and not the song  (Ctrl+R). The mix and a bounce are \
+                 untouched",
+            )),
+            two.map(|_| (heard, two.is_some_and(|o| o.hears_b), "scene.compare", other)),
         ]
         .into_iter()
+        .flatten()
         .enumerate()
         {
             let r = Rect::from_min_size(
-                pos2(rect.min.x + i as f32 * (w + 1.0), rect.min.y),
-                vec2(w, rect.height()),
+                pos2(left, rect.min.y),
+                vec2(w * share(i), rect.height()),
             );
+            left = r.max.x + 1.0;
             let resp = ui
                 .interact(r, monitor_id(i), Sense::click())
-                .on_hover_text(format!("{says}. The mix and a bounce are untouched."));
-            crate::a11y::toggle(&resp, format!("Monitor {label}"), on);
+                .on_hover_text(format!("{says}."));
+            let name = if i + 1 == many && two.is_some() { "Mix" } else { "Monitor" };
+            crate::a11y::toggle(&resp, format!("{name} {label}"), on);
             // The master strip is a shade darker than a channel's, so its
             // switches are a shade lighter than a channel's at rest.
             let fill = match (on, resp.hovered()) {

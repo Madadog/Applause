@@ -41,6 +41,8 @@ pub const PRE: Tip = Tip::new("Pre-fader send", "Ignores this track's fader");
 pub const POST: Tip = Tip::new("Post-fader send", "Follows this track's fader");
 pub const LUFS: Tip = Tip::new("Loudness (LUFS)", "How loud the mix sounds");
 pub const VELOCITY: Tip = Tip::new("Velocity", "How hard each note plays");
+pub const REFERENCE: Tip =
+    Tip::new("Reference", "Not in the song: heard instead of it with Ctrl+R, to compare");
 pub const QUANTIZE: Tip = Tip::new("Quantize", "What Quantize rounds notes to");
 
 /// The track kinds' short labels (see [`crate::arrange::kind_label`]).

@@ -52,7 +52,7 @@ fn main() {
     println!("life: loaded {}", desc.name);
     let keeper = flag("--apart").then(Keeper::default);
     let make = || match &keeper {
-        Some(k) => k.make(&desc.key.plugin_ref(), 48_000.0, 512),
+        Some(k) => k.make(&desc.key.plugin_ref(), 48_000.0, 512, false),
         None => instantiate_desc(desc, 48_000.0, 512),
     };
     let _other = keeper.as_ref().map(|_| make());

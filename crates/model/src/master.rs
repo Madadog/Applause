@@ -190,7 +190,7 @@ pub(crate) fn refuses(cmd: &Command) -> Option<&'static str> {
         Command::Tempo(c) => c.names(MASTER).then_some(TRACK),
         Command::Transport(c) => c.names(MASTER).then_some(TRACK),
         Command::Harmony(c) => c.names(MASTER).then_some(TRACK),
-        Command::Mover(_) => None,
+        Command::Mover(_) | Command::Words(_) => None,
         Command::Tuning(c) => c.names(MASTER).then_some(TRACK),
         Command::Loop(c) => c.names(MASTER).then_some(TRACK),
         Command::Version(c) => c.names(MASTER).then_some(TRACK),
