@@ -67,6 +67,7 @@ pub use exporting::{Export, Exported, HowLoud, Progress, CEILING};
 pub use growing::{Growing, Part};
 pub use hearing::{Listen, Overheard};
 pub use applause_dsp::beat::Beat;
+pub use applause_dsp::written::{Hit, Melody, Sung};
 pub use levels::ClipLevel;
 pub use looping::{LoopAsk, LoopNow, LoopTake, Tweak};
 pub use probes::{Block, Gauge, Point, Sampled, Signal};

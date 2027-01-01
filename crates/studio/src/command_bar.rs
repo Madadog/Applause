@@ -672,6 +672,8 @@ pub const MENUS: &[Menu] = &[
                 "clip.even-out-selected",
                 "clip.crossfade-selected",
                 "clip.cut-silence-selected",
+                "clip.melody-to-notes",
+                "clip.drums-to-notes",
                 "clip.fade-",
                 "clip.set-fade-",
                 "clip.set-warp-selected",
@@ -702,6 +704,7 @@ pub const MENUS: &[Menu] = &[
                 "clip.crossfade-selected",
             ]),
             Group::ids(&["clip.cut-silence-selected"]),
+            Group::ids(&["clip.melody-to-notes", "clip.drums-to-notes"]),
             // How long it lasts, and what that does to it.
             Group::ids(&[
                 "clip.fit-to-bars",

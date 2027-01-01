@@ -1150,6 +1150,33 @@ impl Driver {
                 });
                 session.edit_all(cmds)
             }
+            R::WriteNotes { clips, drums } => {
+                use crate::ops::written;
+                let mut heard = Vec::new();
+                let mut sharp = 0.0;
+                for at in clips {
+                    let notes = match drums {
+                        true => written::of_drums(&session.drums_of(at)?),
+                        false => {
+                            let melody = session.melody_of(at)?;
+                            sharp = melody.sharp;
+                            written::of_melody(&melody)
+                        }
+                    };
+                    heard.push((at, notes));
+                }
+                let many: usize = heard.iter().map(|(_, notes)| notes.len()).sum();
+                if many == 0 {
+                    return Err(match drums {
+                        true => "No drums were heard in it".into(),
+                        false => "No melody was heard in it".into(),
+                    });
+                }
+                done.status = Some(written::said(many, drums, sharp));
+                let doc = session.document().clone();
+                let cmds = written::down(&doc, &heard, drums, session.ids());
+                session.edit_all(cmds)
+            }
             R::Looper(ask) => {
                 let events = session.looper(ask)?;
                 done.status = session.loop_news();

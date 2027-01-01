@@ -1,5 +1,5 @@
 //! **What only listening to a clip can say**: how loud it is, where in it there is
-//! nothing, and how fast it goes.
+//! nothing, how fast it goes, and what notes are in it.
 //!
 //! A clip is measured as it is heard, stretched, tuned and turned round, before
 //! its track does anything with it. So two pieces of one recording are two
@@ -10,6 +10,7 @@
 //! dragged back afterwards.
 
 use applause_dsp::beat::{self, Beat};
+use applause_dsp::written::{self, Hit, Melody};
 use applause_model::clip::{AudioClip, ClipCommand, StretchAlgo};
 use applause_model::ids::{ClipId, TrackId};
 use applause_model::track::Track;
@@ -146,6 +147,37 @@ impl Session {
             .map(|k| sides.iter().map(|side| side[k]).sum())
             .collect();
         Ok(beat::beat(&mono, self.sample_rate() as f32))
+    }
+
+    /// The melody of what this clip plays, as it is played now, in seconds from where it
+    /// begins. See [`written::melody`].
+    pub fn melody_of(&mut self, at: (TrackId, ClipId)) -> Result<Melody, String> {
+        let (sides, rate) = self.as_written(at)?;
+        Ok(written::melody(&sides[0], &sides[sides.len() - 1], rate))
+    }
+
+    /// The drums this clip plays, likewise. See [`written::drums`].
+    pub fn drums_of(&mut self, at: (TrackId, ClipId)) -> Result<Vec<Hit>, String> {
+        let (sides, rate) = self.as_written(at)?;
+        Ok(written::drums(&sides[0], &sides[sides.len() - 1], rate))
+    }
+
+    /// One side or two of this clip without its fades, for the notes in them.
+    fn as_written(&mut self, at: (TrackId, ClipId)) -> Result<(Vec<Vec<f32>>, f32), String> {
+        let Some(c) = self.audio_clip(at) else {
+            return Err("that clip is not there any more".into());
+        };
+        let plain = AudioClip {
+            gain_db: 0.0,
+            fade_in: MusicalTime::ZERO,
+            fade_out: MusicalTime::ZERO,
+            ..c
+        };
+        let sides = self.heard_alone(at.0, &plain)?;
+        match sides.is_empty() {
+            true => Err("there was nothing to listen to".into()),
+            false => Ok((sides, self.sample_rate() as f32)),
+        }
     }
 
     /// The clip `id` of `track`, by itself.

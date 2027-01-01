@@ -1402,6 +1402,10 @@ impl<'a> Arrange<'a> {
                         row(ui, "Even Out Loudness", "clip.even-out-selected");
                         row(ui, "Crossfade", "clip.crossfade-selected");
                         row(ui, "Cut Out Silence…", "clip.cut-silence-selected");
+                        ui.menu_button("Write as Notes", |ui| {
+                            row(ui, "Melody", "clip.melody-to-notes");
+                            row(ui, "Drums", "clip.drums-to-notes");
+                        });
                         ui.menu_button("Stretch", |ui| {
                             self.stretch_rows(ui, track, clip, &mut asked)
                         });

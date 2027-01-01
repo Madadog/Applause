@@ -427,6 +427,13 @@ pub enum Request {
         /// Whether a clip that has never been stretched keeps its pitch.
         keep: bool,
     },
+    /// Write down what these recordings play as notes on a track of their own, by
+    /// listening to them: their drums, or else their melody — see
+    /// [`crate::ops::written`].
+    WriteNotes {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+        drums: bool,
+    },
     /// Something of the looper — see `Session::looper`.
     Looper(applause_session::LoopAsk),
     /// Add an audio file to a track at a position. The length is the file's,

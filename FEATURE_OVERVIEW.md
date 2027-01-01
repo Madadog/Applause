@@ -778,6 +778,19 @@ Limits:
   - *Set Stretch Algorithm…* takes `resample` (tape), `spectral` (what keeps the
     pitch), `voice` (that, and the voice) or `wsola`: from short slices laid over one another, rougher, and there for
     songs that have it.
+- **Write a recording as notes** — **[Menu]**, *Write as Notes* in a right-click on an
+  audio clip, and in *Recording* inside Clip. The notes go on a new track under the
+  recording, in a clip as long as it, where they were played and not on a grid; the
+  recording stays.
+  - **Melody** — one voice, or an instrument playing one note at a time, on a PolySynth.
+    Slides, vibrato and breath are heard as part of the note, a note struck twice is
+    two, and how hard each is played goes by how loud it is. A singer who is sharp or
+    flat all along is put in tune, and told by how many cents. Two notes at once are
+    not told apart, and bends are not written down.
+  - **Drums** — bass drum, snare, closed and open hat, on the drum machine. Two at once
+    are two notes, but a hat under a snare drum is not heard, and open hats are only
+    told from closed ones where the recording has both. Of the drum machine's own kits
+    about nine hits in ten are right; very distorted ones are not.
 - Reverse — **[Menu]**, in *Recording* inside Clip and in a right-click on the clip.
 
   A clip played faster or slower as a tape is, a file at another rate than the
