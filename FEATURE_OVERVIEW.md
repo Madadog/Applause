@@ -411,6 +411,13 @@ typing a number into a prompt is [Menu] even though the result is drawn.
     Loud as the Song* at any time. It goes by the loudness of what has been
     played since the readout was last reset, and sets the clips' own levels.
     Effects on the reference track are heard, but not counted.
+  - **[Menu]** *Match the Tone of the Reference…* brings the balance of lows, middle and
+    highs nearer to its own: both are listened to in eight places (all of a short one),
+    and what lies between them, spread over about an octave and no more than 12 dB, becomes
+    an ordinary EQ at the beginning of the master channel, to be looked at, changed or
+    switched off. It asks how far of the way to go; half is a good start, as no two songs
+    should be quite alike. Asked for again, it sets the same EQ anew, unless you moved its
+    bands or changed how wide they are: then there is another.
   - Any audio track can be one: **[Menu]** *Use the Track as a Reference*, or the output
     button of its strip. Several are heard together, so mute those you do not want.
 - Track colour — **[GUI]** right-click a header or a strip's name ▸ Colour:

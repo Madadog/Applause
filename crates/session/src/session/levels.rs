@@ -14,6 +14,7 @@ use std::sync::Arc;
 use applause_dsp::beat::{self, Beat};
 use applause_dsp::effects::denoise::{self, Noise};
 use applause_dsp::written::{self, Hit, Melody};
+use applause_dsp::tone::{self, Tone};
 use applause_dsp::tune::hand::Voice;
 use applause_engine::Tap;
 use applause_model::clip::{AudioClip, AudioSource, ClipCommand, StretchAlgo};
@@ -215,6 +216,63 @@ impl Session {
         let found = applause_dsp::line_up::line_up(&one, &other, rate, FURTHEST);
         let whole = from as f64 / f64::from(rate);
         Ok(found.into_iter().map(|(at, to)| (whole + at, whole + to)).collect())
+    }
+
+    /// What the song is like, and what its reference tracks are like: how loud each third of
+    /// an octave is beside the rest (`applause_dsp::tone`). Both are listened to here and
+    /// there from beginning to end, the song as it leaves the master.
+    pub fn tones(&mut self) -> Result<(Tone, Tone), String> {
+        /// How many places are listened to, and for how long, in seconds; and how much is
+        /// played before each, for what would be sounding there already.
+        const PLACES: u64 = 8;
+        const LONG: f32 = 3.0;
+        const BEFORE: f32 = 1.0;
+        let rate = self.sample_rate();
+        let (long, before) = ((LONG * rate) as u64, (BEFORE * rate) as u64);
+        // All of something short, and otherwise as many places, evenly.
+        let places = |from: u64, to: u64| -> Vec<(u64, u64)> {
+            let all = to.saturating_sub(from);
+            if all <= PLACES * long {
+                return vec![(from, all)];
+            }
+            (0..PLACES).map(|k| (from + (all - long) * k / (PLACES - 1), long)).collect()
+        };
+
+        let mut theirs = tone::Ear::new(rate);
+        let tracks = self.history.document().tracks.iter();
+        let tracks: Vec<Track> = tracks.filter(|t| t.reference).cloned().collect();
+        if tracks.is_empty() {
+            return Err("there is no reference track".into());
+        }
+        for t in tracks {
+            let clips = || t.audio_clips.iter().filter(|c| !c.muted);
+            let (Some(from), Some(end)) =
+                (clips().map(|c| c.start).min(), clips().map(|c| c.start + c.len).max())
+            else {
+                continue;
+            };
+            for (from, long) in places(self.samples(from), self.samples(end)) {
+                let sides = self.sound_of(t.clone(), from, long.max(1))?;
+                theirs.hear(&sides[0], sides.last().expect("a side"));
+            }
+        }
+        let theirs = theirs.tone().ok_or("nothing is heard on the reference track")?;
+
+        let mut ours = tone::Ear::new(rate);
+        let end = self.samples(self.end());
+        let at = |sample: u64, s: &Self| {
+            s.history.document().tempo.samples_to_beats(sample, s.cfg.sample_rate as u32)
+        };
+        for (from, long) in places(0, end) {
+            let early = from.saturating_sub(before);
+            let (a, b) = (at(early, self), at(from + long, self));
+            let (a, b) = (MusicalTime::from_beats(a), MusicalTime::from_beats(b));
+            let (l, r) = self.bounce(a, b);
+            let skip = ((from - early) as usize).min(l.len());
+            ours.hear(&l[skip..], &r[skip..]);
+        }
+        let ours = ours.tone().ok_or("there is nothing to hear in the song yet")?;
+        Ok((ours, theirs))
     }
 
     /// The noise that is there all the time in the recordings of `track`, at the level the

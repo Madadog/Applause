@@ -1243,6 +1243,23 @@ impl Driver {
                 });
                 session.edit_all(cmds)
             }
+            R::MatchTone { part } => {
+                let (ours, theirs) = session.tones()?;
+                let rate = session.sample_rate();
+                let id = session.ids().processor();
+                let doc = session.document();
+                let (cmds, off) =
+                    crate::ops::tone::matched(doc, rate, (&ours, &theirs), part, id);
+                done.status = Some(match cmds.is_empty() {
+                    true => "The song is as like the reference as eight bands make it".into(),
+                    false => format!(
+                        "An EQ at the beginning of the master brings the song {:.0} % of the way to \
+                         the reference, from which it was {off:.1} dB off on average",
+                        100.0 * part
+                    ),
+                });
+                session.edit_all(cmds)
+            }
             R::RemoveNoise(tracks) => {
                 use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
                 let plugin = PluginRef::Builtin(BuiltinId::NoiseRemover);

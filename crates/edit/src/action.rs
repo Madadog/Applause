@@ -452,6 +452,9 @@ pub enum Request {
         lead: TrackId,
         each: Vec<crate::ops::stretch::Together>,
     },
+    /// Bring the tone of the song this much of the way to that of its reference tracks, as
+    /// an equalizer before the other effects of the master.
+    MatchTone { part: f32 },
     /// Listen for the noise that is there all the time on these tracks, and have a noise
     /// remover take it out: the one each has, or a new one before its other effects.
     RemoveNoise(Vec<TrackId>),

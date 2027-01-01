@@ -61,6 +61,7 @@ pub mod synth;
 pub mod tune;
 pub mod wavetable;
 pub mod winds;
+pub mod tone;
 pub mod written;
 
 use std::f32::consts::PI;

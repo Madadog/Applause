@@ -292,6 +292,9 @@ knows only notes with an expression, as they are drawn in the piano roll.
 Two recordings of the same thing are matched in `dsp/src/line_up.rs`, and what comes of it
 is held like everything else: a double's moments at the times of the lead's.
 
+The tone of a piece of music, and the eight bands of an equalizer that bring one nearer
+another, are in `dsp/src/tone.rs`; `Session::tones` plays it the song and its reference.
+
 How a part is played, by its place in the bar, is a `Groove` (`edit/src/ops/groove.rs`),
 worked out from notes or from the hits of a recording and kept with the clipboard, not in
 the song. Notes get it as one more way of reshaping them, and a recording as the lines its

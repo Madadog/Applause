@@ -42,6 +42,20 @@ pub fn install(r: &mut Registry) {
         })
         .when(has_one)
         .or_say(|_| Some("There is no reference track")),
+        Action::new("reference.match-tone", "Match the Tone of the Reference…", t, |c| {
+            match c.number() {
+                Some(n) if (0.0..=100.0).contains(&n) => {
+                    Outcome::request(Request::MatchTone { part: n as f32 / 100.0 })
+                }
+                _ => Outcome::refused("that is not between 0 and 100 %"),
+            }
+        })
+        .when(has_one)
+        .or_say(|_| Some("There is no reference track"))
+        .asking(ActionParam::Number {
+            prompt: "How far of the way to the reference, in %",
+            default: Some(|_| 50.0),
+        }),
     ]);
 }
 
