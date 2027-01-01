@@ -1172,6 +1172,7 @@ pub const MENUS: &[Menu] = &[
                 "view.browser-view",
                 "view.toggle-mixer",
                 "view.toggle-locations",
+                "view.toggle-notepad",
                 "view.toggle-visualiser",
             ]),
             Group::ids(&[

@@ -15,6 +15,7 @@ use applause_model::clip::ClipCommand;
 use applause_model::harmony::HarmonyCommand;
 use applause_model::movers::MoverCommand;
 use applause_model::tuning::TuningCommand;
+use applause_model::words::WordsCommand;
 use applause_model::learn::LearnCommand;
 use applause_model::looper::LoopCommand;
 use applause_model::marker::MarkerCommand;
@@ -289,7 +290,8 @@ fn the_document_registry_is_exactly_the_document_domains() {
         + TuningCommand::all().len()
         + LoopCommand::all().len()
         + VersionCommand::all().len()
-        + MoverCommand::all().len();
+        + MoverCommand::all().len()
+        + WordsCommand::all().len();
     assert_eq!(registry().len(), expected);
 }
 
@@ -309,6 +311,11 @@ fn every_command_has_a_title_and_a_domain_prefixed_id() {
 #[test]
 fn tuning_ids() {
     check_ids::<TuningCommand>(&["tuning.set"]);
+}
+
+#[test]
+fn words_ids() {
+    check_ids::<WordsCommand>(&["words.set"]);
 }
 
 #[test]

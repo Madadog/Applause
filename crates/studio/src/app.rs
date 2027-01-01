@@ -27,6 +27,7 @@ mod left;
 mod listening;
 mod looper;
 mod modulation;
+mod notepad;
 mod loops;
 mod panes;
 mod projects;
@@ -408,6 +409,8 @@ pub struct App {
     pub looper: crate::looper::State,
     /// Whether the panel of LFOs and macros is open.
     pub modulation: bool,
+    /// The song's words and remarks, at the right of the arrangement.
+    notepad: crate::notepad::Notepad,
     /// Whether the piano roll is in a window of its own. While it is, the main
     /// window is the arrangement, whatever the layout says.
     pub roll_detached: bool,
@@ -602,6 +605,7 @@ impl App {
             mixer_detached: false,
             looper: Default::default(),
             modulation: false,
+            notepad: Default::default(),
             roll_detached: false,
             status: String::new(),
             moving: BTreeSet::new(),
@@ -3556,6 +3560,7 @@ impl App {
             "view.detach-mixer" => self.mixer_detached,
             "view.toggle-looper" => self.looper.open,
             "view.toggle-modulation" => self.modulation,
+            "view.toggle-notepad" => self.notepad.open,
             "view.detach-looper" => self.looper.open && self.looper.detached,
             "view.detach-piano" => self.roll_detached,
             "view.toggle-tempo" => self.tempo_lane,
@@ -4208,6 +4213,7 @@ impl App {
             }
             "view.toggle-routing" => self.routing = !self.routing,
             "view.toggle-modulation" => self.modulation = !self.modulation,
+            "view.toggle-notepad" => self.notepad.open = !self.notepad.open,
             "view.toggle-locations" => self.locations = !self.locations,
             "view.toggle-history" => self.history.open = !self.history.open,
             "view.toggle-sidebar" => {
@@ -6485,6 +6491,7 @@ impl App {
 
         intents.extend(self.looper_panel(ui));
         intents.extend(self.modulation_panel(ui));
+        intents.extend(self.notepad_panel(ui));
 
         // The arrangement and the roll — of the project in front, or of two of
         // them side by side.
@@ -6777,6 +6784,7 @@ impl App {
                 "looper_detached": self.looper.detached,
                 "roll_detached": self.roll_detached,
                 "modulation": self.modulation,
+                "notepad": self.notepad.open,
                 "routing": self.routing,
                 "graph": self.graphing.open,
                 "graph_detached": self.graphing.detached,

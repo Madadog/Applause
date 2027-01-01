@@ -16,6 +16,7 @@ impl App {
         self.mixer = was.mixer;
         self.looper.open = was.looper;
         self.modulation = was.modulation;
+        self.notepad.open = was.notepad;
     }
 
     /// Note what is open, to be written down when the button is let go.
@@ -26,6 +27,7 @@ impl App {
             mixer: self.mixer,
             looper: self.looper.open,
             modulation: self.modulation,
+            notepad: self.notepad.open,
             ..self.settings.window.clone()
         };
         if now != self.settings.window {

@@ -47,6 +47,7 @@ use crate::command::{CommandMeta, CommandSet};
 use crate::harmony::{HarmonyCommand, HarmonyEvent, Pins};
 use crate::movers::{MoverCommand, MoverEvent};
 use crate::tuning::{Tuning, TuningCommand, TuningEvent};
+use crate::words::{WordsCommand, WordsEvent};
 use crate::ids::TrackId;
 use crate::learn::{CcBinding, LearnCommand, LearnEvent};
 use crate::list::List;
@@ -103,6 +104,9 @@ pub struct Document {
     /// [`crate::tuning`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tuning: Option<Tuning>,
+    /// What is written in the song's notepad: see [`crate::words`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub words: String,
 
     /// Tracks in display and processing order — **order matters**, which is why
     /// every add and reorder event carries an index.
@@ -131,6 +135,7 @@ impl Default for Document {
             scenes: Vec::new(),
             harmony: Pins::default(),
             tuning: None,
+            words: String::new(),
             tracks: List::new(),
         }
     }
@@ -266,6 +271,7 @@ pub enum Command {
     Mover(MoverCommand),
     Loop(LoopCommand),
     Version(VersionCommand),
+    Words(WordsCommand),
 }
 
 /// Every delta the document can report.
@@ -287,6 +293,7 @@ pub enum Event {
     Mover(MoverEvent),
     Loop(LoopEvent),
     Version(VersionEvent),
+    Words(WordsEvent),
 
     /// A command was refused: unknown target, duplicate id, illegal value, or a
     /// routing cycle. The document is unchanged; `reason` is for a human.
@@ -373,6 +380,7 @@ domains! {
     Mover => (MoverCommand, MoverEvent, apply_mover, fold_mover),
     Loop => (LoopCommand, LoopEvent, apply_loop, fold_loop),
     Version => (VersionCommand, VersionEvent, apply_version, fold_version),
+    Words => (WordsCommand, WordsEvent, apply_words, fold_words),
 }
 
 impl Event {

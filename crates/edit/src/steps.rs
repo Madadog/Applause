@@ -292,6 +292,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
         }
         Event::Learn(_) => (kind(7, "", "Controller assigned"), None),
         Event::Mover(_) => (kind(4, "", "LFO or macro"), None),
+        Event::Words(_) => (kind(3, "", "Notepad"), None),
         Event::Tuning(_) => (kind(3, "", "Tuning"), None),
         Event::Harmony(_) => (kind(6, "", "Chords or key"), None),
         Event::Take(_) => (kind(5, "", "Takes"), None),

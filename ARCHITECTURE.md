@@ -413,6 +413,11 @@ engine, a freeze and a bounce know nothing of them. `Moving::value` is the same 
 whoever draws it. A mover's own number is an automation target of the master, and its lane
 may have moves too.
 
+**What is written in the notepad** is one string in the document
+(`model/src/words.rs`), set as a whole by each command, and typing continues the step of
+undo it began. The places in it are read from the text each time it is drawn
+(`studio/src/notepad.rs`); nothing keeps them, so bars put into the song do not move them.
+
 **A group of tracks is a bus and what plays into it**, and nothing more in the
 document. Which buses are folded is a preference of the project
 (`SessionPrefs::folded`). Every list of tracks that can be folded (the arrangement's

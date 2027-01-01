@@ -99,6 +99,8 @@ verbs! {
     "view.toggle-looper"  => "Looper",
     // LFOs and macros, under the arrangement as the mixer and the looper are.
     "view.toggle-modulation" => "LFOs and Macros",
+    // Words and remarks, saved with the song.
+    "view.toggle-notepad" => "Notepad",
     "view.detach-looper"  => "Looper in Its Own Window",
     "view.detach-mixer"   => "Mixer in Its Own Window",
     "view.detach-piano"   => "Piano Roll in Its Own Window",

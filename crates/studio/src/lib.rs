@@ -55,6 +55,7 @@
 //! | [`prefs_ui`] | the Preferences window, over both settings stores. |
 //! | [`transport`] | the top bar: where the song is, how it goes, and how it is recorded. |
 //! | [`foot`] | the bar along the foot: what the window shows, and what was just done. |
+//! | [`notepad`] | the song's words and remarks, at the right of the arrangement. |
 //! | [`sidebar_tabs`] | the browser's tabs, down the edge it opens from. |
 //! | [`command_bar`] | the palette and the menu bar, both off the registry. |
 //! | [`verbs`] | this frontend's own `view.*` actions. |
@@ -171,6 +172,7 @@ pub mod mixer;
 #[cfg_attr(target_os = "emscripten", path = "web/native.rs")]
 pub mod native;
 pub mod modulation;
+pub mod notepad;
 pub mod offer;
 pub mod outs;
 pub mod over;

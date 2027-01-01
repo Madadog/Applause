@@ -59,6 +59,7 @@ pub fn diff(old: &Document, new: &Document) -> Vec<Event> {
     crate::routing::diff_scenes(&mut events, w, new);
     crate::harmony::diff_harmony(&mut events, w, new);
     crate::tuning::diff_tuning(&mut events, w, new);
+    crate::words::diff_words(&mut events, w, new);
 
     // The track set: remove what is gone, add what is new. Removal comes first
     // so an id that was removed and re-added under a different kind is not
@@ -225,6 +226,7 @@ mod tests {
                 usage: Use::Never,
             }
             .into(),
+            crate::words::WordsCommand::Set { text: "Down by the river".into() }.into(),
             MoverCommand::Add {
                 id: MoverId(800),
                 name: "Macro".into(),
@@ -1022,6 +1024,7 @@ mod tests {
             }
             .into(),
             TuningCommand::Set { tuning: None }.into(),
+            crate::words::WordsCommand::Set { text: String::new() }.into(),
             TrackCommand::SetHarmonyUse {
                 id: TrackId(1),
                 usage: Use::Always,
@@ -1653,6 +1656,7 @@ mod tests {
                 Command::Mover(x) => x.meta().id,
                 Command::Loop(x) => x.meta().id,
                 Command::Version(x) => x.meta().id,
+                Command::Words(x) => x.meta().id,
             })
             .collect();
         let missing: Vec<&str> = crate::document::registry()

@@ -202,6 +202,15 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   goes there and selects it; double-click the name to rename it; move to the
   playhead; remove; add), and every mixer scene (recall, rename in place,
   delete, save the mixer as a new one).
+- Notepad — **[GUI]** View ▸ Notepad: plain text at the right of the arrangement,
+  saved with the song: its words, who plays what, what is still to be done.
+  - **+ Place** writes where the playhead is, as "bar 17" or "bar 17 beat 3". Any place
+    written like that, typed or not, is shown in another colour, and a Ctrl-click on it
+    goes there.
+  - What is written under a place is lit while the song plays from there to the next, so
+    the words can be sung from the screen. For that the place begins its line.
+  - Typing that goes on without a pause of two seconds is one step of undo. No fonts, no
+    pictures, and no words sung by themselves: the words on notes are their own.
 - Health — **[GUI]** DSP load always, xruns when nonzero, and what a recording
   lost (frames / MIDI events / whole takes) when nonzero, beside the device.
 

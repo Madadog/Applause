@@ -94,6 +94,7 @@ pub mod timing;
 pub mod track;
 pub mod transport;
 pub mod versions;
+pub mod words;
 
 pub use command::{check_ids, Category, CommandMeta, CommandSet, Commands, ParamSpec, ParamType};
 pub use curve::{Breakpoint, BreakpointCurve, Interp};

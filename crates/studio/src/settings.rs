@@ -486,6 +486,10 @@ pub struct Window {
     pub looper: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub modulation: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub notepad: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notepad_width: Option<f32>,
     pub browser_width: Option<f32>,
     pub mixer_height: Option<f32>,
     pub looper_height: Option<f32>,
