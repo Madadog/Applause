@@ -59,6 +59,7 @@ pub mod plugins;
 pub mod preview;
 pub mod samples;
 pub mod session;
+pub mod shaped;
 mod song;
 pub mod sources;
 pub mod stars;

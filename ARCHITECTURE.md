@@ -318,6 +318,11 @@ building another (`PluginPark::sync_state`); for such a plugin no chunk means
 a blank one. They cross to the audio thread through `applause_plugin::Inbox`,
 which neither waits nor allocates there.
 
+**What the effects for notes make of a track** is written down without playing it
+(`session/src/shaped.rs`): the effects themselves run, on the events the compiler gives
+the engine, at 192 kHz, where every tick is a sample of its own. `edit/src/ops/shaped.rs`
+puts that in the clips.
+
 A plugin can have **recordings of its own**: `PluginInstance.sounds`, a list of
 `AudioSource` that the project packs, relinks and reports missing like any clip's.
 They are given to the processor with its state (`TakesState::put_sounds`), read off

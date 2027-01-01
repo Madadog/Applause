@@ -208,6 +208,27 @@ fn a_rhythm_leaves_steps_out_and_swing_makes_every_other_one_late() {
     );
 }
 
+/// The rate turned while a chord is held: it goes on in the new time at once,
+/// whichever way it was turned and however long the song has been going.
+#[test]
+fn another_rate_goes_on_from_where_it_is() {
+    use applause_dsp::shapers::{arpeggiator::param::RATE as SPEED, SIXTEENTH};
+    const QUARTER: f32 = 3.0;
+    let notes = held(&[60], 0, 32 * BEAT);
+    let turned = |before: f32, after: f32| {
+        let mut rig = Rig::new(ShaperId::Arpeggiator, &[(SPEED, before)]);
+        rig.play(&notes, 16 * BEAT, &[250]);
+        rig.out.clear();
+        rig.plugin.set_param(SPEED, after);
+        rig.play(&notes, 20 * BEAT, &[250]);
+        rig.begun().iter().map(|n| n.0 as f64 / BEAT as f64).collect::<Vec<_>>()
+    };
+    let fine = SIXTEENTH as f32;
+    assert_eq!(turned(fine, QUARTER), [16.0, 17.0, 18.0, 19.0]);
+    let quick: Vec<f64> = (64..80).map(|k| f64::from(k) / 4.0).collect();
+    assert_eq!(turned(QUARTER, fine), quick);
+}
+
 #[test]
 fn hold_goes_on_with_what_was_let_go_of_until_there_is_a_new_chord() {
     let mut notes = held(&[60, 64], 0, BEAT / 4);

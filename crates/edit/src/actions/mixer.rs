@@ -304,6 +304,13 @@ pub fn install(r: &mut Registry) {
             prompt: "Slot, times: 1, 2, 4 or 8 (fx 1, 4 or fx 1, 4, export)",
             default: Some(|_| "fx 1, 4".into()),
         }),
+        Action::new(
+            "plugin.write-notes",
+            "Write Down What the Note Effects Play",
+            p,
+            write_notes,
+        )
+        .when(|c| shaped_tracks(c).next().is_some()),
         // **compound** — a side-chain names a slot *and* a source track.
         Action::new(
             "plugin.set-sidechain-selected",
@@ -355,6 +362,33 @@ pub fn install(r: &mut Registry) {
         })
         .switch(|c| c.prefs.monitor_mute),
     ]);
+}
+
+/// The selected tracks with an effect for notes on them that does something.
+fn shaped_tracks<'a>(c: &'a Ctx) -> impl Iterator<Item = TrackId> + 'a {
+    let tracks = c.edit.selection.tracks();
+    (c.doc.tracks.iter())
+        .filter(move |t| tracks.contains(t.id) && applause_session::shaped::shapes(t))
+        .map(|t| t.id)
+}
+
+/// The notes of the selected tracks become what their effects for notes make of
+/// them, and those are switched out.
+fn write_notes(c: &mut Ctx) -> Outcome {
+    let tracks: Vec<TrackId> = shaped_tracks(c).collect();
+    let end = song_end(c.doc);
+    let (mut cmds, mut many) = (Vec::new(), 0);
+    for track in tracks {
+        let (all, notes) = ops::shaped::write(c.doc, track, end, c.ids);
+        many += notes;
+        cmds.extend(all);
+    }
+    match many {
+        0 => Outcome::refused("they make no notes of what is on this track"),
+        n => Outcome::commands(cmds).saying(format!(
+            "{n} notes written, and the effects that made them are switched off"
+        )),
+    }
 }
 
 /// Where the first clip begins and the last one ends, if there is any.

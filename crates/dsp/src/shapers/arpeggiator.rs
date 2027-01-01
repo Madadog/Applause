@@ -133,6 +133,8 @@ pub struct Arpeggiator {
     played: Option<i64>,
     /// The last step there was, and where the song should be by the next block.
     last: Option<i64>,
+    /// How long the steps are that those two are counted in.
+    counted: f64,
     due: f64,
     was_playing: bool,
     /// A step that is played as soon as everything pressed with it is heard.
@@ -175,6 +177,7 @@ impl Arpeggiator {
             origin: 0.0,
             played: None,
             last: None,
+            counted: RATES[SIXTEENTH].1,
             due: 0.0,
             was_playing: false,
             now: None,
@@ -363,6 +366,15 @@ impl Style for Arpeggiator {
     }
 
     fn turned(&mut self, made: &mut Made) {
+        // At another rate the steps have other numbers. Counted on as they were,
+        // it would wait, going over to a slower one, until those came round.
+        let long = self.long();
+        if long != self.counted {
+            let gone = |k: i64| (k as f64 * self.counted / long + 1e-6).floor() as i64;
+            self.last = self.last.map(gone);
+            self.played = self.played.map(gone);
+            self.counted = long;
+        }
         // Let go of the button: what only that held on to is let go of too.
         if !self.values.on(param::HOLD) && self.keys.iter().any(|k| !k.down) {
             self.keys.retain(|k| k.down);

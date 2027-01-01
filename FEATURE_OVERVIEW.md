@@ -2038,6 +2038,16 @@ lane with points is in charge for the whole song, not only under its clips.
   - **Key Range** — which keys and which strengths get through: drag along the
     keyboard. The rest are left out or moved by octaves, and all of it can be
     transposed. Two tracks with one each split a keyboard.
+  - **Write Down What It Plays** — **[GUI]** at the foot of the window of each, and in
+    the menu of its row on the strip; **[Menu]** Plugins ▸ Write Down What the Note
+    Effects Play, for every track selected. The notes of the track become what its
+    effects for notes make of them together, where they were heard, and the effects are
+    switched off, with their settings kept. Then they are notes like any others. One
+    step to undo. Automation of the effects is followed. What comes after a clip
+    (repeats, an arpeggio that is held) goes in the clip before it, made longer; an
+    arpeggio that is held ends with the song. A note that begins where the one it was
+    made of does keeps its slides, words and the rest, but an arpeggio's have none.
+    Linked clips are no longer linked. Muted notes and clips stay as they are.
 - Move or copy to another track — **[GUI]** drag a row onto another strip's
   box, the master channel's included; **Shift** copies. While it is held the row it left is a dashed hole,
   the gap it would land in opens with its name in it, and the pointer says
@@ -4766,8 +4776,7 @@ start again, with what was autosaved.
 - The browser version has been tried in Chromium only, with no real MIDI device.
 
 - What is drawn on a note (slides, vibrato, words) is dropped by the
-  Arpeggiator; the other effects for notes hand it on. There is no way to have
-  what an effect for notes makes written down as notes. A project with one in it
+  Arpeggiator; the other effects for notes hand it on. A project with one in it
   does not open in a version from before them.
 
 - The bolts of the Prepared Piano keep the highs of its lowest strings between

@@ -797,7 +797,7 @@ pub(crate) struct Reads {
 }
 
 impl Reads {
-    fn of(track: &Track) -> Self {
+    pub(crate) fn of(track: &Track) -> Self {
         let plugin = track.instrument.as_ref().map(|i| &i.plugin);
         Self {
             marks: matches!(plugin, Some(PluginRef::Builtin(id)) if id.reads_marks()),
@@ -893,7 +893,7 @@ fn capture(track: &Track, tempo: &TempoMap, rate: u32, plan: &RecordPlan) -> Cap
 ///
 /// A note of a phrase lasts until the next one of it begins, whether it was
 /// written shorter or longer.
-fn events(
+pub(crate) fn events(
     clips: &List<Clip>,
     messages: &List<AutomationLane>,
     reads: Reads,
