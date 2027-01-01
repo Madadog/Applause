@@ -432,19 +432,29 @@ impl Files {
 
                 ui.separator();
                 ui.horizontal(|ui| {
-                    let field = ui.add(
-                        egui::TextEdit::singleline(&mut self.name)
-                            .desired_width(WIDTH - 160.0)
-                            .hint_text(match self.picking.directory {
-                                true => "this folder",
-                                false => "name",
-                            })
-                            .font(egui::TextStyle::Monospace),
-                    );
+                    let written = egui::TextEdit::singleline(&mut self.name)
+                        .desired_width(WIDTH - 160.0)
+                        .hint_text(match self.picking.directory {
+                            true => "this folder",
+                            false => "name",
+                        })
+                        .font(egui::TextStyle::Monospace)
+                        .show(ui);
+                    let field = written.response;
                     // Kept focused, as in the plugin picker, which also keeps
                     // the keymap from firing while a name is typed.
                     if !field.has_focus() {
                         field.request_focus();
+                        // A name that is only offered is written over by typing one, all
+                        // but its ending.
+                        if self.picking.saving && self.name == self.proposal {
+                            let stem = self.name.rfind('.').filter(|n| *n > 0).unwrap_or(self.name.len());
+                            let to = self.name[..stem].chars().count();
+                            let [from, to] = [0, to].map(egui::text::CCursor::new);
+                            let mut state = written.state;
+                            state.cursor.set_char_range(Some(egui::text::CCursorRange::two(from, to)));
+                            state.store(ui.ctx(), field.id);
+                        }
                     }
                     if ui.button("Cancel").clicked() {
                         out = Chose::Cancelled;

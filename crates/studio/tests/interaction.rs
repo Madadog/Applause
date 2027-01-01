@@ -4551,6 +4551,12 @@ fn save_on_a_project_that_has_never_been_saved_asks_where() {
         .expect("ctrl+S offered nowhere to save");
     assert_eq!(files.action, "project.save-as");
     assert!(files.picking.saving);
+    // The name there is only an offer: what is typed takes its place, all but the ending.
+    for c in "beat".chars() {
+        h.input_mut().events.push(egui::Event::Text(c.to_string()));
+        h.step();
+    }
+    assert_eq!(h.state().files.as_ref().unwrap().name, "beat.applause");
 }
 
 #[test]
