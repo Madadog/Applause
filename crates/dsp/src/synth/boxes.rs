@@ -293,7 +293,7 @@ fn comb(said: &Said, x: &mut Block, kept: &mut Kept, line: &mut [f32]) {
         let c3 = 0.5 * (d - a) + 1.5 * (b - c);
         let y = ((c3 * part + c2) * part + c1) * part + c0;
         low += to * (y - low);
-        let sum = x[k] * (1.0 - back).sqrt() + low * back;
+        let sum = x[k] * (1.0 - back).sqrt().sqrt() + low * back;
         let y = sum / (1.0 + (sum * sum) * (1.0 / (FULL * FULL))).sqrt();
         line[kept.head as usize & mask] = quiet(y);
         kept.head = (kept.head + 1) & mask as u32;

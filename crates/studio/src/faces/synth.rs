@@ -5,8 +5,9 @@
 //! |---|---|
 //! | 1 | two oscillators, each with its wave as it is now and copies of its own; and how loud everything is that makes a sound |
 //! | 2 | the filter over the sound that comes out; and what moves by itself, three envelopes and two LFOs, a tab each |
-//! | 3 | how the voices are played; and what comes out |
-//! | 4 | what a hand moves, and everything that moves something else ([`cords`]) |
+//! | 3 | what goes past the filter, and an effect on every note in three places ([`patch`]) |
+//! | 4 | how the voices are played; and what comes out |
+//! | 5 | what a hand moves, and everything that moves something else ([`cords`]) |
 //!
 //! Three things keep it short. **What does nothing as things are set is not
 //! there**: a wave with no width has no knob for it, one copy has no detune, and
@@ -15,10 +16,14 @@
 //! ones a hand goes to. And **a thing is on the page once**: an envelope's tab is
 //! also what is dragged for it to move something.
 //!
+//! The **Graph** button at the top has the whole of row 3 in place of the
+//! oscillators and the filter: every box and every wire inside a note.
+//!
 //! The pictures are the controls ([`pictures`]): the waves, the filter and the
 //! envelopes are dragged. Everything in them has a knob under it as well.
 
 pub mod cords;
+pub mod patch;
 pub(super) mod pictures;
 
 use applause_session::synth::filter::Kind;
@@ -110,6 +115,9 @@ pub struct State {
     /// Which tab is open, of [`cords::MADE`]: the amp's envelope, the filter's,
     /// the third, or one of the LFOs.
     pub tab: usize,
+    /// Whether the graph is shown, and which of its boxes was clicked last.
+    pub graph: bool,
+    pub chosen: u8,
     /// The slot of the cord the pointer is on the tag of.
     lit: Option<u32>,
     /// The sound it was last set to, changed since or not.
@@ -124,6 +132,13 @@ pub fn head(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut super::State) {
     let state = &mut state.synth;
     let on = super::presets::current(desk.instance);
     state.sound = on.or(state.sound);
+    ui.add_space(6.0);
+    let id = desk.id_of("graph");
+    let page = desk.press(ui, id, "Graph", "Graph page", state.graph);
+    if page.clicked() {
+        state.graph = !state.graph;
+    }
+    page.on_hover_text("What goes into what inside every note, and effects on each by itself");
     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.add_space(2.0);
@@ -203,13 +218,24 @@ pub fn show(
     };
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-        let [one, two, loud] = split(row(ui, 170.0), [298.0, 298.0, 0.0]);
-        oscillator(desk, ui, one, 0, now, &cords);
-        oscillator(desk, ui, two, 1, now, &cords);
-        mix(desk, ui, loud, &cords);
-        let [sieve, moves] = split(row(ui, 188.0), [396.0, 0.0]);
-        filter(desk, ui, sieve, live, state, heard, &cords);
-        movers(desk, ui, moves, state, now, &cords);
+        if state.graph {
+            let high = 170.0 + GAP + patch::STRIP;
+            let whole = row(ui, high);
+            patch::canvas(desk, ui, whole, state, &cords);
+            let [chosen, moves] = split(row(ui, 188.0), [396.0, 0.0]);
+            patch::chosen(desk, ui, chosen, state, &cords);
+            movers(desk, ui, moves, state, now, &cords);
+        } else {
+            let [one, two, loud] = split(row(ui, 170.0), [298.0, 298.0, 0.0]);
+            oscillator(desk, ui, one, 0, now, &cords);
+            oscillator(desk, ui, two, 1, now, &cords);
+            mix(desk, ui, loud, &cords);
+            let [sieve, moves] = split(row(ui, 188.0), [396.0, 0.0]);
+            filter(desk, ui, sieve, live, state, heard, &cords);
+            movers(desk, ui, moves, state, now, &cords);
+            let slim = row(ui, patch::STRIP);
+            patch::strip(desk, ui, slim, &cords);
+        }
         let [voices, out] = split(row(ui, TITLE + CELL.y + 8.0), [500.0, 0.0]);
         played(desk, ui, voices, now);
         comes_out(desk, ui, out, live, state, heard, &cords);

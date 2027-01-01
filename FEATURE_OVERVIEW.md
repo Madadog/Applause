@@ -2428,7 +2428,7 @@ lane with points is in charge for the whole song, not only under its clips.
   drag a wave from one to the next, the filter by its ring, an envelope by its
   corners. Everything has a knob, fader or number as well, and *Sliders* at the
   right has every parameter in a list.
-  - Sounds — **[GUI]** 63 in the *Sound* list, by family (bass, lead, keys,
+  - Sounds — **[GUI]** 68 in the *Sound* list, by family (bass, lead, keys,
     pluck, pad, strings, brass, bells, arpeggios, effects), with a step either
     way; all as loud as one another. One click, one undo. Also in the window's
     Presets menu.
@@ -2479,6 +2479,40 @@ lane with points is in charge for the whole song, not only under its clips.
     1/32 to 1/2, each held for so much of its step. While the song plays the
     steps are on its grid; standing still they start with the first key. The
     pedal holds the chord.
+  - Graph — **[GUI]** what goes into what inside every note, and six effects that
+    each note has to itself. *Graph* at the top of the window shows it in place
+    of the oscillators and the filter: what makes a sound at the left, the
+    filter, the amp, and out. Click the ring on a wire to put an effect there,
+    or drag it to another box to send the sound there instead; drag from a box's
+    right edge for a wire to another box as well. Click a box for its knobs, and
+    for how loud each of its wires is (under nothing, it is turned over).
+    *Clear* takes all of it out. Sixteen wires; what has none goes where it
+    always did, drawn thin.
+    - The simple cases are a row on the first page: *Past the filter*, a button
+      for each sound, and an effect before the filter, after it and after the
+      amp, with its first knob beside it.
+    - Effects: Drive, Folder, Crusher, Ring mod, Resonator, Filter, Phaser.
+      They are those that do something in a note which they could not do after
+      the mix: three bend the sound, so a driven chord is its notes driven and
+      has no mud in it, and four stand so far from the note whatever the key. An
+      echo or a reverb would be the same on every note, and belongs after it.
+    - An effect's first knob and its mix can be moved like any other, by
+      whatever moves things, each note by its own; the wires and all four knobs
+      are parameters, so they are automated, undone and saved in presets.
+    - What is after the amp rings on when the note is over, and the note's voice
+      is the first to be taken for another. What is wired round the amp is as
+      loud as the note is, all the same, or it would never end.
+    - It costs, on one core at 48 kHz with sixteen notes: 1 % with no graph, 2 %
+      with one, and 0.4 to 1.7 % more for each effect. That is the effect sixteen
+      times over on one channel, where after the mix it is once on two: about
+      eight times as much by count, not measured (`cargo run --release -p applause-dsp --example
+      graph_cost`).
+    - Sounds that use it: Driven Chords, Glass Fold, Struck Wire, Temple, Slow
+      Glass.
+    - Limits: no wire goes round in a loop; boxes stand where they are put and
+      cannot be moved about; the other synths do not have it. A hard drive on a
+      high note still has a little of what does not belong in it, unless the
+      whole synth is oversampled.
   - A song made before sounds as it did: while nothing but the first eighteen
     knobs has been moved, the notes are played by the old synth to the bit.
   - Limits: there are no drawn waves (the Wavetable Synth and the Chip Synth

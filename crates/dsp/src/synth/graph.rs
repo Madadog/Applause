@@ -561,6 +561,17 @@ pub struct Sketch {
     now: Vec<(u32, f32)>,
 }
 
+/// Nothing drawn.
+impl Default for Sketch {
+    fn default() -> Self {
+        let mut rest = [0.0; param::COUNT];
+        for info in param::infos(|_| 0.0) {
+            rest[info.id as usize] = info.default;
+        }
+        Self::read(|id| rest[id as usize])
+    }
+}
+
 impl Sketch {
     pub fn read(at: impl Fn(u32) -> f32) -> Self {
         let was: Vec<(u32, f32)> = param::graph_ids().map(|id| (id, at(id))).collect();
@@ -570,7 +581,8 @@ impl Sketch {
         }
     }
 
-    fn at(&self, id: u32) -> f32 {
+    /// Where a knob of the graph is now.
+    pub fn at(&self, id: u32) -> f32 {
         let of = self.now.iter().find(|(k, _)| *k == id);
         of.map_or(0.0, |(_, v)| *v)
     }
@@ -833,8 +845,7 @@ mod tests {
     use super::*;
 
     fn rest() -> Sketch {
-        let infos = param::infos(|_| 0.0);
-        Sketch::read(|id| infos.iter().find(|p| p.id == id).unwrap().default)
+        Sketch::default()
     }
 
     fn ways(s: &Sketch) -> Vec<(u8, u8)> {
