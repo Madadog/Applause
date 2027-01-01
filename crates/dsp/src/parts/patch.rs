@@ -23,6 +23,14 @@ const LATE: usize = 3;
 /// lowest resonator takes to go round.
 const QUIET: f32 = 1e-5;
 const WAITS: f32 = 0.06;
+/// An instrument's own filter may whistle by itself for ever. With an amplifier behind
+/// it nobody hears that once the note is over. Where there is none it gets quieter by
+/// itself: what comes into it has been quieter than this, for so many seconds, and then
+/// it takes one second to a thousandth.
+const NOTHING: f32 = 1e-4;
+const WHISTLES: f32 = 0.5;
+/// So quiet, and it is as good as off.
+const GONE_OUT: f32 = 1e-7;
 
 /// What one effect keeps of one note.
 #[derive(Clone, Copy, Debug, Default)]
@@ -47,6 +55,9 @@ struct Kept {
     pace: f32,
     /// How many samples nothing has been heard of it.
     quiet: u32,
+    /// For how many samples nothing has come into each filter, and how loud it still is.
+    still: [u32; 2],
+    lasts: [f32; 2],
 }
 
 impl Kept {
@@ -58,6 +69,8 @@ impl Kept {
             sides: 1,
             pace: 0.0,
             quiet: 0,
+            still: [0; 2],
+            lasts: [1.0; 2],
         }
     }
 }
@@ -279,12 +292,45 @@ impl Patch {
                 self.heard[seat] |= 1 << b;
             }
             if let Some(f) = shape.filter_of(b) {
+                let bare = !shape.amp || plan.is_after(b);
+                let mut lasts = [[1.0; 2]; LONGEST];
+                for (seat, s) in seats.iter().enumerate().filter(|_| bare) {
+                    if goes[seat] {
+                        lasts[seat] = self.lasts(t, (seat, s.place), b, f);
+                    }
+                }
                 filter(self, f, &goes[..seats.len()]);
+                for (seat, lasts) in lasts.iter().enumerate().take(seats.len()) {
+                    if *lasts != [1.0; 2] {
+                        let way = Way::new(*lasts, t.start, t.n);
+                        for x in &mut self.sound[seat * MOST + b as usize][..t.sides] {
+                            (t.start..t.n).for_each(|k| x[k] *= way.at(k));
+                        }
+                    }
+                }
             }
         }
         for (seat, s) in seats.iter().enumerate().filter(|(_, s)| !s.empty) {
             self.end(t, seat, s);
         }
+    }
+
+    /// How loud filter `f` still is at both ends of the tick. Box `b` has what comes
+    /// into it.
+    fn lasts(&mut self, t: &Tick<'_>, (seat, place): (usize, usize), b: u8, f: usize) -> [f32; 2] {
+        let comes = self.sound[seat * MOST + b as usize][..t.sides].iter().flatten();
+        let silent = comes.fold(0.0f32, |m, x| m.max(x.abs())) < NOTHING;
+        let (kept, n) = (&mut self.kept[place], t.n - t.start);
+        kept.still[f] = if silent { kept.still[f].saturating_add(n as u32) } else { 0 };
+        let was = kept.lasts[f];
+        let now = match kept.still[f] as f32 > WHISTLES * t.rate {
+            true if was < GONE_OUT => 0.0,
+            true => was * 1e-3f32.powf(n as f32 / t.rate),
+            false if was > 0.999 => 1.0,
+            false => was + 0.2 * (1.0 - was),
+        };
+        kept.lasts[f] = now;
+        [was, now]
     }
 
     /// Everything that goes into box `b` of one note.
