@@ -24,6 +24,11 @@ ruopus = { version = "0.2", default-features = false, features = ["std", "spectr
 zip = { version = "2", default-features = false, features = ["deflate"] } # a .dawproject is an archive
 rtrb = { workspace = true }                # wait-free SPSC: capture callback -> engine
 
+# Recordings too long to hold are played from the disk. A browser has none.
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+memmap2 = "0.9"
+tempfile = { workspace = true }
+
 # Which plugin formats this session can host. Off by default — a library that
 # `dlopen`s third-party code on someone else's behalf should be asked to. An
 # app turns them on (see `applause-studio`), and nothing in this crate is

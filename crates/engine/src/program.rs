@@ -608,7 +608,7 @@ pub struct ClipPlan {
 
 impl ClipPlan {
     /// Where in its source it is at clip-relative sample `rel`.
-    pub(crate) fn reads(&self, rel: u64) -> f64 {
+    pub fn reads(&self, rel: u64) -> f64 {
         let into = match self.reversed {
             true => self.len.saturating_sub(1).saturating_sub(rel),
             false => rel,

@@ -30,6 +30,11 @@
 //! — the union over undo, the document, and redo — and it is the caller that
 //! supplies it, because only the caller knows how far back the user can go.
 //!
+//! # Long recordings are on the disk
+//!
+//! Once there is a good deal held, [`SourcePark::tend_long`] has the longest of it moved to
+//! the disk, beside the song ([`crate::on_disk`]).
+//!
 //! # Stretched beside the song
 //!
 //! A clip that is stretched at its pitch takes longer to make than a frame, so
@@ -53,6 +58,7 @@ use std::sync::Arc;
 use applause_engine::{Source, StretchAlgo, Warp};
 
 use crate::meanwhile::Meanwhile;
+use crate::on_disk;
 use crate::peaks::Peaks;
 use applause_dsp::sampler::levels::Owned;
 use applause_model::clip::{AudioClip, AudioSource, Care};
@@ -400,6 +406,12 @@ pub struct SourcePark {
     due: bool,
     /// What the clips that wait for that are played as.
     meanwhile: Meanwhile,
+    /// What is being moved to the disk, and what comes of it.
+    moving: Option<(Arc<Source>, Receiver<std::io::Result<Arc<Source>>>)>,
+    /// The state of the park in which there was nothing more to move, or no room for it.
+    moved: Option<u64>,
+    /// How many samples are held before any are moved.
+    pub(crate) enough: usize,
     /// Files that could not be read, so a recompile doesn't hit the disk again
     /// for each of them. Cleared by [`SourcePark::forget`].
     unreadable: HashMap<PathBuf, String>,
@@ -429,6 +441,9 @@ impl SourcePark {
             working: None,
             due: true,
             meanwhile: Meanwhile::default(),
+            moving: None,
+            moved: None,
+            enough: on_disk::ENOUGH,
             unreadable: HashMap::new(),
             peaks: HashMap::new(),
         }
@@ -448,6 +463,7 @@ impl SourcePark {
     /// not been saved yet, and changing the soundcard must not lose them.
     pub fn retune(&mut self, sample_rate: u32) {
         let mut was = std::mem::replace(self, Self::new(sample_rate));
+        self.enough = was.enough;
         self.recorded = was.recorded;
         for (take, source) in was.takes {
             let (rate, made) = was.made.remove(&take).unwrap_or((was.sample_rate, source));
@@ -469,13 +485,13 @@ impl SourcePark {
         self.made.get(&take).cloned().or_else(now)
     }
 
-    /// Hand the park a finished recording's audio, under the take number the
-    /// session minted for it.
     /// Whether sound is kept under this take's number.
     pub fn has_take(&self, take: u64) -> bool {
         self.takes.contains_key(&take)
     }
 
+    /// Hand the park a finished recording's audio, under the take number the
+    /// session minted for it.
     pub fn add_take(&mut self, take: u64, source: Arc<Source>) {
         self.edition = another();
         self.peaks.insert(SourceKey::Take(take), Peaks::of(&source));
@@ -855,6 +871,66 @@ impl SourcePark {
         let heard = !matches!(made, Made::Struck(..));
         self.put(made);
         heard
+    }
+
+    /// Every recording and render there is, each as often as it is kept.
+    fn all(&self) -> impl Iterator<Item = &Arc<Source>> {
+        let made = self.made.values().map(|(_, s)| s);
+        self.files.values().chain(self.takes.values()).chain(made).chain(self.renders.values())
+    }
+
+    /// How many samples of them are held in memory.
+    pub fn holding(&self) -> usize {
+        let mut seen = HashSet::new();
+        self.all().filter(|s| seen.insert(Arc::as_ptr(s))).map(|s| on_disk::holds(s)).sum()
+    }
+
+    /// If more is held than need be, have the longest recording of it moved to a file in `dir`,
+    /// beside the song: to be called often. Whether one has been, in which case the song has to
+    /// be compiled again for the other to be let go of.
+    pub fn tend_long(&mut self, dir: &Path) -> bool {
+        if let Some((was, there)) = &self.moving {
+            let there = match there.try_recv() {
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Disconnected) => None,
+                Ok(there) => there.ok(),
+            };
+            let was = Arc::clone(was);
+            self.moving = None;
+            let Some(there) = there else {
+                // No room there either. It is held, as it was.
+                self.moved = Some(self.edition);
+                return false;
+            };
+            let made = self.made.values_mut().map(|(_, s)| s);
+            let all = self.files.values_mut().chain(self.takes.values_mut());
+            for kept in all.chain(made).chain(self.renders.values_mut()) {
+                if Arc::ptr_eq(kept, &was) {
+                    *kept = Arc::clone(&there);
+                }
+            }
+            self.edition = another();
+            return true;
+        }
+        if self.moved == Some(self.edition) {
+            return false;
+        }
+        let longest = self.all().max_by_key(|s| on_disk::holds(s));
+        let wanted = longest.filter(|l| self.holding() > self.enough && on_disk::holds(l) >= self.enough / 32);
+        let Some(source) = wanted.cloned() else {
+            self.moved = Some(self.edition);
+            return false;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (theirs, dir) = (Arc::clone(&source), dir.to_path_buf());
+        let work = move || {
+            let _ = tx.send(on_disk::moved(&theirs, &dir));
+        };
+        match std::thread::Builder::new().name("to the disk".into()).spawn(work).is_ok() {
+            true => self.moving = Some((source, rx)),
+            false => self.moved = Some(self.edition),
+        }
+        false
     }
 
     /// Drop everything nothing can reach any more.

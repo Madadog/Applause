@@ -225,6 +225,8 @@ pub struct Session {
     /// Where take files are written: a folder of this session's own, until it
     /// is told another ([`Session::adopt_machine`], [`Session::set_takes_dir`]).
     takes_dir: PathBuf,
+    /// Has what is on the disk at hand before it is played.
+    reader: crate::on_disk::Reader,
     /// Where what is taken out of a SoundFont is unpacked, once this session is
     /// told ([`Session::adopt_machine`], [`Session::set_unpacked_dir`]).
     unpacked_dir: Option<PathBuf>,
@@ -408,6 +410,7 @@ impl Session {
             writes: Default::default(),
             stamp,
             takes_dir: own_takes.clone(),
+            reader: Default::default(),
             unpacked_dir: None,
             _own_takes: Arc::new(OwnFolder(own_takes)),
             auditioning: None,
@@ -2210,6 +2213,17 @@ impl Session {
         self.shared.take_input_peak(NodeId(track.get()))
     }
 
+    /// Hold no more than this many samples of recordings in memory, and have the longest on the
+    /// disk from there on. It begins at half a gigabyte of them.
+    pub fn hold_at_most(&mut self, samples: usize) {
+        self.sources.enough = samples;
+    }
+
+    /// How many samples of recordings are held in memory.
+    pub fn holding(&self) -> usize {
+        self.sources.holding()
+    }
+
     /// Where the audio thread has actually got to, in samples.
     ///
     /// Not the same as `transient().playhead`, which is the *model's* — that
@@ -2387,6 +2401,11 @@ impl Session {
         if self.sources.tend_warps(self.history.document()) {
             self.publish();
         }
+        // The disk has enough to do while something is recorded onto it.
+        if !(self.transient.recording && self.transient.playing) && self.sources.tend_long(&self.takes_dir) {
+            self.publish();
+        }
+        self.reader.follow(self.engine_playhead());
         self.tend_preview();
         self.tend_song_preview();
         let mut events = self.absorb_takes();
@@ -3216,6 +3235,7 @@ impl Session {
             .map(|n| (n.id, n.delay_capacity))
             .collect();
 
+        self.reader.plays(&program, f64::from(self.cfg.sample_rate));
         // Before it is played, or the first thing said would go nowhere.
         self.outside.follow(sounding(&self.filing, &self.history), &self.cell);
 

@@ -27,11 +27,39 @@ use applause_dsp::parts::read::{place, read_at, Kernel, Sound, SPAN};
 use applause_dsp::parts::wide::Path;
 use applause_stretch::{stretcher_for, StretchAlgo, Warp};
 
+/// Samples that are somebody else's to keep: in a file that is mapped, say, for a recording
+/// too long to hold. They are read as any others are, on the audio thread too, so whoever
+/// lends them sees to it that they are at hand by then.
+pub trait Lent: Send + Sync {
+    fn samples(&self) -> &[f32];
+}
+
+enum Channel {
+    Held(Vec<f32>),
+    Lent(Box<dyn Lent>),
+}
+
+impl Channel {
+    #[inline]
+    fn samples(&self) -> &[f32] {
+        match self {
+            Channel::Held(samples) => samples,
+            Channel::Lent(lent) => lent.samples(),
+        }
+    }
+}
+
 /// Sampled audio: `channels` deinterleaved streams of equal length.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Source {
-    channels: Vec<Vec<f32>>,
+    channels: Vec<Channel>,
     frames: usize,
+}
+
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Source({} channels of {} frames)", self.channels.len(), self.frames)
+    }
 }
 
 impl Source {
@@ -54,7 +82,20 @@ impl Source {
         for c in channels.iter_mut() {
             c.resize(frames, 0.0);
         }
+        let channels = channels.into_iter().map(Channel::Held).collect();
         Arc::new(Source { channels, frames })
+    }
+
+    /// One whose samples are kept elsewhere, as many on every channel as on the shortest.
+    pub fn lent(channels: Vec<Box<dyn Lent>>) -> Arc<Source> {
+        let frames = channels.iter().map(|c| c.samples().len()).min().unwrap_or(0);
+        let channels = channels.into_iter().map(Channel::Lent).collect();
+        Arc::new(Source { channels, frames })
+    }
+
+    /// Whether its samples are kept elsewhere.
+    pub fn is_lent(&self) -> bool {
+        self.channels.iter().any(|c| matches!(c, Channel::Lent(_)))
     }
 
     /// Split an interleaved capture into channels — how a finished take becomes
@@ -89,7 +130,7 @@ impl Source {
     }
 
     pub fn channel(&self, c: usize) -> &[f32] {
-        self.channels.get(c).map(|v| v.as_slice()).unwrap_or(&[])
+        self.channels.get(c).map_or(&[], |c| &c.samples()[..self.frames])
     }
 
     /// The stereo frame at `i`, or silence past the end.
@@ -107,10 +148,10 @@ impl Source {
         match self.channels.len() {
             0 => (0.0, 0.0),
             1 => {
-                let s = self.channels[0][i];
+                let s = self.channels[0].samples()[i];
                 (s, s)
             }
-            _ => (self.channels[0][i], self.channels[1][i]),
+            _ => (self.channels[0].samples()[i], self.channels[1].samples()[i]),
         }
     }
 
@@ -129,7 +170,7 @@ impl Source {
         (algo, care): (StretchAlgo, Care),
         sample_rate: f32,
     ) -> Arc<Source> {
-        let channels: Vec<&[f32]> = self.channels.iter().map(|c| &c[..]).collect();
+        let channels: Vec<&[f32]> = (0..self.channels()).map(|c| self.channel(c)).collect();
         Source::new(stretcher_for(algo, care).render_all(&channels, warp, sample_rate))
     }
 }

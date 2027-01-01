@@ -4507,6 +4507,15 @@ an audio strip's **in** button, the Audio Device dialog.
   armed, recording from that socket, one undo); a **trim**; **Tune**. Up to
   64 inputs. Nothing has to be armed for a meter to move, and the inputs are
   only measured while something is showing them.
+- Long recordings — nothing to switch on. A song may have **more sound in it
+  than fits in memory**: once what it plays adds up to more than half a gigabyte
+  (about three quarters of an hour of one microphone), the longest recordings,
+  imported files and frozen tracks are moved to a file on the disk, beside the
+  song and never while something is recorded, and are played from there. The
+  program reads ten seconds ahead of the song, and of where its loop begins. The
+  file is in the folder takes are kept in, has no name, and is gone when the song
+  is closed or the program ends, however it ends. The sound is the same to the
+  last bit. Not in the browser.
 - Names — **[GUI]** typed in that window, kept **per interface on this
   machine**, and shown wherever an input is picked: `in 3 Kick` on a strip,
   `In 5–6 OH L + OH R` in a menu. A socket nobody has named is called **what
@@ -5261,6 +5270,10 @@ start again, with what was autosaved.
 - A split is at most four parts. Its effects are dragged from one part to another in
   the mixer strip and not in its window. A preset of a split does not hold the
   effects on its parts; a saved track does.
+- A long recording is read whole into memory once, when it is opened or while it is
+  recorded, before it goes to the disk. After a jump to somewhere far off, a slow disk
+  may be late for the first moment there. Only tried on this project's test machine,
+  not on an old disk.
 - The sampler reads whole recordings into memory: there is no playing from the
   disk, and an instrument of more than 256 million samples (about 45 minutes of
   stereo at 48 kHz) is refused.

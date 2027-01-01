@@ -158,7 +158,7 @@ pub use program::{
 pub use reconcile::Swap;
 pub use retire::{Disposal, DisposalWorker, Retired};
 pub use song::{SongMap, SongStretch};
-pub use source::{Source, Varispeed};
+pub use source::{Lent, Source, Varispeed};
 pub use state::{
     Cells, Config, DelayLine, NodeCell, OpenTake, ProcCell, Scratch, Smoother, GAIN_SMOOTH,
 };

@@ -146,7 +146,10 @@ newtypes allocated centrally by the model. A project is a `<name>.applause`
 package — a zip by default, or a folder — holding `project.json`, `prefs.json`
 and the audio it references, with paths relativised on save. Audio the session
 made (recorded takes, frozen tracks) lives in memory as a take until a save
-writes it to a file the package then copies in. Files written by
+writes it to a file the package then copies in. Once much is held, the longest
+recordings are lent to the engine from a mapped file without a name instead
+(`Source::lent`, `applause-session::on_disk`), and a thread touches their pages
+ahead of the song. Files written by
 1.0 open through `applause_model::import`, held to a frozen corpus of real 1.0
 files.
 

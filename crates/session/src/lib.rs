@@ -55,6 +55,7 @@ pub mod midi_file;
 mod midi_ramps;
 mod retimed;
 pub mod notes;
+mod on_disk;
 pub mod outside;
 pub mod packed;
 pub mod peaks;

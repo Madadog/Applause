@@ -482,6 +482,7 @@ dependencies = [
  "applause-session-shared",
  "applause-stretch",
  "applause-time",
+ "memmap2",
  "midir",
  "rtrb",
  "ruopus",
