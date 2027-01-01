@@ -45,7 +45,7 @@ impl Keeper {
         self
     }
 
-    pub fn make(&self, _: &PluginRef, _: f32, _: usize) -> Result<Instantiated, String> {
+    pub fn make(&self, _: &PluginRef, _: f32, _: usize, _: bool) -> Result<Instantiated, String> {
         Err("a browser has no processes to run a plugin in".into())
     }
 

@@ -50,6 +50,8 @@ use crate::theme;
 const ROW_H: f32 = 18.0;
 const NAME_W: f32 = 104.0;
 const READOUT_W: f32 = 62.0;
+/// What the buttons above the parameters take: presets, side-chain, outputs, remove.
+const ROW_W: f32 = 440.0;
 
 /// The column layout: a column's width, the gap between columns, how many
 /// rows one may hold, and how many are shown before the window scrolls.
@@ -186,8 +188,8 @@ impl<'a> Inspector<'a> {
                             .extend(self.sidechain(ui, track, slot, instance));
                     }
                     let plays = self.doc.track(track).filter(|_| slot == PluginSlot::Instrument);
-                    if let Some(t) = plays.filter(|t| crate::outs::any(t)) {
-                        out.intents.extend(crate::outs::button(ui, self.doc, t));
+                    if let Some(t) = plays.filter(|t| crate::outs::any(t, &self.marks.offers)) {
+                        out.intents.extend(crate::outs::button(ui, self.doc, t, &self.marks.offers));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
@@ -247,7 +249,11 @@ impl<'a> Inspector<'a> {
         let plugin = self.doc.processor(self.processor).map(|p| &p.plugin);
         plugin
             .and_then(|p| crate::faces::width(p, self.given.remembered))
-            .or_else(|| self.columns.then(|| width_of(&columns(self.params))))
+            .or_else(|| {
+                // One with a knob or none is still as wide as the row over them.
+                let wide = || width_of(&columns(self.params)).max(ROW_W);
+                self.columns.then(wide)
+            })
     }
 
     /// What is in the window, under its title row: the processor's face, if it

@@ -340,6 +340,7 @@ impl Driver {
             ctx.sample_rate = rate;
             ctx.entropy = self.entropy;
             ctx.from = self.copied_elsewhere(session);
+            ctx.offers = Some(session.offers());
             ctx.value = value;
             self.registry.resolve(id, &mut ctx)?
         };

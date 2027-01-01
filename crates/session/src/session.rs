@@ -739,6 +739,12 @@ impl Session {
         self.plugins.params(processor)
     }
 
+    /// What instruments that nobody here has made have to offer besides their first
+    /// output, for tracks of their own.
+    pub fn offers(&self) -> &crate::plugins::Offers {
+        self.plugins.offers()
+    }
+
     /// Where `processor` can be watched at work: how far it is turning the
     /// sound down, where its echoes are. `None` for one with nothing to show,
     /// which is every hosted plugin. See [`Watch`](crate::Watch).
@@ -3126,6 +3132,7 @@ impl Session {
 
         // One that is to run at another rate is made again, with what it has in
         // it, as one is that is to run somewhere else.
+        self.plugins.hear_apart(self.history.document());
         for id in self.plugins.misfits(self.history.document()) {
             self.capture_state(id);
             if self.plugins.gui_visible(id) {

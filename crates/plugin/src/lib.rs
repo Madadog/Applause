@@ -535,7 +535,13 @@ pub trait Plugin: Send {
     /// Whether it ever has outputs to be had apart: see
     /// [`process_outs`](Self::process_outs).
     fn has_outs(&self) -> bool {
-        false
+        !self.outs().is_empty()
+    }
+
+    /// Those of an instrument that nobody here has made, which is the only one to know
+    /// what they are. What a built-in has to offer is in the project.
+    fn outs(&self) -> Vec<Out> {
+        Vec::new()
     }
 
     fn params(&self) -> Vec<ParamInfo> {

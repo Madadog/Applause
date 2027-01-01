@@ -355,7 +355,11 @@ add up to the whole. Who asks is the destination. A bus names a track and an out
 another; the compiler finds the instrument, and the program orders the two nodes, lines
 them up in time and closes the output when the instrument's own track is muted
 (`NodePlan::gives`, `outs`, `feeds`). What an instrument has to offer, and the tracks made
-for it, are `edit/src/ops/outs.rs`.
+for it, are `edit/src/ops/outs.rs`. Of a plugin from elsewhere only the plugin can say
+(`Plugin::outs`), so it is asked when it is made and the answer is kept beside it
+(`PluginPark::offers`, which an action is given as `Ctx::offers`). A VST3 plugin has to be
+told that they are wanted as it is made: that is one more thing it can be unfit in
+(`plugins::Fit`), like the rate it runs at.
 
 **An instrument outside the machine** (`dsp/src/external.rs`) makes no sound and has MIDI
 bytes to say (`Plugin::sends`, `take_sent`). The engine collects them after each block,

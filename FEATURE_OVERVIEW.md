@@ -1592,6 +1592,16 @@ Besides the tools (1–4) and the keys above:
 - A Sampler offers every key that has a recording for that key alone: pads, slices and
   drum kits, not an instrument spread over the keys. Up to 32 sounds of one instrument.
 - Another kit can be chosen afterwards: its snare is still on the snare's track.
+- **Plugins from elsewhere** — an instrument in CLAP, VST3 or LV2 with more than one
+  output offers each past its first, by its own name for it, in the same menus; *Each
+  Output* takes them all. Which drum plays into which is set in the plugin's own window,
+  and what goes into an output that has no track is not heard, as it was before. LV2
+  does not say which outputs are a pair, so they are taken two by two. It works for
+  one in a process of its own too.
+  - Many a VST3 plugin plays everything into its first output until it is told that the
+    others are wanted, and can be told only as it is made. So it is made again, with what
+    it has in it, when the first of its outputs gets a track and when the last is taken
+    away: a big library is read again then.
 
 ## Synths and drum machines outside the computer
 
@@ -4244,8 +4254,8 @@ lane with points is in charge for the whole song, not only under its clips.
   a second after the engine has let go of it (`hosts::ending`). The last copy
   from any one library stays in memory until another takes its place, because
   some toolkits cannot be shut down and started again.
-- A CLAP plugin is handed every port it has. The first output is the one heard;
-  a second input is the side-chain.
+- A CLAP plugin is handed every port it has. The first output is the one heard, and the
+  others on tracks of their own; a second input is the side-chain.
 - A plugin is made in clean memory: what it asks for while it is being made is
   wiped first (`hosts::clean`). Surge XT Effects reads fields it has not set, and
   ended the program when it was made a second time. It costs memory in a plugin
@@ -5001,8 +5011,9 @@ start again, with what was autosaved.
   Arpeggiator; the other effects for notes hand it on. A project with one in it
   does not open in a version from before them.
 
-- Plugins from elsewhere have one stereo output here: their sounds cannot be given
-  tracks of their own yet. An instrument whose sounds have them cannot be frozen.
+- An instrument whose sounds have tracks of their own cannot be frozen. Those of plugins
+  from elsewhere have been tried with made-up plugins only, and not with a real drum
+  sampler; one that changes how many outputs it has while it is open is not followed.
 - The external instrument and the clock have been tried against made-up ports only, and
   not with a synth on a cable. The bend of one note among several, and so most tunings
   of chords, cannot be sent; nor can SysEx. There is none of it in the browser version.

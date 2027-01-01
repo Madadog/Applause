@@ -227,6 +227,8 @@ pub struct Ctx<'a> {
     /// which case the track ids in it mean nothing here. `None` for a paste in
     /// the project the copy was made in. See [`crate::ops::foreign`].
     pub from: Option<&'a crate::clipboard::Origin>,
+    /// The outputs of the plugins that only they can name.
+    pub offers: Option<&'a applause_session::Offers>,
 }
 
 impl<'a> Ctx<'a> {
@@ -242,6 +244,7 @@ impl<'a> Ctx<'a> {
             sample_rate: 48_000,
             entropy: 0,
             from: None,
+            offers: None,
         }
     }
 

@@ -35,7 +35,7 @@ use crate::lv2_lent::{Address, ExtensionData, Running};
 use crate::lv2_link::{self, DspEnd, Ports};
 use crate::song::{Clock, TimeUrids, Told, POSITION};
 use crate::{Instantiated, PluginDesc, PluginKey};
-use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, Plugin, PluginKind, SongPosition};
+use applause_plugin::{NoteEvent, NoteExpr, Out, Outs, ParamInfo, Plugin, PluginKind, SongPosition};
 
 /// The block-size ceiling advertised to plugins (LV2 `bufsz` options). Must be
 /// ≥ every block the engine will ever run (`mixer::MAX_BLOCK` is 512 today);
@@ -235,6 +235,11 @@ pub fn instantiate_lv2(uri: &str, sr: f32, block: usize) -> Result<Instantiated,
         ));
     }
 
+    let heard: Vec<String> =
+        plugin.ports_with_type(PortType::AudioOutput).map(|p| p.name.clone()).collect();
+    let pair = |names: &[String]| names.join(" / ");
+    let outs = crate::outs_named(kind_of(&plugin), heard.chunks(2).map(pair));
+
     let clean = crate::clean::memory();
     // SAFETY: running third-party native plugin code; trusted install dirs.
     let instance = unsafe { plugin.instantiate(w.features.clone(), sr.max(1.0) as f64) }
@@ -361,6 +366,7 @@ pub fn instantiate_lv2(uri: &str, sr: f32, block: usize) -> Result<Instantiated,
         control_out,
         audio_in: vec![vec![0.0; LV2_MAX_BLOCK]; counts.audio_inputs],
         audio_out: vec![vec![0.0; LV2_MAX_BLOCK]; counts.audio_outputs],
+        outs,
         cv_in: vec![vec![0.0; LV2_MAX_BLOCK]; counts.cv_inputs],
         cv_out: vec![vec![0.0; LV2_MAX_BLOCK]; counts.cv_outputs],
         params,
@@ -414,6 +420,9 @@ pub struct Lv2Plugin {
     control_out: Vec<(PortIndex, usize)>,
     audio_in: Vec<Vec<f32>>,
     audio_out: Vec<Vec<f32>>,
+    /// The pairs of `audio_out` past the first, for a track that wants one. LV2 says of
+    /// no two outputs that they are one in stereo, and instruments have them in pairs.
+    outs: Vec<Out>,
     cv_in: Vec<Vec<f32>>,
     cv_out: Vec<Vec<f32>>,
     /// Snapshot of the control-input ports at instantiate time (names/ranges are
@@ -602,7 +611,21 @@ impl Plugin for Lv2Plugin {
         self.song.set(song);
     }
 
+    fn outs(&self) -> Vec<Out> {
+        self.outs.clone()
+    }
+
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {
+        self.process_outs(l, r, notes, &mut Outs::none());
+    }
+
+    fn process_outs(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        notes: &[NoteEvent],
+        outs: &mut Outs<'_>,
+    ) {
         let n = l.len().min(r.len()).min(LV2_MAX_BLOCK);
         if self.dead {
             if self.kind == PluginKind::Instrument {
@@ -681,6 +704,16 @@ impl Plugin for Lv2Plugin {
             return;
         }
         self.tell_editor();
+
+        for (place, &id) in outs.ids().iter().enumerate() {
+            let [l, r] = outs.at(place);
+            let first = 2 * usize::from(id);
+            if let Some(left) = self.audio_out.get(first) {
+                let right = self.audio_out.get(first + 1).unwrap_or(left);
+                l[..n].copy_from_slice(&left[..n]);
+                r[..n].copy_from_slice(&right[..n]);
+            }
+        }
 
         // --- audio out: plugin width → stereo bus ---
         match self.counts.audio_outputs {

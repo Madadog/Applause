@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 use applause_engine::Config;
 use applause_model::ids::{ProcessorId, TrackId};
 use applause_model::plugin::{PluginCommand, PluginRef, PluginSlot};
-use applause_model::track::{TrackCommand, TrackKind};
+use applause_model::routing::OutOf;
+use applause_model::track::{Track, TrackCommand, TrackKind};
 use applause_model::TransientCommand;
-use applause_plugin::{BuiltinId, NoteEvent, ParamInfo, Plugin, PluginKind};
+use applause_plugin::{BuiltinId, NoteEvent, Out, Outs, ParamInfo, Plugin, PluginKind};
 use applause_session::apart::{run, Apart, Made, MainHalf, Program};
 use applause_session::{GuiTick, HostWindow, Player, Session};
 use applause_time::MusicalTime;
@@ -35,10 +36,17 @@ fn be_a_process() {
     let Some(log) = std::env::var_os(AS_A_PROCESS) else {
         return;
     };
-    run(&|plugin, _, _| {
+    run(&|plugin, _, _, outs| {
         let mut tried = std::fs::OpenOptions::new();
         let tried = tried.create(true).append(true).open(&log);
         std::io::Write::write_all(&mut tried.unwrap(), b".").unwrap();
+        if let PluginRef::Vst3 { .. } = plugin {
+            let plugin = Box::new(Kit { outs, patch: std::sync::Arc::default() });
+            let patch = std::sync::Arc::clone(&plugin.patch);
+            let hand = Path::new(&log).with_file_name("hand");
+            let main = Some(Box::new(Patch { patch, hand, open: false }) as Box<dyn MainHalf>);
+            return Ok(Made { plugin, main });
+        }
         let PluginRef::Clap { id, .. } = plugin else {
             panic!("not one of these");
         };
@@ -94,6 +102,46 @@ impl Plugin for Dc {
             ORDER if value == CRASH as f32 => std::process::abort(),
             ORDER if value == HANG as f32 => std::thread::sleep(Duration::from_secs(600)),
             _ => {}
+        }
+    }
+}
+
+/// An instrument that plays three things, each the same all the time: a tenth in its first
+/// output, and a fifth and two fifths in the two others, or in the first as well for as long
+/// as nobody has said that the others are wanted. What is patched is a tenth more.
+struct Kit {
+    outs: bool,
+    patch: std::sync::Arc<std::sync::atomic::AtomicU8>,
+}
+
+impl Plugin for Kit {
+    fn kind(&self) -> PluginKind {
+        PluginKind::Instrument
+    }
+    fn name(&self) -> &str {
+        "Kit"
+    }
+    fn prepare(&mut self, _: f32, _: usize) {}
+    fn outs(&self) -> Vec<Out> {
+        [(1, "Snare"), (2, "Toms")].map(|(id, name)| Out { id, name: name.into() }).into()
+    }
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {
+        self.process_outs(l, r, notes, &mut Outs::none());
+    }
+    fn process_outs(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        _: &[NoteEvent],
+        outs: &mut Outs<'_>,
+    ) {
+        let patch = self.patch.load(std::sync::atomic::Ordering::Relaxed);
+        let first = 0.1 + f32::from(patch) * 0.1 + if self.outs { 0.0 } else { 0.6 };
+        (l.fill(first), r.fill(first));
+        for (id, level) in [(1, 0.2), (2, 0.4)] {
+            if let Some(place) = outs.place(id).filter(|_| self.outs) {
+                outs.at(place).into_iter().for_each(|side| side[..l.len()].fill(level));
+            }
         }
     }
 }
@@ -501,4 +549,36 @@ fn a_preset_loaded_in_the_plugins_window_is_what_the_document_has_then() {
         !moved.is_empty()
     });
     assert_eq!(moved, [(LEVEL, 0.25)]);
+}
+
+/// A plugin may play all it has into its first output until it is told that the others are
+/// wanted, and that has to be said before it is made.
+#[test]
+fn an_output_of_a_plugin_is_heard_on_a_track_of_its_own() {
+    let mut r = Rig::new();
+    r.s.set_every_plugin_apart(true);
+    let (kit, snare) = (TrackId(5), TrackId(6));
+    let id = ProcessorId(50);
+    r.s.edit(TrackCommand::Add { id: kit, kind: TrackKind::Midi, name: "kit".into() });
+    let plugin = PluginRef::Vst3 { module: "/nowhere/to/be.vst3".into(), uid: "kit".into() };
+    r.s.edit(PluginCommand::Insert { track: kit, slot: PluginSlot::Instrument, id, plugin });
+    let names: Vec<&str> = r.s.offers()[&id].iter().map(|o| o.name.as_str()).collect();
+    assert_eq!(names, ["Snare", "Toms"]);
+    r.hears(0.7);
+    r.by_hand("patch");
+    r.hears(0.8);
+
+    let mut track = Track::new(snare, TrackKind::Bus, "Snare".into());
+    track.hears = Some(OutOf { track: kit, out: 1 });
+    r.s.edit(TrackCommand::Insert { track: Box::new(track), index: 2 });
+    // The toms are in an output that nobody hears, as the plugin has been told to do.
+    r.hears(0.4);
+    r.s.edit(TrackCommand::SetMute { id: kit, mute: false });
+    r.s.edit(TrackCommand::SetGain { id: snare, db: -120.0 });
+    r.hears(0.2);
+    r.s.edit(TrackCommand::Remove { id: snare });
+    r.hears(0.8);
+
+    r.s.edit(TrackCommand::Remove { id: kit });
+    assert!(r.s.offers().is_empty());
 }

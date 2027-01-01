@@ -107,6 +107,7 @@ pub use trial::Trial;
 /// parameter and needs to know a parameter's name and range to do it, and
 /// [`Session::params`](session::Session::params) is where it gets them. Naming
 /// the type here keeps a frontend from depending on `applause-plugin`.
+pub use plugins::Offers;
 pub use applause_plugin::{Out, ParamInfo, PluginKind, OUTS, Recording, TakesState, Watch, PARTS};
 
 /// Re-exported because they are the session's own surface, not the engine's:

@@ -396,11 +396,11 @@ pub fn install(r: &mut Registry) {
         })
         .when(|c| {
             offers(c).is_some_and(|t| {
-                outs::played(t).iter().any(|o| outs::on(c.doc, t.id, o.id).is_none())
+                outs::played(t, c.offers).iter().any(|o| outs::on(c.doc, t.id, o.id).is_none())
             })
         })
         .or_say(|c| match offers(c) {
-            Some(t) if outs::played(t).is_empty() => Some("Nothing is played on it yet"),
+            Some(t) if outs::played(t, c.offers).is_empty() => Some("Nothing is played on it yet"),
             Some(_) => Some("Each of them has a track of its own already"),
             None => c.track().map(|_| "Its instrument plays no sounds that can be had apart"),
         }),
@@ -416,8 +416,8 @@ pub fn install(r: &mut Registry) {
             prompt: "Which sound (Snare; again to put it back)",
             default: Some(|c| {
                 let first = |t: &Track| {
-                    let all = t.instrument.as_ref().map(outs::offered);
-                    outs::played(t).into_iter().chain(all.unwrap_or_default()).next()
+                    let all = t.instrument.as_ref().map(|i| outs::offered(i, c.offers));
+                    outs::played(t, c.offers).into_iter().chain(all.unwrap_or_default()).next()
                 };
                 let out = offers(c).and_then(first);
                 out.map_or_else(String::new, |o| o.name)
@@ -651,7 +651,7 @@ fn fold(c: &mut Ctx) -> Outcome {
 
 /// The selected track, if its instrument has sounds to be had apart.
 fn offers<'a>(c: &'a Ctx<'a>) -> Option<&'a Track> {
-    lead(c).filter(|t| t.instrument.as_ref().is_some_and(|i| !outs::offered(i).is_empty()))
+    lead(c).filter(|t| t.instrument.as_ref().is_some_and(|i| !outs::offered(i, c.offers).is_empty()))
 }
 
 /// Give what the selected track plays tracks of its own: every sound in its clips, or the
@@ -661,9 +661,9 @@ fn sounds_apart(c: &mut Ctx, name: Option<&str>) -> Outcome {
         return Outcome::refused("its instrument plays no sounds that can be had apart");
     };
     let these = match name {
-        None => outs::played(&t),
+        None => outs::played(&t, c.offers),
         Some(name) => {
-            let all = t.instrument.iter().flat_map(outs::offered);
+            let all = t.instrument.iter().flat_map(|i| outs::offered(i, c.offers));
             let found = all.into_iter().find(|o| o.name.eq_ignore_ascii_case(name));
             let Some(out) = found else {
                 return Outcome::refused(format!("{} has no {name}", t.name));

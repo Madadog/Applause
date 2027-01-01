@@ -61,6 +61,8 @@ use applause_one_build as _;
 use std::path::PathBuf;
 
 use applause_plugin::{BuiltinId, ParamInfo, Plugin, PluginKind, PluginRef};
+#[cfg(any(feature = "clap", feature = "lv2", feature = "vst3"))]
+use applause_plugin::Out;
 
 pub mod apart;
 #[cfg(feature = "clap")]
@@ -743,6 +745,22 @@ pub fn load_handle_state(handle: &mut PluginHandle, chunk: &[u8]) -> bool {
     }
 }
 
+/// The outputs of an instrument past its first, by the names it has for them.
+#[cfg(any(feature = "clap", feature = "lv2", feature = "vst3"))]
+fn outs_named(kind: PluginKind, names: impl Iterator<Item = String>) -> Vec<Out> {
+    if kind != PluginKind::Instrument {
+        return Vec::new();
+    }
+    let out = |(at, name): (usize, String)| Out {
+        id: at as u16,
+        name: match name.trim() {
+            "" => format!("Output {}", at + 1),
+            name => name.into(),
+        },
+    };
+    names.enumerate().skip(1).take(usize::from(u16::MAX)).map(out).collect()
+}
+
 // --- instantiation dispatch --------------------------------------------------
 
 /// Instantiate a picker offering for `sr`/`block` (off the audio thread),
@@ -766,7 +784,7 @@ pub fn instantiate_desc(desc: &PluginDesc, sr: f32, block: usize) -> Result<Inst
         PluginKey::Lv2 { uri } => crate::lv2_host::instantiate_lv2(uri, sr, block),
         #[cfg(feature = "vst3")]
         PluginKey::Vst3 { module, uid } => {
-            crate::vst3_host::instantiate_vst3(module, uid, &desc.name, desc.kind, sr, block)
+            crate::vst3_host::instantiate_vst3(module, uid, &desc.name, desc.kind, sr, block, false)
         }
         #[allow(unreachable_patterns)] // reachable only with a hosting feature off
         other => Err(format!("hosting feature disabled for plugin key {other:?}")),
@@ -778,11 +796,16 @@ pub fn instantiate_desc(desc: &PluginDesc, sr: f32, block: usize) -> Result<Inst
 /// lifecycle. Formats that need name/kind metadata recover it by re-scanning
 /// their module (the ref is a pure key). Returns the parked-handle half too;
 /// callers that don't retain handles should use [`instantiate`].
+///
+/// With `outs`, one that has to be told beforehand is told that its outputs past the first
+/// are wanted too: a VST3 plugin, which may play everything into the first until it is.
 pub fn instantiate_plugin_ref(
     r: &PluginRef,
     sr: f32,
     block: usize,
+    outs: bool,
 ) -> Result<Instantiated, String> {
+    let _ = outs;
     match r {
         PluginRef::Builtin(id) => {
             let mut p = applause_dsp::make(*id);
@@ -808,7 +831,7 @@ pub fn instantiate_plugin_ref(
         PluginRef::Lv2 { uri } => crate::lv2_host::instantiate_lv2(uri, sr, block),
         #[cfg(feature = "vst3")]
         PluginRef::Vst3 { module, uid } => {
-            crate::vst3_host::instantiate_vst3_by_uid(module, uid, sr, block)
+            crate::vst3_host::instantiate_vst3_by_uid(module, uid, sr, block, outs)
         }
         #[allow(unreachable_patterns)] // reachable only with a hosting feature off
         other => Err(format!(
@@ -825,7 +848,7 @@ pub fn instantiate(
     sample_rate: f32,
     block: usize,
 ) -> Result<Box<dyn Plugin>, String> {
-    instantiate_plugin_ref(r, sample_rate, block).map(|i| i.plugin)
+    instantiate_plugin_ref(r, sample_rate, block, false).map(|i| i.plugin)
 }
 
 /// **For the tests that load whatever plugins this machine has installed.**
@@ -950,11 +973,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bank.sf2");
         applause_dsp::soundfont::testing::basic(&path).unwrap();
-        let ok = instantiate_plugin_ref(&PluginRef::soundfont(&path), SR, BLOCK).unwrap();
+        let ok = instantiate_plugin_ref(&PluginRef::soundfont(&path), SR, BLOCK, false).unwrap();
         assert_eq!(ok.plugin.kind(), PluginKind::Instrument);
         assert!(ok.handle.is_none(), "a built-in has no main-thread half");
         let err =
-            instantiate_plugin_ref(&PluginRef::soundfont(dir.path().join("x.sf2")), SR, BLOCK)
+            instantiate_plugin_ref(&PluginRef::soundfont(dir.path().join("x.sf2")), SR, BLOCK, false)
                 .err()
                 .unwrap();
         assert!(err.contains("x.sf2"), "{err}");

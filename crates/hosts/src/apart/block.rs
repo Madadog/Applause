@@ -61,7 +61,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use applause_plugin::{NoteEvent, NoteExpr, SongLoop, SongPosition, CHANNELS, EVERY_CHANNEL, MAX_BLOCK};
+use applause_plugin::{
+    NoteEvent, NoteExpr, SongLoop, SongPosition, CHANNELS, EVERY_CHANNEL, MAX_BLOCK, OUTS,
+};
 
 /// The most of each there can be in one block. The engine's own limits are
 /// below these (512 events, 16 changes to the song), and so is what a hosted
@@ -153,6 +155,9 @@ pub(crate) struct To {
     pub moves_n: u32,
     pub notes_n: u32,
     pub song_n: u32,
+    /// The outputs that are wanted apart: see `Plugin::process_outs`.
+    pub outs_n: u32,
+    pub outs: [u32; OUTS],
     pub moves: [Move; MOVES],
     pub notes: [Note; NOTES],
     pub song: [Where; SONG],
@@ -164,6 +169,8 @@ pub(crate) struct To {
 pub(crate) struct Sound {
     pub l: [f32; MAX_BLOCK],
     pub r: [f32; MAX_BLOCK],
+    /// Left and right of each of `To::outs`. Only ever from there to here.
+    pub outs: [[[f32; MAX_BLOCK]; 2]; OUTS],
 }
 
 /// The rest of the answer.

@@ -63,7 +63,7 @@ use crate::song::{vst3_context, Told};
 use crate::vst3_end::{Offer, Vst3Remains};
 use crate::vst3_link::{self, HostAttributes, HostMessage, Post};
 use crate::{Instantiated, PluginDesc, PluginHandle, PluginKey};
-use applause_plugin::{NoteEvent, NoteExpr, ParamInfo, CHANNELS, Plugin, PluginKind, SongPosition};
+use applause_plugin::{NoteEvent, NoteExpr, Out, Outs, ParamInfo, CHANNELS, Plugin, PluginKind, SongPosition};
 
 /// Room for parameter changes between two process calls beyond one for each
 /// parameter there is: a wheel or a lane is several in a block.
@@ -1430,6 +1430,7 @@ pub fn instantiate_vst3_by_uid(
     uid: &str,
     sr: f32,
     block: usize,
+    outs: bool,
 ) -> Result<Instantiated, String> {
     let m = load_module(module)?;
     let want = hex_to_tuid(uid).ok_or_else(|| format!("bad VST3 uid {uid:?}"))?;
@@ -1437,7 +1438,7 @@ pub fn instantiate_vst3_by_uid(
         .into_iter()
         .find(|c| c.cid == want)
         .ok_or_else(|| format!("class {uid} not found in {module:?}"))?;
-    instantiate_vst3(module, uid, &class.name, class.kind, sr, block)
+    instantiate_vst3(module, uid, &class.name, class.kind, sr, block, outs)
 }
 
 /// Instantiate the class `uid` from `module` for `sr`/`block` (main thread).
@@ -1448,6 +1449,7 @@ pub fn instantiate_vst3(
     kind: PluginKind,
     sr: f32,
     block: usize,
+    outs: bool,
 ) -> Result<Instantiated, String> {
     let m = load_module(module)?;
     let cid = hex_to_tuid(uid).ok_or_else(|| format!("bad VST3 uid {uid:?}"))?;
@@ -1582,8 +1584,20 @@ pub fn instantiate_vst3(
             .map(|i| bus_channels(BusDirections_::kOutput as int32, i))
             .collect();
 
+        let names = (0..n_out).map(|i| {
+            let mut info: BusInfo = std::mem::zeroed();
+            let out = BusDirections_::kOutput as int32;
+            match component.getBusInfo(MediaTypes_::kAudio as int32, out, i, &mut info) {
+                rc if rc == kResultOk => utf16_to_string(&info.name),
+                _ => String::new(),
+            }
+        });
+        let named = crate::outs_named(kind, names);
+
         // Activate the main buses (and the first event input, if any). Aux buses
-        // stay inactive but still get (silent) buffers in ProcessData.
+        // stay inactive but still get (silent) buffers in ProcessData. The outputs past
+        // the first are only woken when one of them is to be heard: a plugin may play
+        // something into one that is awake that it plays into the main one otherwise.
         if n_in > 0 {
             let _ = component.activateBus(
                 MediaTypes_::kAudio as int32,
@@ -1598,6 +1612,10 @@ pub fn instantiate_vst3(
             0,
             1,
         );
+        for k in (1..n_out).filter(|_| outs && kind == PluginKind::Instrument) {
+            let (audio, out) = (MediaTypes_::kAudio as int32, BusDirections_::kOutput as int32);
+            let _ = component.activateBus(audio, out, k, 1);
+        }
         let n_ev_in = component.getBusCount(
             MediaTypes_::kEvent as int32,
             BusDirections_::kInput as int32,
@@ -1683,6 +1701,7 @@ pub fn instantiate_vst3(
             _component: component.clone(),
             in_scratch,
             out_scratch,
+            outs: named,
             in_ptrs: in_channels
                 .iter()
                 .map(|&ch| vec![std::ptr::null_mut(); ch])
@@ -1755,6 +1774,8 @@ pub struct Vst3Plugin {
     /// Per (bus, channel) sample scratch, sized to the activation block.
     in_scratch: Vec<Vec<Vec<f32>>>,
     out_scratch: Vec<Vec<Vec<f32>>>,
+    /// The outputs past the first, for a track that wants one.
+    outs: Vec<Out>,
     /// Per-bus channel-pointer arrays (refreshed each block; point into scratch).
     in_ptrs: Vec<Vec<*mut f32>>,
     out_ptrs: Vec<Vec<*mut f32>>,
@@ -1969,7 +1990,21 @@ impl Plugin for Vst3Plugin {
         self.song.set(song);
     }
 
+    fn outs(&self) -> Vec<Out> {
+        self.outs.clone()
+    }
+
     fn process(&mut self, l: &mut [f32], r: &mut [f32], notes: &[NoteEvent]) {
+        self.process_outs(l, r, notes, &mut Outs::none());
+    }
+
+    fn process_outs(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        notes: &[NoteEvent],
+        outs: &mut Outs<'_>,
+    ) {
         let n = l.len().min(r.len()).min(self.block);
 
         // --- events ---
@@ -2091,6 +2126,17 @@ impl Plugin for Vst3Plugin {
         let _ = unsafe { self.processor.process(&mut data) };
         wrapper_data(&self.out_changes).ends(|id, value| self.show(id, value));
 
+        for (place, &id) in outs.ids().iter().enumerate() {
+            let [l, r] = outs.at(place);
+            let (left, right) = match self.out_scratch.get(usize::from(id)).map(Vec::as_slice) {
+                Some([mono]) => (mono, mono),
+                Some([left, right, ..]) => (left, right),
+                _ => continue,
+            };
+            l[..n].copy_from_slice(&left[..n]);
+            r[..n].copy_from_slice(&right[..n]);
+        }
+
         // --- main output bus → the stereo engine bus ---
         match self.out_scratch.first() {
             Some(chans) if chans.len() >= 2 => {
@@ -2173,7 +2219,7 @@ mod tests {
             let PluginKey::Vst3 { module, uid } = d.key.clone() else {
                 continue;
             };
-            match instantiate_vst3(&module, &uid, &d.name, d.kind, SR, BLOCK) {
+            match instantiate_vst3(&module, &uid, &d.name, d.kind, SR, BLOCK, false) {
                 Ok(inst) => return Some((d, inst)),
                 Err(e) => eprintln!("skip '{}': {e}", d.name),
             }

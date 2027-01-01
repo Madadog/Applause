@@ -525,6 +525,7 @@ dependencies = [
  "applause-edit",
  "applause-model",
  "applause-one-build",
+ "applause-plugin",
  "applause-session",
  "applause-studio-shared",
  "applause-time",
@@ -547,6 +548,7 @@ name = "applause-studio-shared"
 version = "0.1.0"
 dependencies = [
  "applause-dsp",
+ "applause-plugin",
  "applause-studio",
  "egui_kittest",
  "midir",

@@ -37,7 +37,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use applause_plugin::{
-    NoteEvent, ParamInfo, Plugin, PluginKind, PluginRef, SongPosition, MAX_BLOCK,
+    NoteEvent, Outs, ParamInfo, Plugin, PluginKind, PluginRef, SongPosition, MAX_BLOCK, OUTS,
 };
 
 use super::block::{self, how, op, Answerer, Map};
@@ -50,7 +50,7 @@ pub const FLAG: &str = "--applause-plugin-process";
 
 /// Of what is said and of what is shared. The other side is the same program, so
 /// this is only there to be certain.
-pub(crate) const VERSION: u32 = 2;
+pub(crate) const VERSION: u32 = 3;
 
 /// The least there is between two looks at a plugin's state, how many times as
 /// long as it took it is then left alone, and the longest between two looks at
@@ -77,12 +77,17 @@ pub fn run_if_child() {
 }
 
 /// A plugin as it is made anywhere else.
-pub fn made(plugin: &PluginRef, sample_rate: f32, block: usize) -> Result<Made, String> {
-    crate::instantiate_plugin_ref(plugin, sample_rate, block).map(Made::from)
+pub fn made(
+    plugin: &PluginRef,
+    sample_rate: f32,
+    block: usize,
+    outs: bool,
+) -> Result<Made, String> {
+    crate::instantiate_plugin_ref(plugin, sample_rate, block, outs).map(Made::from)
 }
 
 /// How a plugin is made from its name, a sample rate and a block size.
-pub type Make<'a> = &'a dyn Fn(&PluginRef, f32, usize) -> Result<Made, String>;
+pub type Make<'a> = &'a dyn Fn(&PluginRef, f32, usize, bool) -> Result<Made, String>;
 
 /// A plugin, in its two halves.
 pub struct Made {
@@ -313,6 +318,7 @@ fn play(mut plugin: Box<dyn Plugin>, map: Arc<Map>, stirred: &AtomicBool) {
     let mut answers = Answerer::new(map);
     let mut notes: Vec<NoteEvent> = Vec::with_capacity(block::NOTES);
     let mut song: Vec<SongPosition> = Vec::with_capacity(block::SONG);
+    let mut apart: Vec<[Vec<f32>; 2]> = vec![[(); 2].map(|_| vec![0.0; MAX_BLOCK]); OUTS];
     let mut edits: VecDeque<block::Edit> = VecDeque::with_capacity(8 * block::EDITS);
     // Ahead of everything that is not sound from the start, though not yet as
     // whoever asks: on a busy machine the first block is otherwise late for as
@@ -356,7 +362,17 @@ fn play(mut plugin: Box<dyn Plugin>, map: Arc<Map>, stirred: &AtomicBool) {
                 if to.keyed != 0 {
                     plugin.set_sidechain(&to.key[..n]);
                 }
-                plugin.process(&mut sound.l[..n], &mut sound.r[..n], &notes);
+                let (l, r) = (&mut sound.l[..n], &mut sound.r[..n]);
+                let count = (to.outs_n as usize).min(OUTS);
+                let mut ids = [0; OUTS];
+                for (k, id) in to.outs[..count].iter().enumerate() {
+                    ids[k] = *id as u16;
+                    apart[k].iter_mut().for_each(|side| side[..n].fill(0.0));
+                }
+                plugin.process_outs(l, r, &notes, &mut Outs::new(&ids[..count], &mut apart));
+                for (to, from) in sound.outs.iter_mut().zip(&apart).take(count) {
+                    to.iter_mut().zip(from).for_each(|(to, x)| to[..n].copy_from_slice(&x[..n]));
+                }
                 plugin.take_param_edits(&mut |id, value| {
                     if edits.len() < edits.capacity() {
                         edits.push_back(block::Edit { id, value });
@@ -526,9 +542,9 @@ impl Child {
         let fd = self.wire.take_fd().ok_or("no shared memory came with it")?;
         let map = Map::open(fd.as_fd())?;
         let mut said = In(&m.body);
-        let asked = (|| Some((said.plugin()?, said.f32()?, said.u32()?)))();
-        let (plugin, rate, block) = asked.ok_or(super::process::NONSENSE)?;
-        let made = catch_unwind(AssertUnwindSafe(|| make(&plugin, rate, block as usize)));
+        let asked = (|| Some((said.plugin()?, said.f32()?, said.u32()?, said.yes()?)))();
+        let (plugin, rate, block, outs) = asked.ok_or(super::process::NONSENSE)?;
+        let made = catch_unwind(AssertUnwindSafe(|| make(&plugin, rate, block as usize, outs)));
         let made = made.map_err(|_| "it could not be made".to_string())??;
         let (plugin, main) = (made.plugin, made.main);
 
@@ -536,6 +552,11 @@ impl Child {
         about.yes(plugin.kind() == PluginKind::Instrument);
         about.text(plugin.name()).yes(plugin.follows_song());
         about.u32(plugin.latency()).params(&plugin.params());
+        let outs = plugin.outs();
+        about.u32(outs.len() as u32);
+        for out in &outs {
+            about.u32(out.id.into()).text(&out.name);
+        }
 
         // One of these is kept until the process ends, which is when its last
         // plugin goes: the handler of a signal that comes as one goes may be

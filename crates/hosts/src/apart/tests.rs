@@ -28,7 +28,7 @@ fn be_a_process() {
         // These crash on purpose, and nobody wants to read about it.
         // SAFETY: a switch of this process.
         unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) };
-        child::run(&|plugin, _, _| made(plugin).map(child::Made::from));
+        child::run(&|plugin, _, _, _| made(plugin).map(child::Made::from));
     }
 }
 
@@ -268,7 +268,7 @@ fn told_everything(plugin: &mut dyn Plugin) -> (Vec<u32>, Vec<(u32, u32)>, Vec<u
 #[test]
 fn a_plugin_over_there_hears_what_one_here_hears_and_plays_the_same() {
     let mut here = Echo::default();
-    let mut there = keeper().make(&named("echo"), 48_000.0, 512).unwrap();
+    let mut there = keeper().make(&named("echo"), 48_000.0, 512, false).unwrap();
     assert_eq!(there.plugin.name(), "Echo");
     assert_eq!(there.plugin.kind(), PluginKind::Effect);
     assert!(there.plugin.follows_song());
@@ -470,7 +470,7 @@ fn one_that_says_no_or_fails_while_it_is_made_is_an_error_and_no_more() {
         ("panic", "could not be made"),
         ("crash", "it crashed"),
     ] {
-        let Err(said) = keeper.make(&named(name), 48_000.0, 512) else {
+        let Err(said) = keeper.make(&named(name), 48_000.0, 512, false) else {
             panic!("{name} was made");
         };
         assert!(said.contains(why), "{name}: {said}");
@@ -486,14 +486,14 @@ fn a_program_that_is_not_one_of_these_is_not_waited_for_forever() {
         args: Vec::new(),
         env: Vec::new(),
     });
-    let said = keeper.make(&named("echo"), 48_000.0, 512).err().unwrap();
+    let said = keeper.make(&named("echo"), 48_000.0, 512, false).err().unwrap();
     assert!(said.contains("ended"), "{said}");
     let keeper = Keeper::default().with_program(Program {
         path: "/nowhere/at/all".into(),
         args: Vec::new(),
         env: Vec::new(),
     });
-    let said = keeper.make(&named("echo"), 48_000.0, 512).err().unwrap();
+    let said = keeper.make(&named("echo"), 48_000.0, 512, false).err().unwrap();
     assert!(said.contains("no process"), "{said}");
 }
 
@@ -524,13 +524,13 @@ mod told {
             return;
         }
         let keeper = keeper();
-        let mut it = keeper.make(&named("effect"), 48_000.0, 512).unwrap();
+        let mut it = keeper.make(&named("effect"), 48_000.0, 512, false).unwrap();
         it.plugin.set_param(ORDER, order::HANG);
         play_live(&mut *it.plugin, &[]);
-        let mut it = keeper.make(&named("instrument"), 48_000.0, 512).unwrap();
+        let mut it = keeper.make(&named("instrument"), 48_000.0, 512, false).unwrap();
         it.plugin.set_param(ORDER, order::HANG_OPENING);
         play_live(&mut *it.plugin, &[]);
-        let _echo = keeper.make(&named("echo"), 48_000.0, 512).unwrap();
+        let _echo = keeper.make(&named("echo"), 48_000.0, 512, false).unwrap();
         for (_, pid) in keeper.running() {
             println!("\npid {pid}");
         }
@@ -571,9 +571,9 @@ mod told {
     #[test]
     fn copies_of_one_plugin_share_a_process_and_another_has_its_own() {
         let keeper = keeper();
-        let one = keeper.make(&named("effect"), 48_000.0, 512).unwrap();
-        let two = keeper.make(&named("effect"), 48_000.0, 512).unwrap();
-        let other = keeper.make(&named("instrument"), 48_000.0, 512).unwrap();
+        let one = keeper.make(&named("effect"), 48_000.0, 512, false).unwrap();
+        let two = keeper.make(&named("effect"), 48_000.0, 512, false).unwrap();
+        let other = keeper.make(&named("instrument"), 48_000.0, 512, false).unwrap();
         let running = keeper.running();
         assert_eq!(running.len(), 2, "{running:?}");
         assert!(running.iter().all(|(_, pid)| alive(*pid)));
@@ -592,7 +592,7 @@ mod told {
     #[test]
     fn one_that_crashes_lets_its_input_by_and_says_how_it_ended() {
         for (what, how) in [(order::CRASH, "memory"), (order::ABORT, "gave up")] {
-            let mut it = keeper().make(&named("effect"), 48_000.0, 512).unwrap();
+            let mut it = keeper().make(&named("effect"), 48_000.0, 512, false).unwrap();
             it.plugin.set_param(GAIN, 2.0);
             let out = play(&mut *it.plugin, 3, &[]);
             assert_eq!(out, [1.0; 3]);
@@ -607,9 +607,9 @@ mod told {
     #[test]
     fn an_instrument_that_crashes_is_silent_and_takes_only_its_own_copies_along() {
         let keeper = keeper();
-        let mut one = keeper.make(&named("instrument"), 48_000.0, 512).unwrap();
-        let mut two = keeper.make(&named("instrument"), 48_000.0, 512).unwrap();
-        let mut other = keeper.make(&named("effect"), 48_000.0, 512).unwrap();
+        let mut one = keeper.make(&named("instrument"), 48_000.0, 512, false).unwrap();
+        let mut two = keeper.make(&named("instrument"), 48_000.0, 512, false).unwrap();
+        let mut other = keeper.make(&named("effect"), 48_000.0, 512, false).unwrap();
         let on = [NoteEvent::On {
             frame: 0,
             pitch: 60,
@@ -626,13 +626,13 @@ mod told {
         assert_eq!(apart(&mut other.handle).trouble(), None);
 
         // And the next copy starts over.
-        let mut again = keeper.make(&named("instrument"), 48_000.0, 512).unwrap();
+        let mut again = keeper.make(&named("instrument"), 48_000.0, 512, false).unwrap();
         assert_eq!(play(&mut *again.plugin, 2, &on), [0.1; 2]);
     }
 
     #[test]
     fn one_that_hangs_costs_one_wait_and_is_stopped_after_a_second() {
-        let mut it = keeper().make(&named("effect"), 48_000.0, 512).unwrap();
+        let mut it = keeper().make(&named("effect"), 48_000.0, 512, false).unwrap();
         play(&mut *it.plugin, 10, &[]);
         it.plugin.set_param(ORDER, order::HANG);
         let from = Instant::now();
@@ -659,7 +659,7 @@ mod told {
 
     #[test]
     fn one_that_is_late_comes_back_and_has_missed_no_note() {
-        let mut it = keeper().make(&named("instrument"), 48_000.0, 512).unwrap();
+        let mut it = keeper().make(&named("instrument"), 48_000.0, 512, false).unwrap();
         let note = |on, pitch| match on {
             true => NoteEvent::On {
                 frame: 3,
@@ -689,7 +689,7 @@ mod told {
     /// ends of the newest notes are not left off.
     #[test]
     fn a_flood_while_it_is_late_leaves_no_note_on() {
-        let mut it = keeper().make(&named("instrument"), 48_000.0, 512).unwrap();
+        let mut it = keeper().make(&named("instrument"), 48_000.0, 512, false).unwrap();
         let on = |pitch| NoteEvent::On {
             frame: 3,
             pitch,
@@ -719,7 +719,7 @@ mod told {
 
     #[test]
     fn a_bounce_waits_for_one_that_is_slow_and_not_for_one_that_is_dead() {
-        let mut it = keeper().make(&named("effect"), 48_000.0, 512).unwrap();
+        let mut it = keeper().make(&named("effect"), 48_000.0, 512, false).unwrap();
         it.plugin.set_param(GAIN, 3.0);
         it.plugin.set_param(SLOW, 30.0);
         let bounce = |plugin: &mut dyn Plugin| {
@@ -740,7 +740,7 @@ mod told {
 
     #[test]
     fn one_that_lies_about_how_much_it_moved_is_not_believed() {
-        let mut it = keeper().make(&named("effect"), 48_000.0, 512).unwrap();
+        let mut it = keeper().make(&named("effect"), 48_000.0, 512, false).unwrap();
         it.plugin.set_param(ORDER, order::LIE);
         // It takes it a while.
         let mut n = 0;
@@ -756,7 +756,7 @@ mod told {
     #[test]
     fn its_parameters_and_its_state_come_over() {
         let keeper = keeper();
-        let mut it = keeper.make(&named("effect"), 48_000.0, 512).unwrap();
+        let mut it = keeper.make(&named("effect"), 48_000.0, 512, false).unwrap();
         let handle = it.handle.as_mut().unwrap();
         let mut list = handle.param_list().unwrap();
         let names: Vec<&str> = list.iter().map(|p| p.name.as_str()).collect();
@@ -778,7 +778,7 @@ mod told {
         assert_eq!(values, [0.3, 1.0, 0.0], "the second was not asked about");
         let state = save_handle_state(handle).unwrap();
 
-        let mut two = keeper.make(&named("effect"), 48_000.0, 512).unwrap();
+        let mut two = keeper.make(&named("effect"), 48_000.0, 512, false).unwrap();
         assert!(load_handle_state(two.handle.as_mut().unwrap(), &state));
         assert!(!load_handle_state(two.handle.as_mut().unwrap(), b"no"));
         assert_eq!(play(&mut *two.plugin, 1, &[]), [0.5 * 0.3 + 0.25]);
@@ -786,7 +786,7 @@ mod told {
 
     #[test]
     fn what_it_had_in_it_is_known_after_it_has_gone() {
-        let mut it = keeper().make(&named("effect"), 48_000.0, 512).unwrap();
+        let mut it = keeper().make(&named("effect"), 48_000.0, 512, false).unwrap();
         it.plugin.set_param(ORDER, order::PATCH);
         play(&mut *it.plugin, 1, &[]);
         wait_for("it was never sent", || {
@@ -801,8 +801,15 @@ mod told {
     }
 
     #[test]
+    fn its_other_outputs_come_over_too() {
+        let mut it = keeper().make(&named("instrument"), 48_000.0, 512, false).unwrap();
+        // The first block there may have to be waited for longer than one is when it is heard.
+        crate::clap_host::stand_in::has_its_kit_apart(&mut *it.plugin);
+    }
+
+    #[test]
     fn an_editor_that_crashes_as_it_opens_is_an_error_and_the_editor_is_shut() {
-        let mut it = keeper().make(&named("effect"), 48_000.0, 512).unwrap();
+        let mut it = keeper().make(&named("effect"), 48_000.0, 512, false).unwrap();
         it.plugin.set_param(ORDER, order::CRASH_OPENING);
         play(&mut *it.plugin, 1, &[]);
         let window = Some(crate::HostWindow {
@@ -821,7 +828,7 @@ mod told {
 
     #[test]
     fn an_editor_that_is_open_when_it_crashes_is_reported_shut_once() {
-        let mut it = keeper().make(&named("effect"), 48_000.0, 512).unwrap();
+        let mut it = keeper().make(&named("effect"), 48_000.0, 512, false).unwrap();
         let window = Some(crate::HostWindow {
             x11: 1,
             scale: None,
@@ -844,8 +851,8 @@ mod told {
     fn whoever_wants_to_know_of_a_crash_is_told() {
         let (tell, told) = mpsc::channel();
         let keeper = keeper().with_wake(move || tell.send(()).unwrap());
-        let mut it = keeper.make(&named("effect"), 48_000.0, 512).unwrap();
-        let quiet = keeper.make(&named("echo"), 48_000.0, 512).unwrap();
+        let mut it = keeper.make(&named("effect"), 48_000.0, 512, false).unwrap();
+        let quiet = keeper.make(&named("echo"), 48_000.0, 512, false).unwrap();
         drop(quiet);
         assert!(told.recv_timeout(Duration::from_millis(300)).is_err());
         it.plugin.set_param(ORDER, order::CRASH);
@@ -855,7 +862,7 @@ mod told {
 
     #[test]
     fn playing_it_costs_the_audio_thread_no_allocation() {
-        let mut it = keeper().make(&named("effect"), 48_000.0, 512).unwrap();
+        let mut it = keeper().make(&named("effect"), 48_000.0, 512, false).unwrap();
         play(&mut *it.plugin, 20, &[]);
         let notes = every_note(5);
         let (_, report) = applause_rt::alloc::count_allocs(|| {

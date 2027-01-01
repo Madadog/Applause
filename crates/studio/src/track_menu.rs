@@ -64,9 +64,9 @@ pub fn show(
         ui.menu_button(plugins, |ui| {
             out.intents.extend(slots.rows(ui, t, sel));
         });
-        if crate::outs::any(t) {
+        if crate::outs::any(t, &slots.marks.offers) {
             ui.menu_button("Tracks of Their Own", |ui| {
-                out.intents.extend(crate::outs::rows(ui, doc, t));
+                out.intents.extend(crate::outs::rows(ui, doc, t, &slots.marks.offers));
             });
         }
         if crate::offer::row(ui, "Node Graph", "graph.track") {

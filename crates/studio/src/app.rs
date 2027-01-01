@@ -3624,6 +3624,7 @@ impl App {
             sample_rate: (self.session.document()).rate(self.session.config().sample_rate as u32),
             entropy: 0,
             from: self.driver.copied_elsewhere(&self.session),
+            offers: Some(self.session.offers()),
         };
         f(&self.driver.registry, &self.keymap, &ctx)
     }
