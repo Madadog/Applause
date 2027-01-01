@@ -611,6 +611,21 @@ fn benches() -> Vec<Bench> {
             b.edit.selection.select_track(track);
             b
         },
+        // A track whose notes go through an arpeggiator.
+        {
+            use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot, ShaperId};
+            let mut b = Bench::new("an effect for notes", false, Clipboard::Empty, false);
+            let has = |t: &&applause_model::Track| t.clips.iter().any(|c| !c.notes.is_empty());
+            let track = b.history.document().tracks.iter().find(has).unwrap().id;
+            for what in [BuiltinId::Shaper(ShaperId::Arpeggiator), BuiltinId::Eq] {
+                let (slot, id) = (PluginSlot::Fx(0), b.ids.processor());
+                let plugin = PluginRef::Builtin(what);
+                b.history.edit(PluginCommand::Insert { track, slot, id, plugin });
+            }
+            b.edit.selection = Selection::new();
+            b.edit.selection.select_track(track);
+            b
+        },
         // Two recordings, the second beginning in the first.
         {
             let mut b = Bench::new("recordings that overlap", false, Clipboard::Empty, false);

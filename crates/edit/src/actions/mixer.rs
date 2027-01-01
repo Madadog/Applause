@@ -299,7 +299,7 @@ pub fn install(r: &mut Registry) {
             p,
             set_oversampling,
         )
-        .when(has_plugin)
+        .when(has_sounding)
         .asking(ActionParam::Text {
             prompt: "Slot, times: 1, 2, 4 or 8 (fx 1, 4 or fx 1, 4, export)",
             default: Some(|_| "fx 1, 4".into()),
@@ -567,6 +567,15 @@ fn has_plugin(c: &Ctx) -> bool {
         .is_some_and(|t| t.instrument.is_some() || !t.fx.is_empty())
 }
 
+/// One that makes or changes a sound, and not only notes.
+fn has_sounding(c: &Ctx) -> bool {
+    let track = c.strip().and_then(|id| c.doc.track(id));
+    track.is_some_and(|t| {
+        let mut all = t.instrument.iter().chain(&t.fx);
+        all.any(|p| !p.plugin.shapes_notes())
+    })
+}
+
 /// One that is somebody else's code, and can be run apart.
 fn has_hosted(c: &Ctx) -> bool {
     let track = c.strip().and_then(|id| c.doc.track(id));
@@ -648,6 +657,9 @@ fn set_oversampling(c: &mut Ctx) -> Outcome {
     let Some(slot) = slot_named(slot).filter(|s| filled(c, *s)) else {
         return Outcome::refused("that slot is empty");
     };
+    if instance(c, slot).is_some_and(|p| p.plugin.shapes_notes()) {
+        return Outcome::refused("an effect for notes has no sound to oversample");
+    }
     let only_exporting = match when {
         None => false,
         Some(w) if w.trim().to_lowercase().starts_with("ex") => true,
