@@ -37,6 +37,12 @@ fn a_file_is_what_was_chosen_and_the_window_says_what_came_of_it() {
     h.state_mut().settings.export.loud = applause_studio::export::Loud::Streaming;
     h.state_mut().settings.folders.exports = Some(dir.path().to_path_buf());
     press(&mut h, "Export…");
+    // Both windows have one name, and are two: egui writes a complaint over what it takes for one.
+    let complaint = |s: &egui::epaint::ClippedShape| match &s.shape {
+        egui::Shape::Text(t) => t.galley.text().contains("use of widget"),
+        _ => false,
+    };
+    assert!(!h.output().shapes.iter().any(complaint));
     h.get_by_label("Export").click();
     h.step();
     h.step();

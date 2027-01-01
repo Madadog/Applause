@@ -351,6 +351,8 @@ impl Files {
         let screen = ui.ctx().viewport_rect();
 
         egui::Window::new(&self.title)
+            // Its title can be that of the window it was asked for from.
+            .id(egui::Id::new("files"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)

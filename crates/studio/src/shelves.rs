@@ -1036,14 +1036,14 @@ mod tests {
         let phrase = Sound::Phrase(Arc::new(Phrase::default()));
         let track = Some(TrackId(3));
         let mut r = Remembered::default();
-        let p = r.preview(phrase.clone(), track);
+        let p = r.preview(phrase.clone(), track, None);
         assert_eq!(
             (p.through, p.start, p.looped),
             (Through::Own, Start::Bar, true)
         );
         r.on_track = true;
         r.in_time = false;
-        let p = r.preview(phrase.clone(), track);
+        let p = r.preview(phrase.clone(), track, None);
         assert!(matches!(
             p.through,
             Through::Track {
@@ -1052,15 +1052,15 @@ mod tests {
             }
         ));
         assert_eq!(p.start, Start::Now);
-        assert_eq!(r.preview(phrase, None).through, Through::Own);
+        assert_eq!(r.preview(phrase, None, None).through, Through::Own);
         // Audio is itself, and goes round only once.
         r.in_time = true;
-        let p = r.preview(Sound::Audio("a.wav".into()), track);
+        let p = r.preview(Sound::Audio("a.wav".into()), track, None);
         assert_eq!(
             (p.through, p.start, p.looped),
             (Through::Own, Start::Bar, false)
         );
-        let p = r.preview(Sound::Project("a.applause".into()), track);
+        let p = r.preview(Sound::Project("a.applause".into()), track, None);
         assert_eq!(p.start, Start::Now);
     }
 

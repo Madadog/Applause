@@ -186,14 +186,14 @@ typing a number into a prompt is [Menu] even though the result is drawn.
     on every track (cut where the sections meet), automation, markers, chords and
     keys set by hand, its tempo and its meter. The song stays as long as it was.
     **With Shift a copy goes there**, and what is after moves on. One undo step.
-  - Drag the **left side** of a block to move only the marker. Double-click a
-    block to select its time and its clips, which Repeat Time, Delete Time and the
-    rest then mean.
+  - Drag the **left side** of a block to move only the marker. Double-click the
+    first bar of a block to select its time and its clips, which Repeat Time, Delete Time
+    and the rest then mean.
   - Its menu, also **[Menu]** Transport ▸ Sections and Markers: New Section Here…,
     Select, Loop, Duplicate, Move Earlier / Later, and Delete Section and Its Time.
     The verbs mean the selected marker's section, or the one the playhead is in.
-  - Double-click where there is no section to begin one at the nearest bar line
-    (Alt: just there). A marker after the end of the song is a small flag.
+  - Double-click where there is no section, or further along in one, to begin one at the
+    nearest bar line (Alt: just there). A marker after the end of the song is a small flag.
   - A tempo on its way to the next goes on to whatever then follows it.
   - Transport ▸ Sections and Markers ▸ Show Song Sections puts the lane
     away; it is there again the next time the program starts.

@@ -16,7 +16,7 @@ pub fn install(r: &mut Registry) {
     let m = Category::Marker;
     r.extend([
         Action::new("marker.add-at-playhead", "Add Marker…", m, add).asking(ActionParam::Text {
-            prompt: "Marker name",
+            prompt: "What this part of the song is called",
             default: Some(|c| format!("Marker {}", c.doc.markers.len() + 1)),
         }),
         Action::new("marker.remove-selected", "Remove Markers", m, |c| {
@@ -42,7 +42,7 @@ pub fn install(r: &mut Registry) {
         })
         .when(has_marker)
         .asking(ActionParam::Text {
-            prompt: "Marker name",
+            prompt: "What this part of the song is called",
             default: Some(|c| {
                 markers(c)
                     .first()

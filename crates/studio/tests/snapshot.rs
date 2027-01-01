@@ -890,7 +890,7 @@ fn the_tempo_lane_reads_each_change_and_takes_a_typed_one() {
     let mut h = harness(app);
     h.run();
 
-    let pos = egui::pos2(x, 61.0 + applause_studio::arrange::RULER_H + 9.0);
+    let pos = egui::pos2(x, 61.0 + applause_studio::arrange::RULER_H + applause_studio::sections_lane::SECTIONS_H + 9.0);
     h.hover_at(pos);
     h.step();
     for _ in 0..2 {

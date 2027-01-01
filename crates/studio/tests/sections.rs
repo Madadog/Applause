@@ -110,3 +110,15 @@ fn two_clicks_where_there_is_none_ask_for_a_name() {
     s.click(at, PointerButton::Primary, 2, Modifiers::NONE);
     assert!(s.app().palette.is_open());
 }
+
+#[test]
+fn two_clicks_further_along_in_a_section_begin_another_there() {
+    let mut s = Song::new();
+    let at = lane(&s, 12.5);
+    s.click(at, PointerButton::Primary, 2, Modifiers::NONE);
+    assert!(s.app().palette.is_open());
+    s.h.key_press(Key::Enter);
+    s.h.run_steps(2);
+    let starts: Vec<f64> = names(&s).into_iter().map(|n| n.1).collect();
+    assert_eq!(starts, [0.0, 8.0, 12.0]);
+}

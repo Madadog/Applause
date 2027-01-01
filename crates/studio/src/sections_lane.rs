@@ -140,24 +140,27 @@ impl SectionsLane<'_> {
         };
         let at = self.view.tick_at(pos.x - rect.min.x).max(MusicalTime::ZERO);
         if lane.twice() {
-            out.extend(self.begin(ui, at));
+            out.extend(self.begin(self.bar_line(ui, at)));
         } else if lane.clicked() {
             out.push(Intent::Live(TransientCommand::Locate { at }));
         }
         out
     }
 
-    /// Ask for the name of a section that begins at the bar line nearest to
-    /// `at`, or off the grid with Alt.
-    fn begin(&self, ui: &Ui, at: MusicalTime) -> [Intent; 2] {
+    /// The bar line nearest to `at`, or `at` itself with Alt.
+    fn bar_line(&self, ui: &Ui, at: MusicalTime) -> MusicalTime {
         let tempo = &self.doc.tempo;
         let bar = tempo.start_of_bar(tempo.bar_beat_at(at).bar);
         let next = tempo.next_bar(at);
-        let at = match ui.input(|i| i.modifiers.alt) {
+        match ui.input(|i| i.modifiers.alt) {
             true => at,
             false if at - bar <= next - at => bar,
             false => next,
-        };
+        }
+    }
+
+    /// Ask for the name of a section that begins at `at`.
+    fn begin(&self, at: MusicalTime) -> [Intent; 2] {
         [
             Intent::Live(TransientCommand::Locate { at }),
             Intent::act("marker.add-at-playhead"),
@@ -202,7 +205,12 @@ impl SectionsLane<'_> {
         let picked = s.marker.is_some_and(|m| self.sel.markers().contains(m));
         paint(&ui.painter_at(rect), block, rect, s, picked, resp.hovered());
 
-        if resp.twice() {
+        let pointed = resp.interact_pointer_pos().map(|p| self.view.tick_at(p.x - rect.min.x));
+        let line = pointed.map(|at| self.bar_line(ui, at)).filter(|at| (s.start < *at) && *at < s.end);
+        if let (true, Some(at)) = (resp.twice(), line) {
+            // Further along in it another part of the song begins.
+            out.extend(self.begin(at));
+        } else if resp.twice() {
             out.extend(s.marker.map(|m| self.picked(m)));
             out.push(Intent::act("section.select"));
         } else if let (true, Some(m)) = (resp.clicked(), s.marker) {
@@ -221,7 +229,8 @@ impl SectionsLane<'_> {
             }
         }
         let resp = resp.on_hover_text(format!(
-            "{name}: {}\nDrag to move this part of the song; double-click to select it",
+            "{name}: {}\nDrag to move this part of the song; double-click its first bar to select it, \
+             and further along to begin another part there",
             applause_edit::actions::edit::in_words(&self.doc.tempo, (s.start, s.end)),
         ));
 
@@ -387,7 +396,7 @@ impl SectionsLane<'_> {
             if section {
                 if ui.button("New Section Here…").clicked() {
                     let at = ui.data(|d| d.get_temp(key)).unwrap_or_default();
-                    begin = Some(self.begin(ui, MusicalTime(at)));
+                    begin = Some(self.begin(self.bar_line(ui, MusicalTime(at))));
                     ui.close();
                 }
                 ui.separator();
