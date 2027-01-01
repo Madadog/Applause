@@ -452,6 +452,9 @@ pub enum Request {
         lead: TrackId,
         each: Vec<crate::ops::stretch::Together>,
     },
+    /// Listen for the noise that is there all the time on these tracks, and have a noise
+    /// remover take it out: the one each has, or a new one before its other effects.
+    RemoveNoise(Vec<TrackId>),
     /// Put every note that is sung in these clips on the nearest of these, by listening to
     /// them — see [`crate::ops::voice`].
     TuneVoice {

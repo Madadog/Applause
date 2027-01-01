@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use applause_dsp::beat::{self, Beat};
+use applause_dsp::effects::denoise::{self, Noise};
 use applause_dsp::written::{self, Hit, Melody};
 use applause_dsp::tune::hand::Voice;
 use applause_engine::Tap;
@@ -214,6 +215,42 @@ impl Session {
         let found = applause_dsp::line_up::line_up(&one, &other, rate, FURTHEST);
         let whole = from as f64 / f64::from(rate);
         Ok(found.into_iter().map(|(at, to)| (whole + at, whole + to)).collect())
+    }
+
+    /// The noise that is there all the time in the recordings of `track`, at the level the
+    /// track's first effect gets it, listened to for where there is nothing else
+    /// (`applause_dsp::effects::denoise::learn`).
+    pub fn noise_on(&mut self, track: TrackId) -> Result<Noise, String> {
+        /// How much is listened to, in seconds: a noise that is there all the time is there
+        /// in the first minutes too.
+        const ENOUGH: f32 = 180.0;
+        let doc = self.history.document();
+        let t = doc.track(track).ok_or("that track is not there any more")?;
+        let name = t.name.clone();
+        let clips: Vec<AudioClip> = t.audio_clips.iter().filter(|c| !c.muted).cloned().collect();
+        if clips.is_empty() {
+            return Err(format!("there is no recording on {name} to listen to"));
+        }
+        let rate = self.sample_rate();
+        let mut heard = vec![Vec::new(), Vec::new()];
+        for clip in clips {
+            let plain = AudioClip { fade_in: MusicalTime::ZERO, fade_out: MusicalTime::ZERO, ..clip };
+            let sides = self.heard_together(track, vec![plain])?;
+            for (heard, side) in heard.iter_mut().zip([sides.first(), sides.last()]) {
+                heard.extend(side.into_iter().flatten());
+                // Silence, by which the end of one is not taken for the beginning of the next.
+                heard.extend([0.0; 256]);
+            }
+            if heard[0].len() as f32 > ENOUGH * rate {
+                break;
+            }
+        }
+        denoise::learn(&heard, rate).ok_or_else(|| {
+            format!(
+                "Nowhere on {name} is there only noise to learn from: leave a second or two of \
+                 quiet in the recording, before the first note or between two"
+            )
+        })
     }
 
     /// What these clips play together without their gains and fades, and the sample of the

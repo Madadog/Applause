@@ -427,7 +427,9 @@ rows, the mixer's strips, next and previous track, moving a track) goes by
 **What only listening to a clip can say** is asked in `session/levels.rs`, which renders
 the clip by itself on an engine made for it (`sound_of`) and hands the samples to
 `applause-dsp`: `beat.rs` for a tempo and where its beats are, `written.rs` for a melody
-or drums. What is made of the answer is in `edit/src/ops/{beat,written}.rs`, as
+or drums, and `effects/denoise/noise.rs` for the noise that is there all the time, which
+becomes the state of a noise remover (`Request::RemoveNoise`). What is made of the other
+answers is in `edit/src/ops/{beat,written}.rs`, as
 ordinary commands. An engine that is made goes at 120: give it its program
 (`drain_updates`) before it is told where in the song to begin.
 

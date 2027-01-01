@@ -2457,6 +2457,24 @@ lane with points is in charge for the whole song, not only under its clips.
   - Bypassed, it lets the sound through as it came, and what is on its parts is
     skipped.
   - 7 presets, which set how it splits and put no effects on the parts.
+- **Noise Remover** — **[GUI]** right-click a recording ▸ *Take Out Steady Noise* (also
+  **[Menu]** Clip ▸ Recording), or from any effect picker: hiss, a hum, a fan, whatever is
+  there all the time, turned down under what is not.
+  - It listens to the recordings on the track for the moments with nothing but noise in
+    them, and an effect that knows that noise goes before the track's others. It needs a
+    second or two of them, and says so where there are none. The recording itself stays as
+    it is, and the noise learned is kept with the song.
+  - The window draws what goes in, what comes out and the noise by frequency. *Learn the
+    Noise* listens again, after a change of clip gain, say. *By* is how far it goes down:
+    less sounds more natural. *Smooth* keeps what is left from chirping; turn it down for
+    what is plucked. *What is taken* should have only noise in it.
+  - It is 43 ms late at 48 kHz, which the mix makes up for: turn it off while you sing
+    through it. 0.6 % of a core. 4 presets, which leave the learned noise alone.
+  - In a test with hiss and a hum under three notes, the noise between them went down by
+    14 dB when asked for 14, that under them by 11, and the notes' overtones stayed within
+    half a dB. It does not follow a noise that changes, such as traffic, and has not been
+    tried on real recordings. A project with one in it does not open in a version from
+    before it.
 - **De-esser** — **[GUI]** in every effect picker: turns what is sharp in a voice down for
   as long as it is sharp.
   - It goes by how much there is over a frequency beside how much there is under it, and

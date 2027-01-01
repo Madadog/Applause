@@ -1451,6 +1451,7 @@ impl<'a> Arrange<'a> {
                         row(ui, "Even Out Loudness", "clip.even-out-selected");
                         row(ui, "Crossfade", "clip.crossfade-selected");
                         row(ui, "Cut Out Silence…", "clip.cut-silence-selected");
+                        row(ui, "Take Out Steady Noise", "clip.remove-noise");
                         ui.menu_button("Write as Notes", |ui| {
                             row(ui, "Melody", "clip.melody-to-notes");
                             row(ui, "Drums", "clip.drums-to-notes");

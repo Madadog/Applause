@@ -679,6 +679,7 @@ pub const MENUS: &[Menu] = &[
                 "clip.even-out-selected",
                 "clip.crossfade-selected",
                 "clip.cut-silence-selected",
+                "clip.remove-noise",
                 "clip.melody-to-notes",
                 "clip.drums-to-notes",
                 "clip.fade-",
@@ -718,7 +719,7 @@ pub const MENUS: &[Menu] = &[
                 "clip.set-fade-",
                 "clip.crossfade-selected",
             ]),
-            Group::ids(&["clip.cut-silence-selected"]),
+            Group::ids(&["clip.cut-silence-selected", "clip.remove-noise"]),
             Group::ids(&["clip.melody-to-notes", "clip.drums-to-notes"]),
             Group::ids(&["clip.tune-voice", "clip.as-sung"]),
             // How long it lasts, and what that does to it.

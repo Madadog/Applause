@@ -917,10 +917,12 @@ pub enum BuiltinId {
     External,
     /// The de-esser: what is sharp in a voice turned down.
     DeEsser,
+    /// What is there all the time in a recording turned down under what is not.
+    NoiseRemover,
 }
 
 impl BuiltinId {
-    pub const ALL: [BuiltinId; 60] = [
+    pub const ALL: [BuiltinId; 61] = [
         BuiltinId::PolySynth,
         BuiltinId::Gain,
         BuiltinId::LowPass,
@@ -981,6 +983,7 @@ impl BuiltinId {
         BuiltinId::Split,
         BuiltinId::External,
         BuiltinId::DeEsser,
+        BuiltinId::NoiseRemover,
     ];
 
     pub fn display_name(self) -> &'static str {
@@ -1028,6 +1031,7 @@ impl BuiltinId {
             BuiltinId::Split => "Split",
             BuiltinId::External => "External Instrument",
             BuiltinId::DeEsser => "De-esser",
+            BuiltinId::NoiseRemover => "Noise Remover",
         }
     }
 
@@ -1258,6 +1262,7 @@ mod builtin_id {
             BuiltinId::Split => "Split",
             BuiltinId::External => "External",
             BuiltinId::DeEsser => "DeEsser",
+            BuiltinId::NoiseRemover => "NoiseRemover",
         }
     }
 

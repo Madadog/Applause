@@ -67,6 +67,8 @@ pub fn install(r: &mut Registry) {
                 prompt: "The track to be together with",
                 default: Some(|c| lead(c).map_or_else(String::new, |t| t.name.clone())),
             }),
+        Action::new("clip.remove-noise", "Take Out Steady Noise", k, remove_noise)
+            .when(|c| has_audio(c) || c.number().is_some()),
         Action::new("clip.copy-groove", "Copy the Groove", k, copy_groove)
             .when(|c| has_audio(c) || !played(c).is_empty()),
         Action::new("clip.give-groove", "Play It in the Copied Groove", k, give_groove)
@@ -124,6 +126,19 @@ fn line_up(c: &mut Ctx) -> Outcome {
         Together::of(&all.iter().filter(|r| r.track == track).cloned().collect::<Vec<_>>())
     };
     Outcome::request(Request::LineUp { lead, each: tracks.into_iter().filter_map(of).collect() })
+}
+
+/// The noise of the tracks that the selected recordings are on, or of the one that is given
+/// by its number, as the window of a noise remover does.
+fn remove_noise(c: &mut Ctx) -> Outcome {
+    let named = c.number().map(|n| vec![TrackId(n as u64)]);
+    let mut tracks = named.unwrap_or_else(|| clips(c).iter().map(|r| r.track).collect());
+    tracks.sort_unstable();
+    tracks.dedup();
+    match tracks.is_empty() {
+        true => Outcome::refused("no audio clip is selected"),
+        false => Outcome::request(Request::RemoveNoise(tracks)),
+    }
 }
 
 /// The notes a groove is taken from or put on: the selected ones in the piano roll, and

@@ -44,8 +44,10 @@ pub fn patch(plugin: &PluginRef, name: &str) -> Option<Patch> {
 /// `patch`, one of these, as it is put on `instance`: a sampler keeps the
 /// recordings it has, and gets what the preset does to them.
 pub fn over(instance: &PluginInstance, patch: Patch) -> Patch {
-    let sampler = instance.plugin == PluginRef::Builtin(BuiltinId::Sampler);
-    match sampler && !instance.sounds.is_empty() {
+    let is = |id| instance.plugin == PluginRef::Builtin(id);
+    let sampler = is(BuiltinId::Sampler) && !instance.sounds.is_empty();
+    // So does what has learned a noise, and it keeps that.
+    match sampler || is(BuiltinId::NoiseRemover) {
         true => Patch {
             params: patch.params,
             state: instance.state.clone(),

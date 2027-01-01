@@ -1243,6 +1243,33 @@ impl Driver {
                 });
                 session.edit_all(cmds)
             }
+            R::RemoveNoise(tracks) => {
+                use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
+                let plugin = PluginRef::Builtin(BuiltinId::NoiseRemover);
+                let (mut cmds, mut said): (Vec<Command>, _) = (Vec::new(), Vec::new());
+                for track in tracks {
+                    let noise = session.noise_on(track)?;
+                    let Some(t) = session.document().track(track) else {
+                        continue;
+                    };
+                    said.push(format!("{:.0} dB on {}", noise.loud(), t.name));
+                    let has = t.fx.iter().position(|f| f.plugin == plugin);
+                    let params = has.map_or_else(Vec::new, |k| t.fx[k].params.clone());
+                    let slot = PluginSlot::Fx(has.unwrap_or(0));
+                    if has.is_none() {
+                        let id = session.ids().processor();
+                        cmds.push(PluginCommand::Insert { track, slot, id, plugin: plugin.clone() }.into());
+                    }
+                    let state = Some(noise.to_bytes().into());
+                    let patch = Patch { params, state, sounds: Vec::new() };
+                    cmds.push(PluginCommand::SetPatch { track, slot, patch }.into());
+                }
+                done.status = Some(format!(
+                    "The noise is at {}. How far it is turned down is set in the Noise Remover",
+                    said.join(", ")
+                ));
+                session.edit_all(cmds)
+            }
             R::TuneVoice { clips, tones } => {
                 use crate::ops::voice;
                 let rate = session.sample_rate() as u32;

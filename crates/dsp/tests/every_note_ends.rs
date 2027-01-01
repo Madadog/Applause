@@ -156,6 +156,7 @@ impl Instrument {
             | BuiltinId::Split
             | BuiltinId::Vocoder
             | BuiltinId::DeEsser
+            | BuiltinId::NoiseRemover
             | BuiltinId::External => unreachable!("{id:?} makes no notes of its own"),
         }
     }
@@ -247,6 +248,7 @@ impl Instrument {
             | BuiltinId::Split
             | BuiltinId::Vocoder
             | BuiltinId::DeEsser
+            | BuiltinId::NoiseRemover
             | BuiltinId::External => unreachable!("{id:?} makes no notes of its own"),
         }
         out

@@ -137,6 +137,7 @@ pub fn make(id: BuiltinId) -> Box<dyn Plugin> {
         BuiltinId::Shaper(s) => shapers::make(s),
         BuiltinId::External => external::make(),
         BuiltinId::DeEsser => effects::deesser::make(),
+        BuiltinId::NoiseRemover => effects::denoise::make(),
     }
 }
 
