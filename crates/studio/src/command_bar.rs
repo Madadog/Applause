@@ -597,6 +597,8 @@ pub const MENUS: &[Menu] = &[
                 "project.open-in-tab",
                 "project.close-tab",
             ]),
+            // What is written down with it.
+            Group::ids(&["view.toggle-notepad"]),
             // What comes into the project…
             Group::ids(&["project.import-midi", "clip.import-wav"]),
             // …and where to look for it…
@@ -1172,7 +1174,6 @@ pub const MENUS: &[Menu] = &[
                 "view.browser-view",
                 "view.toggle-mixer",
                 "view.toggle-locations",
-                "view.toggle-notepad",
                 "view.toggle-visualiser",
             ]),
             Group::ids(&[
@@ -1208,6 +1209,7 @@ pub const MENUS: &[Menu] = &[
                 "view.toggle-timing",
                 "view.toggle-keyboard",
                 "view.toggle-history",
+                "view.toggle-notepad",
                 "view.insert-",
                 "view.close-plugin-windows",
                 "view.browse-",
