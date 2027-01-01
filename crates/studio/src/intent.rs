@@ -155,6 +155,14 @@ pub enum Intent {
     /// Add to this part of a split of this track, from the same list.
     FillPart(applause_model::ids::TrackId, applause_model::split::Within),
 
+    /// Add to this track, in this part of a split or on the strip itself, with
+    /// so many of those there before it.
+    FillAt(
+        applause_model::ids::TrackId,
+        Option<applause_model::split::Within>,
+        usize,
+    ),
+
     /// The same for an effect for notes, which goes before the instrument.
     FillNotes(applause_model::ids::TrackId),
 

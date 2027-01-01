@@ -722,6 +722,12 @@ const SURFACES: &[(&str, Open)] = &[
     ("visualiser in its own window", |h| {
         act(h, &["view.detach-visualiser"])
     }),
+    ("graph", |h| act(h, &["view.toggle-graph"])),
+    ("graph of a channel", |h| {
+        select_clip(h, 0);
+        act(h, &["graph.track"]);
+    }),
+    ("graph in its own window", |h| act(h, &["view.detach-graph"])),
     ("routing", |h| act(h, &["view.toggle-routing"])),
     ("locations", |h| act(h, &["view.toggle-locations"])),
     ("plugin picker", |h| {

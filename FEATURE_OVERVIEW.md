@@ -402,6 +402,37 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   "Set Send Level…", "Remove Send", "Toggle Send Pre/Post-Fader".
 - Sidechain source on a compressor / gate — **[Menu]**.
 
+## The node graph
+
+A window (**[GUI]** the Graph button on the bar, *Node Graph* in the menu of a
+mixer strip or a track header, **[Menu]** Mixer; `view.toggle-graph`,
+`graph.track`) that draws a channel, or the whole project, as boxes and wires. It
+floats over the arrangement or pops out (`view.detach-graph`). It is a second view
+of the mixer's processor boxes and of the routing, worked out from them each time:
+nothing of it is saved, and what is changed in one is changed in the other.
+
+- **A channel**, the master included, from left to right: its notes or recordings
+  and what other channels send it, the effects for notes, the instrument, the
+  effects, the shelves if they do anything, the fader, and where it goes. Each
+  part of a **Split** is a line of its own in its colour, until they meet again. A
+  split that is off has its parts dimmed and a wire passing them by. A side-chain
+  hangs under the plugin it works. Sends before the fader leave before it.
+  - **[GUI]** Click a plugin to open it, its dot to switch it off; right-click for
+    the menu it has in the mixer. Drag it to any gap in the wires (Shift copies),
+    also onto a strip in the mixer or from there. Click a gap, or the plus at the
+    end of a chain, to add an effect there.
+  - Click another channel's box to go to its graph.
+- **The project**: every channel, buses to the right of what feeds them, the
+  master last, with outputs, sends and their levels, and side-chains in the
+  channels' colours. Wires on the way past a bus to the same place are drawn as
+  one. Pointing at a channel brings out what goes to it and from it; click selects
+  it, double-click opens its graph.
+- **[GUI]** Drag the ground or scroll to move, Ctrl+wheel zooms, *Fit* shows all.
+
+Limits: the project's graph is a drawing, so outputs and sends are changed in the
+mixer or the routing matrix; boxes are laid out by themselves and cannot be moved
+about; nothing can be dropped on it from the browser.
+
 ## The visualiser
 
 A window (**[GUI]** the Visualiser button on the bar, **[Menu]** View >

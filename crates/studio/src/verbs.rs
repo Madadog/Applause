@@ -56,6 +56,11 @@ verbs! {
     // A matrix is two targets per gesture, which a palette prompt cannot
     // express. What comes *out* of it is ordinary `RoutingCommand`s.
     "view.toggle-routing" => "Routing Matrix",
+    // The same as boxes and wires, and any channel's chain likewise. What comes
+    // out of it is what the mixer's processor boxes say — see `graph`.
+    "view.toggle-graph" => "Node Graph",
+    "view.detach-graph" => "Node Graph in Its Own Window",
+    "graph.track" => "Node Graph of the Selected Track",
     // The loop, the markers and the mixer scenes, listed.
     "view.toggle-locations" => "Locations",
     // Undo as a list: what each step did, and any of them a click away.

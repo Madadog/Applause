@@ -105,6 +105,7 @@ impl Mixer<'_> {
             ui.separator();
             for (ok, label, verb) in [
                 (!t.fx.is_empty(), "Automate…", "automation.pick"),
+                (true, "Node Graph", "graph.track"),
                 (true, "See the Chain", "visualiser.track"),
             ] {
                 if crate::offer::row_if(ui, ok, label, verb, "There is nothing here for it to work on") {

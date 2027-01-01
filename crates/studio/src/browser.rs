@@ -44,6 +44,8 @@ pub struct Browsing {
     pub slot: PluginSlot,
     /// The part of a split it is for, at the end of what is there.
     pub within: Option<applause_model::split::Within>,
+    /// How many of those there come before it, where it is not for the end.
+    pub nth: Option<usize>,
     pub filter: String,
     /// Which row Enter would take. An index into the *filtered* list, so it is
     /// reset whenever the filter changes rather than pointing at a row that is
@@ -70,6 +72,7 @@ impl Browsing {
             track,
             slot,
             within: None,
+            nth: None,
             filter: String::new(),
             cursor: 0,
             notes: Notes::default(),

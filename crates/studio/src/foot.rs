@@ -30,6 +30,8 @@ pub struct Panels {
     pub looper: bool,
     pub looper_detached: bool,
     pub routing: bool,
+    pub graph: bool,
+    pub graph_detached: bool,
     pub locations: bool,
     pub visualiser: bool,
     pub visualiser_detached: bool,
@@ -172,6 +174,13 @@ impl Foot<'_> {
                 "view.toggle-routing",
                 "The routing matrix: every output and send",
                 None,
+            ),
+            panel(
+                p.graph,
+                "Graph",
+                "view.toggle-graph",
+                "The routing, or one channel's chain, as boxes and wires",
+                Some(("view.detach-graph", p.graph_detached)),
             ),
             panel(
                 p.locations,

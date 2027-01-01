@@ -1339,6 +1339,37 @@ fn a_matrix_cull_that_draws_nothing_is_not_a_cull() {
 }
 
 #[test]
+fn the_graph_of_a_big_project_fits_in_a_frame() {
+    // Its boxes and wires are worked out again every frame, from all of the
+    // project, so it is that which has to stay cheap.
+    let (doc, _) = fixture::build(Shape { tracks: 200, clips_per_track: 0, notes_per_clip: 0 });
+    let ctx = context();
+    let (sel, marks) = (Selection::new(), Default::default());
+    let mut graph = applause_studio::graph::Graph::default();
+    let mut best = Duration::MAX;
+    for _ in 0..8 {
+        let start = clock::now();
+        let run = ctx.run_ui(input((1000.0, 600.0)), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let live = applause_studio::graph::Live {
+                    doc: &doc,
+                    sel: &sel,
+                    marks: &marks,
+                    open: &[],
+                    presets: None,
+                    playhead: Default::default(),
+                };
+                graph.show(ui, &live);
+            });
+        });
+        ctx.tessellate(run.shapes, run.pixels_per_point);
+        best = best.min(start.elapsed());
+    }
+    println!("graph: {best:?} for 200 tracks");
+    assert!(best < Duration::from_millis(if cfg!(debug_assertions) { 80 } else { 8 }), "{best:?}");
+}
+
+#[test]
 fn waveforms_cost_a_screenful_and_not_a_project() {
     // A waveform is the most expensive thing on this canvas — a line segment
     // per pixel column — but the columns are the ones on screen, so ten times

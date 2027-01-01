@@ -34,10 +34,12 @@ mod sheet;
 pub mod playing;
 pub mod step;
 mod strips;
+mod graphing;
 mod visualising;
 
 pub use looper::LOOPER_VIEWPORT;
 pub use loops::{Seen, LOOP_VIEWPORT};
+pub use graphing::GRAPH_VIEWPORT;
 pub use visualising::VISUALISER_VIEWPORT;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -372,6 +374,10 @@ pub struct App {
     /// is being used — see [`crate::visualiser`].
     pub visualiser: crate::visualiser::Visualiser,
     pub visualising: crate::visualiser::Window,
+    /// What the node graph is of in this project, and whether its window is
+    /// open — see [`crate::graph`].
+    pub graph: crate::graph::Graph,
+    pub graphing: crate::graph::Window,
     /// What everything on screen that shows sound is listening to — see
     /// [`crate::ears`].
     pub ears: crate::ears::Ears,
@@ -574,6 +580,8 @@ impl App {
             export: Default::default(),
             sound_lane: Default::default(),
             visualiser: Default::default(),
+            graph: Default::default(),
+            graphing: Default::default(),
             ears: Default::default(),
             gauges: Default::default(),
             boards: Default::default(),
@@ -1426,7 +1434,13 @@ impl App {
                     continue;
                 }
                 Intent::FillPart(track, within) => {
-                    self.browsing = Some(self.browse_for_part(track, within));
+                    self.browsing = Some(self.browse_for_part(track, Some(within)));
+                    continue;
+                }
+                Intent::FillAt(track, within, nth) => {
+                    let mut browsing = self.browse_for_part(track, within);
+                    browsing.nth = Some(nth);
+                    self.browsing = Some(browsing);
                     continue;
                 }
                 Intent::FillNotes(track) => {
@@ -3404,6 +3418,8 @@ impl App {
             "view.toggle-follow" => self.follow,
             "view.toggle-mixer" => self.mixer,
             "view.toggle-routing" => self.routing,
+            "view.toggle-graph" => self.graphing.open,
+            "view.detach-graph" => self.graphing.open && self.graphing.detached,
             "view.toggle-locations" => self.locations,
             "view.toggle-history" => self.history.open,
             "view.toggle-visualiser" => self.visualising.open,
@@ -4085,6 +4101,9 @@ impl App {
                     1 => "Closed 1 plugin window".into(),
                     n => format!("Closed {n} plugin windows"),
                 };
+            }
+            "view.toggle-graph" | "view.detach-graph" | "graph.track" => {
+                return self.perform_graph(id)
             }
             "view.toggle-visualiser"
             | "view.detach-visualiser"
@@ -4778,11 +4797,16 @@ impl App {
         browsing
     }
 
-    /// The picker for the end of a part of a split.
-    fn browse_for_part(&self, track: TrackId, within: applause_model::split::Within) -> Browsing {
+    /// The picker for the end of a part of a split, or of the strip itself. Not
+    /// for effects for notes.
+    fn browse_for_part(
+        &self,
+        track: TrackId,
+        within: Option<applause_model::split::Within>,
+    ) -> Browsing {
         let fx = self.session.document().track(track).map_or(0, |t| t.fx.len());
         let mut browsing = Browsing::new(track, PluginSlot::Fx(fx));
-        browsing.within = Some(within);
+        browsing.within = within;
         browsing.notes = browser::Notes::None;
         browsing
     }
@@ -5467,8 +5491,11 @@ impl App {
                         }
                         .into(),
                     );
-                    if let (Some((w, to)), PluginSlot::Fx(from)) = (part, slot) {
-                        let within = Some(w);
+                    let part = match browsing.nth {
+                        Some(nth) => Some((within, nth)),
+                        None => part.map(|(w, to)| (Some(w), to)),
+                    };
+                    if let (Some((within, to)), PluginSlot::Fx(from)) = (part, slot) {
                         cmds.push(PluginCommand::PlaceFx { track, from, within, to }.into());
                     }
                     out.push(Intent::Command(cmds));
@@ -6063,6 +6090,8 @@ impl App {
                     looper: self.looper.open,
                     looper_detached: self.looper.detached,
                     routing: self.routing,
+                    graph: self.graphing.open,
+                    graph_detached: self.graphing.detached,
                     locations: self.locations,
                     visualiser: self.visualising.open,
                     visualiser_detached: self.visualising.detached,
@@ -6379,6 +6408,7 @@ impl App {
         }
 
         intents.extend(self.routing_window(ui));
+        intents.extend(self.graph_window(ui, &marks));
         intents.extend(self.locations_window(ui));
         intents.extend(self.history.show(ui, &self.session));
         self.export_window(ui);
@@ -6560,6 +6590,8 @@ impl App {
                 "looper_detached": self.looper.detached,
                 "roll_detached": self.roll_detached,
                 "routing": self.routing,
+                "graph": self.graphing.open,
+                "graph_detached": self.graphing.detached,
                 "locations": self.locations,
                 "visualiser": self.visualising.open,
                 "visualiser_detached": self.visualising.detached,
