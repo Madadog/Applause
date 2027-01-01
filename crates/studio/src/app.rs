@@ -1206,7 +1206,7 @@ impl App {
             }
             if midi && !keys && self.session.midi_port().is_none() {
                 return Some(
-                    "record is armed on a MIDI track, but no MIDI input is open — see Audio Device…, or play with Keys in the toolbar",
+                    "no MIDI input is open for the armed track — see Audio Device…, or turn on Keys",
                 );
             }
             if audio && self.session.device().is_none() {
@@ -1233,7 +1233,7 @@ impl App {
         // an armed MIDI track with no port open is worth a warning before
         // anyone tries.
         if midi && !keys && self.session.midi_port().is_none() {
-            return Some("a MIDI track is armed but no MIDI input is open — see Audio Device…, or play with Keys in the toolbar");
+            return Some("no MIDI input is open for the armed track — see Audio Device…, or turn on Keys");
         }
         None
     }

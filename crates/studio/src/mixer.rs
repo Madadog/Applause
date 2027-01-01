@@ -1255,8 +1255,23 @@ impl Mixer<'_> {
         );
         let resp = resp.on_hover_text("Send this track to another as well");
         egui::Popup::menu(&resp).show(|ui| {
+            for (label, id) in [
+                ("New Reverb", "track.send-to-new-reverb"),
+                ("New Delay", "track.send-to-new-delay"),
+                ("New Bus", "track.send-to-new-bus"),
+            ] {
+                if ui.button(label).clicked() {
+                    out.extend(self.controls().selecting(t));
+                    out.push(Intent::act(id));
+                    ui.close();
+                }
+            }
+            ui.separator();
             let mut any = false;
-            for d in &self.doc.tracks {
+            // What sends are usually for, first.
+            let (buses, others): (Vec<_>, Vec<_>) =
+                self.doc.tracks.iter().partition(|d| d.kind == TrackKind::Bus);
+            for d in buses.into_iter().chain(others) {
                 let taken = t.sends.iter().any(|s| s.dest == d.id);
                 if d.id == t.id || taken {
                     continue;
@@ -1278,7 +1293,7 @@ impl Mixer<'_> {
                 }
             }
             if !any {
-                ui.label(egui::RichText::new("nothing left to send to").weak());
+                ui.label(egui::RichText::new("no other track to send to").weak());
             }
         });
         out

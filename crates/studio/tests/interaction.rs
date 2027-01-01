@@ -3818,7 +3818,7 @@ fn arming_record_with_nothing_to_capture_says_so_rather_than_recording_silence()
     h.run();
     assert_eq!(
         h.state().capture_warning(),
-        Some("record is armed on a MIDI track, but no MIDI input is open — see Audio Device…, or play with Keys in the toolbar")
+        Some("no MIDI input is open for the armed track — see Audio Device…, or turn on Keys")
     );
 
     // An armed audio track with no device is the ordinary case, and it points
@@ -3905,7 +3905,7 @@ fn an_armed_midi_track_with_no_keyboard_says_so_before_a_key_is_pressed() {
     h.run();
     assert_eq!(
         h.state().capture_warning(),
-        Some("a MIDI track is armed but no MIDI input is open — see Audio Device…, or play with Keys in the toolbar")
+        Some("no MIDI input is open for the armed track — see Audio Device…, or turn on Keys")
     );
 
     // An armed *audio* track is not a keyboard question, so it says nothing.
@@ -7052,7 +7052,7 @@ fn a_long_menu_is_shown_whole() {
     // behind it.
     use egui_kittest::kittest::Queryable;
     for (menu, last) in [
-        ("Track", "Remove Send…"),
+        ("Track", "Save Tracks for Other Songs…"),
         ("Transport", "MIDI Panic"),
         ("Notes", "Set Scale…"),
     ] {
@@ -8630,6 +8630,38 @@ fn the_trim_bar_drags_from_its_centre_and_the_chip_inverts_polarity() {
 
     click(&mut h, p);
     assert!(h.state().session.document().tracks[0].polarity);
+}
+
+#[test]
+fn a_shared_reverb_is_one_click_on_a_strip() {
+    use applause_studio::mixer;
+    let mut h = app(App::demo(Shape::demo()));
+    let (keys, gtr) = (track_id(&h, 0), track_id(&h, 1));
+    let before = h.state().session.document().clone();
+    h.state_mut().driver.edit.selection.select_track(gtr);
+    for label in ["New Reverb", "New Reverb", "New Delay", "New Bus"] {
+        let add = mixer_widget(&h, mixer::add_send_id(keys)).center();
+        click(&mut h, add);
+        h.run();
+        h.get_by_label(label).click();
+        h.run();
+    }
+    let doc = h.state().session.document().clone();
+    let made: Vec<_> = doc.tracks.iter().skip(before.tracks.len()).collect();
+    let names: Vec<_> = made.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Reverb", "Reverb 2", "Delay", "Bus"]);
+    let sends = &doc.track(keys).unwrap().sends;
+    assert_eq!(sends.iter().map(|s| s.dest).collect::<Vec<_>>(), made.iter().map(|t| t.id).collect::<Vec<_>>());
+    assert!(doc.track(gtr).unwrap().sends.is_empty(), "the strip it was done on, and no other");
+    // All of what it makes and none of what it is given.
+    let wet = |k: usize, mix: u32| made[k].fx[0].params.iter().find(|p| p.0 == mix).map(|p| p.1);
+    assert_eq!(wet(0, applause_session::effects::Reverb::MIX), Some(1.0));
+    assert_eq!(wet(2, applause_session::effects::Delay::MIX), Some(1.0));
+    assert!(made[3].fx.is_empty());
+    for _ in 0..4 {
+        h.state_mut().dispatch(vec![applause_studio::Intent::act("edit.undo")]);
+    }
+    assert_eq!(*h.state().session.document(), before, "a step each");
 }
 
 #[test]

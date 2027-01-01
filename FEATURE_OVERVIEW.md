@@ -484,10 +484,12 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   a level bar naming the destination (drag, one undo entry; double-click for
   0 dB; right-click for pre/post, unity, remove) and a **pre/post** chip, then
   a "+ send" row whose menu adds one (destinations that would loop are
-  greyed). The console gives every strip as many rows as the busiest needs,
+  greyed), or makes a **New Reverb**, **New Delay** or **New Bus** to send to: a bus
+  with the effect on it, all wet, and a send of −12 dB from every selected track
+  (also **[Menu]** Mixer ▸ Sends). The console gives every strip as many rows as the busiest needs,
   up to four, shedding them before chain rows when the panel is short; a
   strip with more says "+N more…" and opens the matrix. Also in the routing
-  matrix (click a cell to add or remove, drag for the level) and **[Menu]**
+  matrix (click a cell to add or remove, drag for the level) and **[Menu]** Mixer ▸ Sends:
   "Set Send Level…", "Remove Send", "Toggle Send Pre/Post-Fader".
 - Sidechain source on a compressor / gate — **[Menu]**.
 

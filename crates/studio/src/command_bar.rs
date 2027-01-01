@@ -532,6 +532,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("External Instrument", "Track"),
     ("Versions", "Track"),
     ("Reference", "Mixer"),
+    ("Sends", "Mixer"),
     ("Outputs", "Mixer"),
     ("Two Mixes", "Mixer"),
 ];
@@ -999,7 +1000,14 @@ pub const MENUS: &[Menu] = &[
                 "track.set-input-trim-selected",
                 "track.set-route",
             ]),
-            Group::of(&[Category::Routing]).but_not(&["scene."]),
+            // The sends are the mixer's.
+            Group::of(&[Category::Routing]).but_not(&[
+                "scene.",
+                "track.send-to-new-",
+                "track.set-send-level",
+                "track.toggle-send-pre",
+                "track.remove-send",
+            ]),
             // A track *as a track*, minus the desk-wide verbs `actions/mixer.rs`
             // also files under `Category::Track`.
             Group::of(&[Category::Track]).but_not(&[
@@ -1085,6 +1093,13 @@ pub const MENUS: &[Menu] = &[
                 "view.detach-mixer",
                 "view.detach-visualiser",
             ]),
+        ],
+    },
+    Menu {
+        label: "Sends",
+        groups: &[
+            Group::ids(&["track.send-to-new-"]),
+            Group::ids(&["track.set-send-level", "track.toggle-send-pre", "track.remove-send"]),
         ],
     },
     Menu {

@@ -7,10 +7,12 @@
 //! lead track (the one you touched last), and then applies to all of them.
 
 use applause_model::command::Category;
+use applause_model::document::Command;
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef};
 use applause_model::prefs::PrefsCommand;
 use applause_model::routing::{Route, RoutingCommand};
 use applause_model::track::{Colour, Shelf, Track, TrackCommand, TrackKind};
+use applause_session::effects::{Delay, Reverb};
 
 use super::*;
 use crate::ops::{groups, outs};
@@ -277,6 +279,18 @@ pub fn install(r: &mut Registry) {
                     _ => "master".into(),
                 }),
             }),
+        Action::new("track.send-to-new-reverb", "Send to a New Reverb", Category::Routing, |c| {
+            send_to_new(c, "Reverb", Some((BuiltinId::Reverb, Reverb::MIX)))
+        })
+        .when(has_track),
+        Action::new("track.send-to-new-delay", "Send to a New Delay", Category::Routing, |c| {
+            send_to_new(c, "Delay", Some((BuiltinId::Delay, Delay::MIX)))
+        })
+        .when(has_track),
+        Action::new("track.send-to-new-bus", "Send to a New Bus", Category::Routing, |c| {
+            send_to_new(c, "Bus", None)
+        })
+        .when(has_track),
         // **compound** — "destination, level". Two targets, so a scalar prompt
         // cannot express it; see the note in `super`.
         Action::new(
@@ -869,20 +883,47 @@ fn add(c: &mut Ctx, kind: TrackKind) -> Outcome {
     Outcome::selecting(vec![TrackCommand::Add { id, kind, name }.into()], selection)
 }
 
+/// `name`, or that and a number if a track has it.
+fn free_name(c: &Ctx, name: &str) -> String {
+    let taken = |name: &str| c.doc.tracks.iter().any(|t| t.name == name);
+    (1..)
+        .map(|n| match n {
+            1 => name.to_string(),
+            n => format!("{name} {n}"),
+        })
+        .find(|name| !taken(name))
+        .unwrap_or_default()
+}
+
+/// A bus that the selected tracks send to, with an effect on it that gives back
+/// only what it makes, since the tracks are heard without it already. They stay
+/// selected.
+fn send_to_new(c: &mut Ctx, name: &str, effect: Option<(BuiltinId, u32)>) -> Outcome {
+    let bus = c.ids.track();
+    let name = free_name(c, name);
+    let mut cmds: Vec<Command> = vec![
+        TrackCommand::Add { id: bus, kind: TrackKind::Bus, name: name.clone() }.into(),
+    ];
+    if let Some((plugin, mix)) = effect {
+        let slot = PluginSlot::Fx(0);
+        let (id, plugin) = (c.ids.processor(), PluginRef::Builtin(plugin));
+        cmds.push(PluginCommand::Insert { track: bus, slot, id, plugin }.into());
+        cmds.push(PluginCommand::SetParam { track: bus, slot, param: mix, value: 1.0 }.into());
+    }
+    // A reverb as loud as the track would be far too much of one.
+    let level_db = if effect.is_some() { -12.0 } else { 0.0 };
+    let send = |id| RoutingCommand::AddSend { id, dest: bus, level_db, pre: false }.into();
+    cmds.extend(tracks(c).into_iter().map(send));
+    Outcome::commands(cmds).saying(format!("Sent to {name}, a bus of its own"))
+}
+
 /// A MIDI track with the drum machine already on it, in one step. (A plain MIDI
 /// track gets this machine's default instrument, which only fills an empty
 /// slot, so it leaves this one alone.)
 /// A new track called `name`, or that and a number, with `plays` on it.
 fn add_playing(c: &mut Ctx, name: &str, plays: BuiltinId) -> Outcome {
     let id = c.ids.track();
-    let taken = |name: &str| c.doc.tracks.iter().any(|t| t.name == name);
-    let name = (1..)
-        .map(|n| match n {
-            1 => name.to_string(),
-            n => format!("{name} {n}"),
-        })
-        .find(|name| !taken(name))
-        .unwrap_or_default();
+    let name = free_name(c, name);
     let mut selection = Selection::new();
     selection.select_track(id);
     Outcome::selecting(
