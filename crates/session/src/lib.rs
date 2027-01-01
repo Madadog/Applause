@@ -43,6 +43,7 @@ pub mod audio;
 pub mod banks;
 pub mod catalogue;
 pub mod compile;
+pub mod ears;
 mod foretell;
 pub(crate) mod interchange;
 mod kept;

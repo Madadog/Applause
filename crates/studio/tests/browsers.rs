@@ -26,12 +26,13 @@ struct Rig {
 }
 
 fn wav(path: &Path, seconds: f32) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let n = (seconds * 48_000.0) as usize;
-    let data: Vec<u8> = (0..n)
-        .map(|i| ((i as f32 * 0.05).sin() * 16_000.0) as i16)
-        .flat_map(i16::to_le_bytes)
-        .collect();
+    wav_of(path, (0..n).map(|i| (i as f32 * 0.05).sin() * 0.5));
+}
+
+fn wav_of(path: &Path, sound: impl Iterator<Item = f32>) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let data: Vec<u8> = sound.flat_map(|x| ((x * 32_000.0) as i16).to_le_bytes()).collect();
     let word = |n: usize| (n as u32).to_le_bytes();
     let mut b = b"RIFF".to_vec();
     b.extend(word(36 + data.len()));
@@ -608,4 +609,72 @@ fn many_starred_folders_take_three_lines_and_the_rest_are_a_click_away() {
     // The one that is open is not put away with the rest.
     let few = shown(&r);
     assert!(few.contains(&23) && few.len() < 20, "{few:?}");
+}
+
+#[test]
+fn sounds_can_be_in_order_of_tempo_of_key_and_of_how_like_one_they_are() {
+    use applause_model::prefs::{PrefsCommand, Scale, ScaleKind};
+    use applause_studio::shelves::Sort;
+    use std::f32::consts::TAU;
+
+    let mut r = Rig::new(Tab::Samples);
+    let folder = r.at("samples");
+    let write = |name: &str, seconds: f32, sound: &dyn Fn(f32, f32) -> f32| {
+        let (mut seed, rate) = (1u32, 48_000.0);
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / 8_388_608.0 - 1.0
+        };
+        let x = (0..(seconds * rate) as usize).map(|i| sound(i as f32 / rate, noise()));
+        wav_of(&folder.join(name), x);
+    };
+    let kick = |low: f32| move |t: f32, _: f32| (TAU * (low * t - 3.0 * (-t * 40.0).exp())).sin() * (-t * 12.0).exp();
+    let hat = |fast: f32| move |t: f32, n: f32| n * (-t * fast).exp() * 0.5;
+    let tone = |hz: f32| move |t: f32, _: f32| (TAU * hz * t).sin() * 0.4;
+    std::fs::remove_dir_all(r.at("samples")).unwrap();
+    write("Boom.wav", 0.4, &kick(50.0));
+    write("Deep/Thud.wav", 0.5, &kick(56.0));
+    write("Tick.wav", 0.1, &hat(60.0));
+    write("Deep/Tsss.wav", 0.12, &hat(45.0));
+    write("Keys Em 120bpm.wav", 2.0, &tone(164.81));
+    write("Bass F#m 90bpm.wav", 60.0 / 90.0 * 4.0, &tone(92.5));
+    write("Lead Ebm 140bpm.wav", 60.0 / 140.0 * 8.0, &tone(311.1));
+    r.h.state_mut().sidebar.refresh();
+    r.until("listed again", |r| r.h.state().sidebar.shelves.shown().len() == 6);
+
+    r.h.state_mut().settings.browsers.samples.sort = Sort::Tempo;
+    r.until("heard", |r| !r.h.state().sidebar.shelves.is_busy());
+    r.h.run_steps(3);
+    let shown = |r: &Rig| r.h.state().sidebar.shelves.shown();
+    let loops = ["Bass F#m 90bpm", "Keys Em 120bpm", "Lead Ebm 140bpm"];
+    assert_eq!(shown(&r)[1..4], loops, "{:?}", shown(&r));
+
+    // E minor is the song's, F# minor is two notes from it, and E flat minor five.
+    r.h.state_mut().settings.browsers.samples.sort = Sort::Key;
+    let scale = Some(Scale { root: 7, kind: ScaleKind::Major });
+    r.h.state_mut().dispatch(vec![applause_studio::Intent::Prefs(PrefsCommand::SetScale { scale })]);
+    r.h.run_steps(3);
+    let keyed: Vec<String> = shown(&r).into_iter().filter(|n| n.contains("bpm")).collect();
+    assert_eq!(keyed, [loops[1], loops[0], loops[2]]);
+
+    // More like a kick: itself, the other kick though that is further down, then the rest.
+    let at = r.row("Boom.wav");
+    r.h.hover_at(at);
+    r.h.step();
+    for pressed in [true, false] {
+        r.h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        r.h.step();
+    }
+    r.h.run_steps(3);
+    r.h.get_by_label("More Like This").click();
+    r.until("alike", |r| shown(r).len() == 7 && !r.h.state().sidebar.shelves.is_busy());
+    r.h.run_steps(3);
+    assert_eq!(shown(&r)[..2], ["Boom", "Thud"], "{:?}", shown(&r));
+    r.h.get_by_label("Like Boom  ×").click();
+    r.until("as it was", |r| shown(r).len() == 6);
 }

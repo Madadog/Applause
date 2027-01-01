@@ -40,6 +40,7 @@ pub mod effects;
 pub mod external;
 pub mod fft;
 pub mod fm;
+pub mod likeness;
 pub mod line_up;
 pub mod follow;
 pub mod keys;

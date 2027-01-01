@@ -4753,6 +4753,22 @@ an audio strip's **in** button, the Audio Device dialog.
   the starred ones), `..`, and Refresh. Each tab's folder, order and view are kept
   on this machine. Folders are read in the background, up to 20,000 files; nothing
   is read until a tab is first opened.
+- **Finding a sound by how it sounds** — **[GUI]** on the Samples tab, in SoundFonts as well.
+  The button that says what the list is in order of has **Tempo** (slowest first) and **Key**
+  too, and the rows then say `98 bpm`, `Am` or, of a hit with a note, `F#1`. By key, what is in
+  the song's own key (the scale chosen in the piano roll) comes first, then what has one note
+  that is not in it, and so on; with no scale chosen it goes from C up. What has no tempo or no
+  key comes last. Pointing at a sound says both under its picture, whatever the order.
+  - **More Like This**, from a right click on a sound, lists everything below the folder with
+    what sounds most like it first: the other kicks for a kick, the other shakers for a
+    shaker, whatever they are called. The blue label above the list says what it is like; a
+    click on that brings the list back. The search goes on working within it.
+  - A tempo is found as for the loops below. A key is the one in the name (`Am`, `F#min`,
+    `Bb major`), or else what is heard; drums and noise have none.
+  - Sounds are listened to in the background, up to their first minute, only once an order
+    needs it: some hundreds of hits or some dozens of loops a second. The list says how many
+    are left, and puts itself in order as it goes. What was heard is remembered on this
+    machine (`~/.cache/applause/heard`) until the file changes.
 - Starred folders — **[GUI]** under the search on the Projects, Samples, MIDI and
   Files tabs, one click away, the one that is open lit up (and a click on that goes
   back to where the tab starts). A folder is starred by the star at the end of its
@@ -5334,6 +5350,9 @@ start again, with what was autosaved.
   in front only once since it was opened; after a click back into it they are taken. Over a
   window that was popped out they are not taken on Wayland. Except on Wayland the system
   does not say where they are until they are let go, so no track lights up before.
+- Tempo, key and likeness of samples were checked on the sounds of this program's own drum
+  kits (147 of 156 had the same drum of another kit as their nearest) and synths, and on no
+  sample pack. The key of a whole song that goes through several is the one it is in most.
 - Sample loops were found out with made-up ones only. One that is played in the browser
   keeps the tempo it was begun at when the song's is changed, until it is clicked again.
 - The sampler reads whole recordings into memory: there is no playing from the

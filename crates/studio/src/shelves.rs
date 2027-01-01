@@ -17,14 +17,19 @@
 //! A search is of everything below the folder, whether or not the list is. A
 //! SoundFont is gone into like a folder ([`crate::banks`]), and then a search is
 //! of what is in it.
+//!
+//! Sounds can also be in order of what they sound like: their tempo, their key, or how near
+//! they are to one of them. [`Ears`] finds that out, only once somebody wants to know.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use applause_model::prefs::Scale;
 use applause_model::TrackId;
+use applause_session::ears::{self, Ears, Heard, Tuned};
 use applause_session::library::{Item, Library, Listing, Part, Request, Shelf};
 use applause_session::stars::Stars;
-use applause_session::thumbs::{self, Picture, Thumbs};
+use applause_session::thumbs::{self, Picture, Thumbs, Which};
 use applause_session::{Preview, Previewing, Sound, Stage, Start, Through};
 use egui::{Id, RichText, Ui};
 use serde::{Deserialize, Serialize};
@@ -49,16 +54,27 @@ pub enum Sort {
     Date,
     /// Shortest first.
     Length,
+    /// Of sounds: slowest first.
+    Tempo,
+    /// Of sounds: those in the song's key first, and then by how many of their notes are not.
+    Key,
 }
 
 impl Sort {
-    pub const ALL: [Sort; 3] = [Sort::Name, Sort::Date, Sort::Length];
+    pub const ALL: [Sort; 5] = [Sort::Name, Sort::Date, Sort::Length, Sort::Tempo, Sort::Key];
+
+    /// Whether it is by what was heard, which only goes for sounds.
+    pub fn is_heard(self) -> bool {
+        matches!(self, Sort::Tempo | Sort::Key)
+    }
 
     pub fn name(self) -> &'static str {
         match self {
             Sort::Name => "Name",
             Sort::Date => "Date",
             Sort::Length => "Length",
+            Sort::Tempo => "Tempo",
+            Sort::Key => "Key",
         }
     }
 }
@@ -188,10 +204,18 @@ pub struct Live<'a> {
     pub now: Option<&'a Previewing>,
     /// The selected track.
     pub track: Option<TrackId>,
+    /// The song's key, if it was told one.
+    pub scale: Option<Scale>,
 }
 
+/// The menu of a sound.
+const ALIKE: &[&str] = &["More Like This"];
+/// How often a list is put in order anew while its sounds are being listened to, in seconds:
+/// seldom enough to click on something.
+const SETTLES: f64 = 1.5;
+
 /// The order a listing is shown in: which listing, the search, and the sort.
-type Ordering = (u64, String, Sort, bool, banks::Only);
+type Ordering = (u64, String, Sort, bool, banks::Only, Option<Scale>, Option<Which>, u64);
 
 /// The shelves' own state. What outlives the window is [`Remembered`].
 #[derive(Default)]
@@ -214,6 +238,14 @@ pub struct Shelves {
     pub all_stars: bool,
     /// Which of what is in a SoundFont is listed, there as well.
     pub only: banks::Only,
+    /// What the sounds are like.
+    pub ears: Ears,
+    /// The sound that the list is in order of being like, and its name.
+    alike: Option<(Which, String)>,
+    /// How much was heard when the list was last put in order, and when that was.
+    settled: (u64, f64),
+    /// The listing that was last given to be listened to, and the sound to be like.
+    listened: Option<(u64, Option<Which>)>,
 }
 
 impl Shelves {
@@ -225,7 +257,16 @@ impl Shelves {
 
     /// Whether a folder is still being read.
     pub fn is_busy(&self) -> bool {
-        self.library.is_busy()
+        self.library.is_busy() || self.ears.waiting() > 0
+    }
+
+    /// Show everything below where the sounds are, in order of how like `which` it is.
+    pub fn show_like(&mut self, which: Which, name: String) {
+        self.alike = Some((which, name));
+        self.settled = (0, f64::NEG_INFINITY);
+        self.gallery.at = None;
+        self.marked = None;
+        self.gallery.top();
     }
 
     /// The names being shown, in order. For a test.
@@ -251,6 +292,9 @@ impl Shelves {
     ) {
         self.starred(ui, shelf, search, &mut live);
         self.header(ui, shelf, search, &mut live, out);
+        if shelf != Shelf::Samples {
+            self.alike = None;
+        }
         let place = live.remembered.place(shelf).clone();
         let words = crate::sidebar::words(search);
         let at_home = place.dir.is_none();
@@ -258,7 +302,8 @@ impl Shelves {
         let is_bank = applause_session::banks::is_bank(&dir);
         let request = Request {
             shelf,
-            deep: !is_bank && (!words.is_empty() || self.deep(shelf, &place, &live)),
+            deep: !is_bank
+                && (!words.is_empty() || self.alike.is_some() || self.deep(shelf, &place, &live)),
             also: match shelf {
                 Shelf::Projects if at_home => live.recent.to_vec(),
                 _ => Vec::new(),
@@ -283,10 +328,17 @@ impl Shelves {
             self.listing = Some(listing);
             self.serial += 1;
         }
-        self.arrange(search, &words, &place);
+        self.listen(ui, shelf, &place);
+        self.arrange(search, &words, &place, live.scale);
 
         let count = self.order.len();
         let busy = self.library.is_busy();
+        let hears = shelf == Shelf::Samples && (place.sort.is_heard() || self.alike.is_some());
+        if hears && self.ears.waiting() > 1 {
+            let text = format!("listening to {} more", self.ears.waiting());
+            ui.label(RichText::new(text).small().color(theme::text_dim()))
+                .on_hover_text("Each is listened to once. What it is like is then remembered on this machine");
+        }
         let capped = self.listing.as_ref().is_some_and(|l| l.capped);
         if capped {
             let most = applause_session::library::MOST;
@@ -298,6 +350,7 @@ impl Shelves {
         let wrong = self.listing.as_ref().and_then(|l| l.wrong.as_deref());
         let empty = match (busy, words.is_empty(), shelf) {
             (true, ..) => "looking…",
+            _ if self.alike.is_some() && self.ears.waiting() > 0 => "listening…",
             _ if wrong.is_some() => wrong.unwrap_or_default(),
             _ if gone => "this folder is not there now: its disk may not be plugged in",
             (_, false, _) => "nothing matches",
@@ -312,17 +365,31 @@ impl Shelves {
         // Read once: a list is dated by one clock.
         let clock = SystemTime::now();
         let starred = &live.remembered.starred;
+        let pointed = self.gallery.pointed();
+        let ears = &mut self.ears;
         let mut cell = |i: usize| {
             let it = &items[order[i]];
-            Cell {
+            let mut cell = Cell {
                 star: it.folder.then(|| starred.contains(&it.which.path)),
                 ..describe(it, shelf, place.sort, clock, thumbs)
+            };
+            if shelf == Shelf::Samples && sounds(it) {
+                // Resting on one is enough to want to know.
+                let heard = match pointed == Some(cell.id) {
+                    true => ears.get(&it.which),
+                    false => ears.known(&it.which).cloned(),
+                };
+                if let Some(heard) = heard {
+                    tell(&mut cell, &heard, place.sort);
+                }
             }
+            cell
         };
         let verbs = |i: usize| {
             let it = &items[order[i]];
             match it.folder {
                 true => banks::verbs(&it.which.path, starred.contains(&it.which.path)),
+                false if shelf == Shelf::Samples && sounds(it) => ALIKE,
                 false => &[],
             }
         };
@@ -340,9 +407,13 @@ impl Shelves {
             .at
             .and_then(|i| self.order.get(i))
             .map(|&i| items[i].which.path.clone());
-        let mut go = None;
+        let (mut go, mut alike) = (None, None);
         for a in asked {
             match a {
+                Asked::Verb(i, _) if !items[self.order[i]].folder => {
+                    let it = &items[self.order[i]];
+                    alike = Some((it.which.clone(), it.name.clone()));
+                }
                 Asked::Verb(i, 1) => {
                     let bank = items[self.order[i]].which.path.clone();
                     out.push(Intent::Unpack(bank));
@@ -368,8 +439,34 @@ impl Shelves {
                 Asked::Stop => out.push(Intent::Preview(None)),
             }
         }
+        if let Some((which, name)) = alike {
+            search.clear();
+            self.show_like(which, name);
+        }
         if let Some(dir) = go {
             self.go(shelf, dir, search, live.remembered, &live.home.0);
+        }
+    }
+
+    /// Have the sounds listened to, if the list is in order of anything that takes it.
+    fn listen(&mut self, ui: &Ui, shelf: Shelf, place: &Place) {
+        self.ears.poll();
+        if shelf != Shelf::Samples {
+            return;
+        }
+        let wanted = place.sort.is_heard() || self.alike.is_some();
+        let asked = wanted.then(|| (self.serial, self.alike.as_ref().map(|(which, _)| which.clone())));
+        if self.listened != asked {
+            self.listened = asked;
+            let items = self.listing.as_ref().filter(|_| wanted).map_or(&[][..], |l| &l.items);
+            let first = self.alike.iter().map(|(which, _)| which.clone());
+            let all = items.iter().filter(|it| sounds(it)).map(|it| it.which.clone());
+            self.ears.ask(first.chain(all));
+        }
+        let now = ui.input(|i| i.time);
+        let edition = self.ears.edition();
+        if wanted && self.settled.0 != edition && (self.ears.waiting() == 0 || now - self.settled.1 > SETTLES) {
+            self.settled = (edition, now);
         }
     }
 
@@ -396,6 +493,7 @@ impl Shelves {
         home: &Path,
     ) {
         search.clear();
+        self.alike = None;
         remembered.place_mut(shelf).dir = (dir != home).then_some(dir);
     }
 
@@ -481,17 +579,50 @@ impl Shelves {
         if let Some(dir) = to {
             self.go(shelf, dir, search, live.remembered, &home);
         }
+        if let Some((which, name)) = &self.alike {
+            let text = RichText::new(format!("Like {}  ×", theme::elide(name, 24))).small();
+            let back = ui
+                .selectable_label(true, text)
+                .on_hover_text(format!(
+                    "The sounds below this folder, those most like {} first. Click for the list as it was",
+                    which.path.display()
+                ));
+            if back.clicked() {
+                self.alike = None;
+            }
+        }
         ui.horizontal(|ui| {
+            let alike = self.alike.is_some();
             let place = live.remembered.place_mut(shelf);
             let small = |s: &str| RichText::new(s).small();
+            let by = match alike {
+                true => "By likeness".into(),
+                false => format!("By {}", place.sort.name().to_lowercase()),
+            };
             ui.menu_button(
-                small(&format!("By {}", place.sort.name().to_lowercase())),
+                small(&by),
                 |ui| {
                     for sort in Sort::ALL {
-                        if ui
-                            .selectable_label(place.sort == sort, sort.name())
-                            .clicked()
-                        {
+                        if sort.is_heard() && shelf != Shelf::Samples {
+                            continue;
+                        }
+                        let is = place.sort == sort && !alike;
+                        let hint = match (sort, live.scale) {
+                            (Sort::Tempo, _) => "Slowest first. What has none comes last".into(),
+                            (Sort::Key, Some(s)) => format!(
+                                "Those in {}, the song's key, first, then by how many of their notes are not",
+                                s.name()
+                            ),
+                            (Sort::Key, None) => "From C up. With a scale chosen in the piano roll, \
+                                                  what is in it comes first".into(),
+                            _ => String::new(),
+                        };
+                        let mut row = ui.selectable_label(is, sort.name());
+                        if !hint.is_empty() {
+                            row = row.on_hover_text(hint);
+                        }
+                        if row.clicked() {
+                            self.alike = None;
                             place.sort = sort;
                             ui.close();
                         }
@@ -525,22 +656,56 @@ impl Shelves {
     }
 
     /// Put the listing in the order it is to be shown in, if it is not.
-    fn arrange(&mut self, search: &str, words: &[String], place: &Place) {
+    fn arrange(&mut self, search: &str, words: &[String], place: &Place, scale: Option<Scale>) {
         let (sort, reversed) = (place.sort, place.reversed);
-        let ordering = (self.serial, search.to_owned(), sort, reversed, self.only);
+        let alike = self.alike.as_ref().map(|(which, _)| which.clone());
+        let heard = match sort.is_heard() || alike.is_some() {
+            true => self.settled.0,
+            false => 0,
+        };
+        let only = self.only;
+        let ordering = (self.serial, search.to_owned(), sort, reversed, only, scale, alike, heard);
         if self.ordered.as_ref() == Some(&ordering) {
             return;
         }
         self.ordered = Some(ordering);
+        let like = self.alike.as_ref().map(|(which, _)| {
+            let of = |w: &Which| self.ears.known(w)?.like.as_ref();
+            (of(which), which)
+        });
         let items = self.listing.as_ref().map_or(&[][..], |l| &l.items);
+        let far = |it: &Item| -> Option<f32> {
+            let Some((like, which)) = &like else { return Some(0.0) };
+            match it.which == **which {
+                // Itself first of all.
+                true => Some(-1.0),
+                false => Some((*like)?.from(self.ears.known(&it.which)?.like.as_ref()?)),
+            }
+        };
+        let heard = |it: &Item| self.ears.known(&it.which);
+        // What has none comes last, whichever way round the rest is.
+        let by_heard = |it: &Item| -> (bool, u32, f64) {
+            match place.sort {
+                Sort::Tempo => match heard(it).and_then(|h| h.tempo) {
+                    Some(bpm) => (false, 0, bpm),
+                    None => (true, 0, 0.0),
+                },
+                Sort::Key => match heard(it).and_then(|h| h.tuned) {
+                    Some(t) => (false, scale.map_or(0, |s| t.outside(s)), in_order(t)),
+                    None => (true, 0, 0.0),
+                },
+                _ => (false, 0, 0.0),
+            }
+        };
         // Worked out once each rather than once a comparison.
-        let mut keyed: Vec<(String, usize)> = items
+        let mut keyed: Vec<(String, usize, f32, (bool, u32, f64))> = items
             .iter()
             .enumerate()
             .filter(|(_, it)| words.is_empty() || rank(it) != Rank::Folder)
             .filter(|(_, it)| self.only.takes(it.part))
-            .map(|(i, it)| (it.name.to_lowercase(), i))
-            .filter(|(name, i)| {
+            .filter(|(_, it)| like.is_none() || sounds(it))
+            .filter_map(|(i, it)| Some((it.name.to_lowercase(), i, far(it)?, by_heard(it))))
+            .filter(|(name, i, ..)| {
                 words.is_empty() || {
                     let place = items[*i].below.to_lowercase();
                     let Item { which, part, .. } = &items[*i];
@@ -552,10 +717,17 @@ impl Shelves {
                 }
             })
             .collect();
-        keyed.sort_by(|(a, i), (b, j)| {
+        keyed.sort_by(|(a, i, far, heard), (b, j, further, other)| {
             let (x, y) = (&items[*i], &items[*j]);
             let by_name = a.cmp(b).then_with(|| x.which.path.cmp(&y.which.path));
+            if like.is_some() {
+                return far.total_cmp(further).then(by_name);
+            }
             let within = match place.sort {
+                Sort::Tempo | Sort::Key => {
+                    let (x, y) = (heard, other);
+                    x.1.cmp(&y.1).then(x.2.total_cmp(&y.2)).then(by_name)
+                }
                 Sort::Name => by_name,
                 Sort::Date => y.which.modified.cmp(&x.which.modified).then(by_name),
                 Sort::Length => {
@@ -564,12 +736,12 @@ impl Shelves {
                 }
             };
             // Folders first, whichever way round the rest is.
-            rank(x).cmp(&rank(y)).then(match place.reversed {
+            rank(x).cmp(&rank(y)).then(heard.0.cmp(&other.0)).then(match place.reversed {
                 true => within.reverse(),
                 false => within,
             })
         });
-        self.order = keyed.into_iter().map(|(_, i)| i).collect();
+        self.order = keyed.into_iter().map(|(_, i, ..)| i).collect();
         let marked = self.marked.as_ref();
         self.gallery.at = marked.and_then(|m| {
             let mut shown = self.order.iter();
@@ -594,6 +766,36 @@ fn rank(it: &Item) -> Rank {
         _ if applause_session::banks::is_bank(&it.which.path) => Rank::Bank,
         _ => Rank::Folder,
     }
+}
+
+/// Whether it is something to listen to: a recording, in a file or in a SoundFont.
+fn sounds(it: &Item) -> bool {
+    !it.folder && !matches!(it.part, Some(Part::Instrument(_)))
+}
+
+/// Where a note or a key comes among the others: by its root from C, the keys before the notes.
+fn in_order(t: Tuned) -> f64 {
+    let kind = match t {
+        Tuned::Key(k) => f64::from(u8::from(k.minor)) * 0.1,
+        Tuned::Note(note) => 0.2 + f64::from(note) / 1000.0,
+    };
+    f64::from(t.root()) + kind
+}
+
+/// Put what was heard on a cell: beside its name what the list is in order of, and the rest
+/// under its picture.
+fn tell(cell: &mut Cell, heard: &Heard, sort: Sort) {
+    match sort {
+        Sort::Tempo => cell.note = heard.tempo.map_or_else(String::new, |t| format!("{} bpm", ears::round(t))),
+        Sort::Key => cell.note = heard.tuned.map_or_else(String::new, Tuned::short),
+        _ => {}
+    }
+    let facts = heard.facts();
+    cell.more = match (facts.is_empty(), cell.more.is_empty()) {
+        (true, _) => return,
+        (_, true) => facts,
+        _ => format!("{facts}, {}", cell.more),
+    };
 }
 
 /// The button that changes between rows and tiles.

@@ -4124,6 +4124,8 @@ impl App {
         self.snippets = Some(crate::presets::root().with_file_name("snippets"));
         let loops = crate::presets::root().with_file_name("loops");
         self.sidebar.loops.mine.keep_in(loops);
+        let heard = applause_session::sources::cache_dir().join("heard");
+        self.sidebar.shelves.ears.keep_in(heard);
 
         let file = crate::settings::path();
         let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -6543,6 +6545,7 @@ impl App {
             };
             let now = self.session.previewing();
             let track = self.driver.edit.selection.track();
+            let scale = self.session.prefs().scale;
             let volume = self.settings.browsers.volume_db;
             let before = self.settings.browsers.clone();
             let width = self.settings.window.browser_width;
@@ -6563,6 +6566,7 @@ impl App {
                             recent: &recent,
                             now: now.as_ref(),
                             track,
+                            scale,
                         },
                     )
                 });

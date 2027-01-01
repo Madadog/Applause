@@ -1916,7 +1916,19 @@ fn the_browsers_as_a_list_with_one_playing_and_as_tiles() {
     let row = h.get_by_label("Browse Loop.wav").rect();
     h.hover_at(row.center());
     h.run_steps(2);
+    // It is listened to now that the pointer is on it.
+    listed(&mut h, "Browse Loop.wav");
+    h.run_steps(2);
     snapshot(&mut h, "browser-list");
+
+    let loop_ = applause_session::thumbs::Which::of(&at("Samples/Loop.wav"));
+    h.state_mut().settings.browsers.samples.sort = applause_studio::shelves::Sort::Key;
+    h.state_mut().sidebar.shelves.show_like(loop_, "Loop".into());
+    h.run_steps(2);
+    listed(&mut h, "Browse Hit.wav");
+    h.run_steps(2);
+    snapshot(&mut h, "browser-alike");
+    h.state_mut().settings.browsers.samples.sort = Default::default();
 
     h.state_mut().session.stop_preview();
     h.state_mut().session.close_device();

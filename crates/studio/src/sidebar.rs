@@ -384,6 +384,8 @@ pub struct Live<'a> {
     pub now: Option<&'a Previewing>,
     /// The selected track.
     pub track: Option<TrackId>,
+    /// The song's key.
+    pub scale: Option<applause_model::prefs::Scale>,
 }
 
 impl Sidebar {
@@ -521,6 +523,7 @@ impl Sidebar {
                     recent: live.recent,
                     now: live.now,
                     track: live.track,
+                    scale: live.scale,
                 },
                 &mut out,
             ),

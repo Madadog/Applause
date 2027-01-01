@@ -195,6 +195,8 @@ pub struct Gallery {
     hushed: Option<Id>,
     /// Bring the marked one into view.
     reveal: bool,
+    /// Go to the top, whatever is marked.
+    to_top: bool,
 }
 
 impl Gallery {
@@ -204,6 +206,11 @@ impl Gallery {
             keys: self.keys,
             ..Self::default()
         };
+    }
+
+    /// Go to the top of the list.
+    pub fn top(&mut self) {
+        self.to_top = true;
     }
 
     /// What the pointer was resting on in the last frame.
@@ -299,6 +306,9 @@ impl Gallery {
                     cell,
                     &mut out,
                 );
+                if std::mem::take(&mut self.to_top) {
+                    ui.scroll_to_rect(Rect::from_min_size(origin, size), Some(egui::Align::TOP));
+                }
                 if std::mem::take(&mut self.reveal) {
                     if let Some(i) = self.at {
                         ui.scroll_to_rect(place(i), None);
