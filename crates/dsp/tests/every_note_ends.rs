@@ -154,7 +154,8 @@ impl Instrument {
             | BuiltinId::Glitch
             | BuiltinId::VocalTune
             | BuiltinId::Split
-            | BuiltinId::Vocoder => unreachable!("{id:?} is not an instrument"),
+            | BuiltinId::Vocoder
+            | BuiltinId::External => unreachable!("{id:?} makes no notes of its own"),
         }
     }
 
@@ -243,7 +244,8 @@ impl Instrument {
             | BuiltinId::Glitch
             | BuiltinId::VocalTune
             | BuiltinId::Split
-            | BuiltinId::Vocoder => unreachable!("{id:?} is not an instrument"),
+            | BuiltinId::Vocoder
+            | BuiltinId::External => unreachable!("{id:?} makes no notes of its own"),
         }
         out
     }
