@@ -96,7 +96,7 @@ impl Dice {
     }
 }
 
-const LANES: [AutomationTarget; 8] = [
+const LANES: [AutomationTarget; 9] = [
     AutomationTarget::TrackGain,
     AutomationTarget::TrackPan,
     AutomationTarget::TrackMute,
@@ -105,6 +105,7 @@ const LANES: [AutomationTarget; 8] = [
     AutomationTarget::Aftertouch,
     AutomationTarget::TrackWidth,
     AutomationTarget::TrackShelf { shelf: applause_model::track::Shelf::High },
+    AutomationTarget::ShelfFrequency { shelf: applause_model::track::Shelf::High },
 ];
 
 /// An edit of any kind that has to do with what is compiled, of one of four

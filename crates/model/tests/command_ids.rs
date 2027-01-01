@@ -45,6 +45,7 @@ fn track_ids() {
         "track.set-pan",
         "track.set-width",
         "track.set-shelf",
+        "track.set-shelf-frequency",
         "track.set-mute",
         "track.set-solo",
         "track.set-solo-isolate",

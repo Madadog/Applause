@@ -79,7 +79,7 @@ impl Serialize for Master {
             gain_db: f32,
             pan: f32,
             mute: bool,
-            #[serde(skip_serializing_if = "Shelves::is_flat")]
+            #[serde(skip_serializing_if = "Shelves::is_untouched")]
             shelves: Shelves,
             pan_law: PanLaw,
             solo_mode: SoloMode,
@@ -146,6 +146,7 @@ pub(crate) fn refuses(cmd: &Command) -> Option<&'static str> {
             AutomationTarget::TrackGain
                 | AutomationTarget::TrackPan
                 | AutomationTarget::TrackShelf { .. }
+                | AutomationTarget::ShelfFrequency { .. }
                 | AutomationTarget::TrackMute
         )
     };
@@ -171,6 +172,7 @@ pub(crate) fn refuses(cmd: &Command) -> Option<&'static str> {
         Command::Track(TrackCommand::SetGain { .. })
         | Command::Track(TrackCommand::SetPan { .. })
         | Command::Track(TrackCommand::SetShelf { .. })
+        | Command::Track(TrackCommand::SetShelfFrequency { .. })
         | Command::Track(TrackCommand::SetMute { .. }) => None,
         Command::Track(c) => c.names(MASTER).then_some(TRACK),
         Command::Routing(c) => c.names(MASTER).then_some(TRACK),

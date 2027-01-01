@@ -20,7 +20,8 @@ use applause_model::automation::AutomationTarget;
 use applause_model::document::{Command, Document};
 use applause_model::ids::TrackId;
 use applause_model::routing::RoutingCommand;
-use applause_model::track::{Shelf, Track, TrackCommand, SHELF_DB, WIDTH_MAX};
+use applause_model::track::{Shelf, Shelves, Track, TrackCommand, SHELF_DB, WIDTH_MAX};
+use applause_session::shelf_response as response;
 
 use crate::clicks::Twice as _;
 use crate::intent::{self, Intent};
@@ -35,10 +36,6 @@ const FINE: f32 = 0.1;
 /// much of it that is.
 pub const PANNER_H: f32 = 16.0;
 const WIDTH_H: f32 = 6.0;
-
-/// How many decibels a shelf goes for a point of the pointer: further than its
-/// own bar is long, which is too short to be exact on.
-const SHELF_PULL: f32 = 0.25;
 
 /// How much of a metered fader its scale takes, and how wide the whole of it
 /// has to be to have one.
@@ -302,71 +299,158 @@ impl Controls<'_> {
         out
     }
 
-    /// One of the shelves at the end of a channel's chain: a bar from the
-    /// middle, right for up and left for down, as the trim's is.
-    pub fn shelf(&self, ui: &Ui, t: &Track, shelf: Shelf, rect: Rect, id: egui::Id) -> Vec<Intent> {
+    /// The shelves at the end of a channel's chain: the curve they make, and a
+    /// point for each to drag, sideways for its frequency and up and down for
+    /// its gain. All of the well is one or the other's, whichever is nearer.
+    pub fn shelves(
+        &self,
+        ui: &Ui,
+        t: &Track,
+        rect: Rect,
+        id: impl Fn(Shelf) -> egui::Id,
+    ) -> Vec<Intent> {
         let mut out = Vec::new();
-        let target = AutomationTarget::TrackShelf { shelf };
-        let (called, short, says) = match shelf {
-            Shelf::Low => ("Low shelf", "low", "the lows, below about 150 Hz"),
-            Shelf::High => ("High shelf", "high", "the highs, above about 6 kHz"),
+        let plot = Curve(rect.shrink2(vec2(1.0, 2.0)));
+        let points = Shelf::BOTH.map(|shelf| {
+            let (db, db_driven) = reads(t, AutomationTarget::TrackShelf { shelf }, self.playhead);
+            let to = AutomationTarget::ShelfFrequency { shelf };
+            let (hz, hz_driven) = reads(t, to, self.playhead);
+            Point { shelf, db, hz, driven: db_driven || hz_driven }
+        });
+        let [low, high] = points.map(|p| (p.hz, p.db));
+        let (low_x, high_x) = (plot.x(low.0), plot.x(high.0));
+        let between = (low_x + high_x) * 0.5;
+        let (left, right) = (rect.with_max_x(between), rect.with_min_x(between));
+        let sides = match low_x <= high_x {
+            true => [left, right],
+            false => [right, left],
         };
-        let resp = ui.interact(rect, id, Sense::click_and_drag());
-        let (db, driven) = reads(t, target, self.playhead);
-        crate::a11y::slider(&resp, format!("{called} {}", t.name), f64::from(db));
-        let resp = resp
-            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
-            .on_hover_text(format!(
-                "{called} {db:+.1} dB: {says}, after the effects\n\
-                 Drag right for more and left for less; double-click for 0 dB"
-            ));
+        let held = [0, 1].map(|k| {
+            let point = points[k];
+            let id = id(point.shelf);
+            let resp = ui.interact(sides[k], id, Sense::click_and_drag());
+            out.extend(self.point(ui, t, &resp, id, point, plot));
+            resp.hovered() || resp.dragged()
+        });
+
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 2.0, theme::void());
-        let mid = rect.center().x;
-        let x = mid + db / SHELF_DB * rect.width() * 0.5;
-        p.rect_filled(
-            Rect::from_x_y_ranges(mid.min(x)..=mid.max(x), rect.y_range()),
-            0.0,
-            match driven {
-                true => theme::lane_curve().gamma_multiply(0.8),
-                false => theme::trim(),
-            },
-        );
-        let flat = db.abs() < 0.05;
-        if !flat {
-            p.vline(mid, rect.y_range(), Stroke::new(1.0, theme::grid_bar()));
+        for hz in [100.0, 1_000.0, 10_000.0] {
+            p.vline(plot.x(hz), rect.y_range(), Stroke::new(1.0, theme::grid()));
         }
-        // What it is while it does nothing, and then how much of it there is,
-        // on the half the fill is not.
-        let (at, align) = match db {
-            _ if flat => (rect.center(), egui::Align2::CENTER_CENTER),
-            db if db > 0.0 => (rect.left_center() + vec2(1.0, 0.0), egui::Align2::LEFT_CENTER),
-            _ => (rect.right_center() - vec2(1.0, 0.0), egui::Align2::RIGHT_CENTER),
+        let rest = plot.y(0.0);
+        p.hline(rect.x_range(), rest, Stroke::new(1.0, theme::grid_bar()));
+        let flat = low.1 == 0.0 && high.1 == 0.0;
+        let ink = match points.iter().any(|p| p.driven) {
+            true => theme::lane_curve(),
+            false if flat => theme::text_dim(),
+            false => theme::trim(),
         };
-        p.text(
-            at,
-            align,
-            match flat {
-                true => short.to_string(),
-                false => format!("{db:+.1}"),
-            },
-            egui::FontId::proportional(8.5),
-            match flat {
-                true => theme::text_dim(),
-                false => theme::text(),
-            },
-        );
+        let steps = plot.0.width().ceil().max(1.0) as usize;
+        let curve: Vec<Pos2> = (0..=steps)
+            .map(|i| {
+                let x = plot.0.min.x + plot.0.width() * i as f32 / steps as f32;
+                pos2(x, plot.y(response(plot.hz(x), low, high)))
+            })
+            .collect();
+        if !flat {
+            let mut fill = egui::Mesh::default();
+            for (i, at) in curve.iter().enumerate() {
+                fill.colored_vertex(*at, ink.gamma_multiply(0.35));
+                fill.colored_vertex(pos2(at.x, rest), ink.gamma_multiply(0.35));
+                if i > 0 {
+                    let n = 2 * i as u32;
+                    fill.add_triangle(n - 2, n - 1, n);
+                    fill.add_triangle(n - 1, n, n + 1);
+                }
+            }
+            p.add(fill);
+        }
+        p.add(egui::Shape::line(curve, Stroke::new(1.0, ink)));
+        for (point, held) in points.into_iter().zip(held) {
+            let ink = match (point.driven, held) {
+                (true, _) => theme::lane_curve(),
+                (false, false) if point.db == 0.0 => theme::text_dim(),
+                _ => theme::text(),
+            };
+            let at = pos2(plot.x(point.hz), plot.y(point.db));
+            p.circle_filled(at, if held { 3.0 } else { 2.5 }, ink);
+            if held {
+                // On the side of the line the point is not.
+                let (at, align) = match point.db > 0.0 {
+                    true => (rect.center_bottom(), egui::Align2::CENTER_BOTTOM),
+                    false => (rect.center_top(), egui::Align2::CENTER_TOP),
+                };
+                let says = format!("{} {:+.1}", hz_text(point.hz), point.db);
+                p.text(at, align, says, egui::FontId::proportional(8.5), theme::text());
+            }
+        }
+        out
+    }
 
-        out.extend(self.menu(&resp, t, target));
-        let set = |db: f32| TrackCommand::SetShelf { id: t.id, shelf, db };
+    /// What is done to one of the shelves' points, whose half of the well
+    /// `resp` is.
+    fn point(
+        &self,
+        ui: &Ui,
+        t: &Track,
+        resp: &Response,
+        id: egui::Id,
+        Point { shelf, db, hz, .. }: Point,
+        plot: Curve,
+    ) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let called = match shelf {
+            Shelf::Low => "Low shelf",
+            Shelf::High => "High shelf",
+        };
+        crate::a11y::slider(resp, format!("{called} {}", t.name), f64::from(db));
+        let resp = resp.clone().on_hover_cursor(egui::CursorIcon::Move).on_hover_text(format!(
+            "{called} {db:+.1} dB at {} Hz, after the effects\n\
+             Drag sideways for the frequency, up and down for the gain;\n\
+             double-click to put it back",
+            hz.round()
+        ));
+        out.extend(self.menu(&resp, t, AutomationTarget::TrackShelf { shelf }));
+
+        let gain = |db: f32| TrackCommand::SetShelf { id: t.id, shelf, db }.into();
+        let frequency = |hz: f32| TrackCommand::SetShelfFrequency { id: t.id, shelf, hz }.into();
         if resp.twice() {
-            out.push(Intent::Command(vec![set(0.0).into()]));
+            let rest = Shelves::default();
+            out.push(Intent::Command(vec![gain(0.0), frequency(rest.hz(shelf))]));
             intent::end_drag(ui, id);
             return out;
         }
-        out.extend(pull(ui, &resp, id, db, |from, _, by| {
-            let db = ((from + by * SHELF_PULL) * 10.0).round() / 10.0;
-            set(db.clamp(-SHELF_DB, SHELF_DB)).into()
+
+        // Either way is left alone until the pointer has clearly gone it: a
+        // hand going up is not asking for another frequency.
+        let id_from = id.with("from");
+        if resp.drag_started() {
+            let at = ui.input(|i| i.pointer.press_origin());
+            let at = at.or(resp.interact_pointer_pos()).unwrap_or_default();
+            ui.data_mut(|d| d.insert_temp(id_from, Taken { at, db, hz, ..Taken::default() }));
+        }
+        let mut from: Taken = ui.data(|d| d.get_temp(id_from)).unwrap_or_default();
+        if let (true, Some(at)) = (resp.dragged(), resp.interact_pointer_pos()) {
+            from.sideways |= (at.x - from.at.x).abs() >= 3.0;
+            from.upright |= (at.y - from.at.y).abs() >= 3.0;
+            ui.data_mut(|d| d.insert_temp(id_from, from));
+        }
+        out.extend(drags(ui, &resp, id, |pos| {
+            let by = pos - from.at;
+            let mut cmds = Vec::new();
+            if from.upright || !from.sideways {
+                let db = plot.db(plot.y(from.db) + by.y);
+                cmds.push(gain((db * 10.0).round() / 10.0));
+            }
+            if from.sideways {
+                let (lo, hi) = shelf.reach();
+                let hz = plot.hz(plot.x(from.hz) + by.x);
+                // In three figures.
+                let figure = 10f32.powf(hz.log10().floor() - 2.0);
+                cmds.push(frequency(((hz / figure).round() * figure).clamp(lo, hi)));
+            }
+            cmds
         }));
         out
     }
@@ -382,11 +466,17 @@ impl Controls<'_> {
         let mut out = Vec::new();
         resp.context_menu(|ui| {
             out.extend(self.rows(ui, t, target));
-            if target == AutomationTarget::TrackPan {
+            // What the same control moves the other way.
+            let other = match target {
+                AutomationTarget::TrackPan => Some(("Width", AutomationTarget::TrackWidth)),
+                AutomationTarget::TrackShelf { shelf } => {
+                    Some(("Frequency", AutomationTarget::ShelfFrequency { shelf }))
+                }
+                _ => None,
+            };
+            if let Some((called, target)) = other {
                 ui.separator();
-                ui.menu_button("Width", |ui| {
-                    out.extend(self.rows(ui, t, AutomationTarget::TrackWidth));
-                });
+                ui.menu_button(called, |ui| out.extend(self.rows(ui, t, target)));
             }
         });
         out
@@ -436,6 +526,20 @@ impl Controls<'_> {
                 "Reset to 0 dB",
                 TrackCommand::SetShelf { id: t.id, shelf, db: 0.0 }.into(),
             )),
+            AutomationTarget::ShelfFrequency { shelf } => Some(match shelf {
+                Shelf::Low => (
+                    "Set Low Shelf Frequency…",
+                    "track.set-low-shelf-frequency-selected",
+                    "Reset to 150 Hz",
+                    TrackCommand::SetShelfFrequency { id: t.id, shelf, hz: 150.0 }.into(),
+                ),
+                Shelf::High => (
+                    "Set High Shelf Frequency…",
+                    "track.set-high-shelf-frequency-selected",
+                    "Reset to 6 kHz",
+                    TrackCommand::SetShelfFrequency { id: t.id, shelf, hz: 6_000.0 }.into(),
+                ),
+            }),
             _ => None,
         };
         if let Some((set, verb, rest, at_rest)) = own {
@@ -495,12 +599,72 @@ impl Controls<'_> {
 #[derive(Clone, Copy, Default)]
 struct Behind(egui::Vec2);
 
+/// The plot the shelves are drawn on: 20 Hz to 20 kHz, and a little more than
+/// they go up and down.
+#[derive(Clone, Copy)]
+struct Curve(Rect);
+
+impl Curve {
+    const DB: f32 = SHELF_DB + 1.5;
+    /// Lowest, and how many times that the highest is.
+    const HZ: (f32, f32) = (20.0, 1_000.0);
+
+    fn x(self, hz: f32) -> f32 {
+        self.0.min.x + (hz / Self::HZ.0).log(Self::HZ.1) * self.0.width()
+    }
+
+    fn hz(self, x: f32) -> f32 {
+        Self::HZ.0 * Self::HZ.1.powf((x - self.0.min.x) / self.0.width())
+    }
+
+    /// Two that add up to more than there is room for stop at the edge.
+    fn y(self, db: f32) -> f32 {
+        let y = self.0.center().y - db / Self::DB * self.0.height() * 0.5;
+        y.clamp(self.0.min.y, self.0.max.y)
+    }
+
+    fn db(self, y: f32) -> f32 {
+        let db = (self.0.center().y - y) / (self.0.height() * 0.5) * Self::DB;
+        db.clamp(-SHELF_DB, SHELF_DB)
+    }
+}
+
+/// One of the shelves as it is where the transport is.
+#[derive(Clone, Copy)]
+struct Point {
+    shelf: Shelf,
+    db: f32,
+    hz: f32,
+    driven: bool,
+}
+
+/// Where a drag of a [`Point`] began, what it read then, and which ways it has
+/// gone since.
+#[derive(Clone, Copy, Default)]
+struct Taken {
+    at: Pos2,
+    db: f32,
+    hz: f32,
+    sideways: bool,
+    upright: bool,
+}
+
 /// [`intent::drag`], a tenth as fast while Shift is held.
 fn drag(
     ui: &Ui,
     resp: &Response,
     id: egui::Id,
     value: impl FnOnce(Pos2) -> Command,
+) -> Option<Intent> {
+    drags(ui, resp, id, |pos| vec![value(pos)])
+}
+
+/// [`drag`] for a control that moves two things at once.
+fn drags(
+    ui: &Ui,
+    resp: &Response,
+    id: egui::Id,
+    values: impl FnOnce(Pos2) -> Vec<Command>,
 ) -> Option<Intent> {
     let id_behind = id.with("behind");
     if resp.drag_started() {
@@ -513,7 +677,7 @@ fn drag(
         behind.0 += resp.drag_delta() * (1.0 - FINE);
         ui.data_mut(|d| d.insert_temp(id_behind, behind));
     }
-    intent::drag(ui, resp, id, |pos| value(pos - behind.0))
+    intent::gesture(ui, resp, id, |pos| values(pos - behind.0))
 }
 
 /// A fader: its track, the fill up to `db`, the unity line if asked for, and
@@ -680,6 +844,15 @@ fn pulled(rect: Rect, id: TrackId, (from, at, by): (f32, Pos2, f32)) -> Command 
         false => width.clamp(0.0, WIDTH_MAX),
     };
     TrackCommand::SetWidth { id, width }.into()
+}
+
+/// A frequency in few letters: 150, 1.2k, 12k.
+pub fn hz_text(hz: f32) -> String {
+    match hz.round() {
+        hz if hz < 1_000.0 => format!("{hz}"),
+        hz if hz < 9_950.0 => format!("{}k", (hz / 100.0).round() / 10.0),
+        hz => format!("{:.0}k", hz / 1_000.0),
+    }
 }
 
 /// A width as it is read: per cent of what came in.

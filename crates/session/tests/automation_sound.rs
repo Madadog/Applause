@@ -56,6 +56,10 @@ fn bounce(block: usize, target: AutomationTarget, points: &[(f64, f64, Interp)])
         len: MusicalTime::BEAT * 5,
         offset_samples: 0,
     });
+    if let AutomationTarget::ShelfFrequency { shelf } = target {
+        // With no gain there is nothing to hear of where it is.
+        s.edit(TrackCommand::SetShelf { id: TRACK, shelf, db: 9.0 });
+    }
     s.edit(AutomationCommand::AddLane {
         track: TRACK,
         lane: LANE,
@@ -190,6 +194,11 @@ fn what_is_bounced_does_not_depend_on_the_size_of_the_blocks() {
             "low shelf",
             AutomationTarget::TrackShelf { shelf: applause_model::track::Shelf::Low },
             vec![(0.0, 0.0, Interp::Linear), (2.0, 9.0, Interp::Hold), (3.0, 0.0, Interp::Hold)],
+        ),
+        (
+            "low shelf frequency",
+            AutomationTarget::ShelfFrequency { shelf: applause_model::track::Shelf::Low },
+            vec![(0.0, 20.0, Interp::Linear), (2.0, 90.0, Interp::Hold), (3.0, 900.0, Interp::Hold)],
         ),
         (
             "width",

@@ -1033,6 +1033,12 @@ fn a_strip_shows_its_input_its_sends_and_where_it_goes() {
             db: 12.0,
         }
         .into(),
+        TrackCommand::SetShelfFrequency {
+            id: ids[1],
+            shelf: applause_model::track::Shelf::High,
+            hz: 1_200.0,
+        }
+        .into(),
         TrackCommand::SetWidth {
             id: ids[0],
             width: 0.3,

@@ -970,7 +970,7 @@ pub const MENUS: &[Menu] = &[
         groups: &[
             Group::ids(&["master."]),
             Group::ids(&["track.assign-vca-selected", "track.clear-vca-selected"]),
-            Group::ids(&["track.set-low-shelf-selected", "track.set-high-shelf-selected"]),
+            Group::ids(&["track.set-low-shelf-", "track.set-high-shelf-"]),
             Group::ids(&["monitor."]),
             // Mixer snapshots (`Category::Routing` in the model).
             Group::ids(&["scene."]),

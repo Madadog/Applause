@@ -411,6 +411,8 @@ pub(crate) fn target_named(what: &str) -> Option<AutomationTarget> {
         "pan" => Some(AutomationTarget::TrackPan),
         "width" => Some(AutomationTarget::TrackWidth),
         "low" | "low shelf" => Some(AutomationTarget::TrackShelf { shelf: Shelf::Low }),
+        "low frequency" => Some(AutomationTarget::ShelfFrequency { shelf: Shelf::Low }),
+        "high frequency" => Some(AutomationTarget::ShelfFrequency { shelf: Shelf::High }),
         "high" | "high shelf" => Some(AutomationTarget::TrackShelf { shelf: Shelf::High }),
         _ => None,
     }

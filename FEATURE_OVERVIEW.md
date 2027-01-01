@@ -286,14 +286,18 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   It comes before the pan, so a mono track panned hard left keeps both sides.
   A sound with nothing between its sides has no width to change. Scenes keep
   it; the master has none. Also **[Menu]** "Set Track Width…".
-- Shelf EQ — **[GUI]** "low" and "high" under every strip's processor box, the
-  master's too: ±12 dB each, halfway to it at 150 Hz and at 6 kHz, first-order
-  slopes as a tone control's. Drag right for more and left for less;
-  double-click for 0 dB; right-click to type one, to automate it (tracks) or to
-  learn a controller. It is the end of the chain: after every effect, before
+- Shelf EQ — **[GUI]** a small curve under every strip's processor box, the
+  master's too, with a point for the lows and one for the highs. Drag a point
+  sideways for its frequency (20 Hz to 2 kHz, and 500 Hz to 20 kHz; 150 Hz and
+  6 kHz to begin with) and up and down for its gain (±12 dB); the left part of
+  the curve takes the left point and the right part the right one, and Shift is
+  fine. Double-click to put a point back; right-click to type, to automate
+  (tracks) or to learn a controller, for the gain and under "Frequency" for
+  that. First-order slopes, halfway to the gain at the frequency. It is the end of the chain: after every effect, before
   the sends, pre-fader ones too, the pan and the fader. A frozen track keeps
   it live. Scenes keep it. Flat, it costs nothing and changes nothing. Also
-  **[Menu]** Mixer, "Set Low Shelf…" and "Set High Shelf…".
+  **[Menu]** Mixer, "Set Low Shelf…", "Set Low Shelf
+  Frequency…" and the same for the high one.
 - Mute / solo / arm — **[GUI]** per-strip M / S / R buttons (and on the track
   header in the arrangement), plus `m` / `s` / `r` once a strip has been
   clicked. A bus has no **R**: nothing can be recorded onto one, so nothing
