@@ -13,7 +13,7 @@ use applause_session::{Growing, Part};
 use applause_time::TempoMap;
 use egui::{pos2, Color32, Painter, Rect, Stroke};
 
-use crate::arrange::{label, paint_notes, paint_wave, Columns};
+use crate::arrange::{label, paint_notes, paint_wave, Columns, Loud};
 use crate::theme;
 use crate::view::View;
 
@@ -56,7 +56,9 @@ impl Recordings<'_> {
             let hot = theme::arm_on();
             p.rect_filled(r, 2.0, fill());
             match &g.part {
-                Part::Audio(clip, peaks) => paint_wave(p, r, columns, clip, 0, peaks, wave()),
+                Part::Audio(clip, peaks) => {
+                    paint_wave(p, r, columns, clip, 0, peaks, &Loud::default(), wave());
+                },
                 Part::Midi(clip) if !clip.notes.is_empty() => paint_notes(p, r, canvas, clip, view),
                 Part::Midi(_) => {}
             }

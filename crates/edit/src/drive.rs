@@ -1103,6 +1103,18 @@ impl Driver {
                 });
                 events
             }
+            R::ImportFiles { track, paths, at, fit } => {
+                let many = paths.len();
+                let (events, failed) = session.import_files(track, &paths, at, fit);
+                done.status = Some(match &failed[..] {
+                    [] => format!("Imported {many} files"),
+                    [(path, why), ..] => {
+                        let of = many - failed.len();
+                        format!("Imported {of} of {many} files. {}: {why}", name_of(path))
+                    }
+                });
+                events
+            }
             R::Stems { from, until, to } => {
                 let written = session
                     .export_stems(&to, from, until)

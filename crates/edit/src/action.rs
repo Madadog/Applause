@@ -501,6 +501,14 @@ pub enum Request {
         /// Bring one that is a loop to the song's tempo.
         fit: bool,
     },
+    /// The same with several, as one step: one after another on `track`, or with none a track
+    /// each, all beginning there.
+    ImportFiles {
+        track: Option<TrackId>,
+        paths: Vec<PathBuf>,
+        at: MusicalTime,
+        fit: bool,
+    },
     ExportMidi(PathBuf),
     /// Write these notes, and nothing else of the song's but its tempo, as a
     /// MIDI file — see [`crate::actions::snippet`].

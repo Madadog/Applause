@@ -176,6 +176,12 @@ impl Arrange<'_> {
         self.levels.now = going.map_or(Vec::new(), |g| g.now.iter().filter_map(of).collect());
     }
 
+    /// The line of a clip, as it is being drawn if it is.
+    pub(super) fn levels_now(&self, clip: &AudioClip) -> Levels {
+        let now = self.levels.now.iter().find(|c| c.id == clip.id);
+        now.unwrap_or(clip).levels.clone()
+    }
+
     /// One frame of it: the words by the pointer, and when it is let go, the edit.
     pub(super) fn draw_level(
         &self,

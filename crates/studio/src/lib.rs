@@ -115,6 +115,7 @@ pub mod abbrev;
 pub mod apart;
 pub mod app;
 pub mod arrange;
+pub mod arrivals;
 pub mod auto;
 pub mod autosave;
 #[cfg(not(target_os = "emscripten"))]

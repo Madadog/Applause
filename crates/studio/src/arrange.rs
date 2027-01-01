@@ -931,7 +931,8 @@ impl<'a> Arrange<'a> {
                         if r.width() >= MIN_WAVE_W && r.height() >= MIN_WAVE_H {
                             if let Some(peaks) = self.waves.of(&c.source) {
                                 let offset = self.doc.offset_at(self.rate, c.offset_samples);
-                                paint_wave(&p, r, &columns, c, offset, peaks, theme::wave());
+                                let loud = Loud::of(&Mix::of(c), c.levels.clone());
+                                paint_wave(&p, r, &columns, c, offset, peaks, &loud, theme::wave());
                             }
                         }
                     }
@@ -3079,7 +3080,8 @@ impl<'a> Arrange<'a> {
             if let Some(peaks) = self.waves.of(&c.source) {
                 let offset = self.doc.offset_at(self.rate, mix.offset);
                 let colour = theme::wave_for(t.colour);
-                paint_wave(p, r, columns, c, offset, peaks, colour);
+                let loud = Loud::of(&mix, self.levels_now(c));
+                paint_wave(p, r, columns, c, offset, peaks, &loud, colour);
             }
         }
         self.paint_moments(p, canvas, r, c);
@@ -4540,6 +4542,9 @@ fn source_frames(
 /// through *time* rather than through the rect: x → tick → sample position
 /// ([`Columns`]) → source frame ([`source_frames`]).
 ///
+/// It is as tall as it is loud: the clip's gain, its volume line and its fades, as
+/// `loud` has them, make it so.
+///
 /// A clip whose pitch-preserving render has landed is *heard* through WSOLA
 /// rather than the varispeed rate, and this still draws what the varispeed
 /// read would reach: right about where the drum hit is, approximate about its
@@ -4551,8 +4556,10 @@ pub(crate) fn paint_wave(
     clip: &AudioClip,
     offset: i64,
     peaks: &applause_session::Peaks,
+    loud: &Loud,
     colour: Color32,
 ) {
+    let loud = loud.over(clip, columns);
     let mid = r.center().y;
     let half = (r.height() * 0.5 - 2.0).max(1.0);
     let read = source_frames(clip, offset, columns.tempo, columns.rate);
@@ -4574,10 +4581,56 @@ pub(crate) fn paint_wave(
             // Before the recording begins.
             Err(_) => (0.0, 0.0),
         };
-        let (lo, hi) = (lo.clamp(-1.0, 1.0), hi.clamp(-1.0, 1.0));
+        let gain = loud(at[0], from);
+        let (lo, hi) = ((lo * gain).clamp(-1.0, 1.0), (hi * gain).clamp(-1.0, 1.0));
         (first + k as f32, mid - hi * half, mid - lo * half)
     };
     crate::upright::lines(p, each.enumerate().map(line), colour);
+}
+
+/// How loud a clip is from one moment to the next: what its picture is as tall as.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Loud {
+    gain_db: f32,
+    fade_in: MusicalTime,
+    fade_out: MusicalTime,
+    levels: applause_model::levels::Levels,
+}
+
+impl Loud {
+    fn of(mix: &Mix, levels: applause_model::levels::Levels) -> Self {
+        let Mix { gain_db, fade_in, fade_out, .. } = *mix;
+        Self { gain_db, fade_in, fade_out, levels }
+    }
+
+    /// What to multiply by, from where that is in the song and in the recording, in samples.
+    fn over<'a>(&'a self, clip: &AudioClip, of: &Columns<'_>) -> impl Fn(u64, i64) -> f32 + 'a {
+        let at = |t: MusicalTime| of.tempo.ticks_to_samples(t, of.rate) as f32;
+        let gain = |db: f32| match db <= applause_model::levels::LEAST {
+            true => 0.0,
+            false => 10f32.powf(db / 20.0),
+        };
+        let (whole, rate) = (gain(self.gain_db), f64::from(of.rate));
+        // The fades are capped as the engine caps them, if they overlap.
+        let fade_in = self.fade_in.min(clip.len);
+        let fade_out = self.fade_out.min(clip.len - fade_in);
+        let (begin, end) = (at(clip.start), at(clip.start + clip.len));
+        let (open, shut) = (at(clip.start + fade_in), at(clip.start + clip.len - fade_out));
+        move |song, recording| {
+            let mut all = whole;
+            if !self.levels.is_empty() {
+                all *= gain(self.levels.db_at(recording as f64 / rate));
+            }
+            let song = song as f32;
+            if song < open {
+                all *= fade_gain((song - begin) / (open - begin));
+            }
+            if song > shut {
+                all *= fade_gain((end - song) / (end - shut));
+            }
+            all
+        }
+    }
 }
 
 /// How many segments a drawn fade curve is made of: enough that the corners

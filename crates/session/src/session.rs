@@ -165,6 +165,14 @@ struct Home {
     origin: Origin,
 }
 
+/// What puts a file into the song: see `Session::import_audio_at`.
+struct Brought {
+    cmds: Vec<Command>,
+    len: MusicalTime,
+    /// The tempo of its own that it was brought from.
+    own: Option<f64>,
+}
+
 /// One open project.
 pub struct Session {
     cfg: Config,
@@ -1502,6 +1510,42 @@ impl Session {
         at: MusicalTime,
         fit: bool,
     ) -> Result<(Vec<Event>, Option<f64>), String> {
+        let brought = self.bringing(Some(track), path, at, fit)?;
+        Ok((self.edit_all(brought.cmds), brought.own))
+    }
+
+    /// Several files as one step: one after another on `track`, or with none a track each, all
+    /// beginning at `at`. With it, those that could not be read, and why.
+    pub fn import_files(
+        &mut self,
+        track: Option<TrackId>,
+        paths: &[std::path::PathBuf],
+        mut at: MusicalTime,
+        fit: bool,
+    ) -> (Vec<Event>, Vec<(std::path::PathBuf, String)>) {
+        let (mut cmds, mut failed) = (Vec::new(), Vec::new());
+        for path in paths {
+            match self.bringing(track, path, at, fit) {
+                Ok(brought) => {
+                    cmds.extend(brought.cmds);
+                    if track.is_some() {
+                        at = at + brought.len;
+                    }
+                }
+                Err(why) => failed.push((path.clone(), why)),
+            }
+        }
+        (self.edit_all(cmds), failed)
+    }
+
+    /// What puts a file on `track`, or on a new one if it is not one for sounds.
+    fn bringing(
+        &mut self,
+        track: Option<TrackId>,
+        path: &Path,
+        at: MusicalTime,
+        fit: bool,
+    ) -> Result<Brought, String> {
         let path = self.unpacked(&package::absolutize(path))?;
         let (source, frames) = self.read_audio(&path)?;
         let song = self.history.document().tempo.bpm_at_tick(at);
@@ -1511,8 +1555,8 @@ impl Session {
         });
         self.ids.observe(self.history.document());
         let mut cmds: Vec<Command> = Vec::new();
-        let onto = match self.history.document().track(track) {
-            Some(t) if t.kind == TrackKind::Audio => track,
+        let onto = match track.and_then(|t| self.history.document().track(t)) {
+            Some(t) if t.kind == TrackKind::Audio => t.id,
             _ => {
                 let id = self.ids.track();
                 let name = path
@@ -1550,7 +1594,7 @@ impl Session {
             cmds.push(ClipCommand::SetAudioStretchAlgo { track, clip, algo }.into());
             cmds.push(ClipCommand::SetAudioWarp { track, clip, stretch, pitch_semitones: 0.0 }.into());
         }
-        Ok((self.edit_all(cmds), own.map(|o| o.bpm)))
+        Ok(Brought { cmds, len, own: own.map(|o| o.bpm) })
     }
 
     /// What a slot sounds like right now, as a patch to keep: the parameters

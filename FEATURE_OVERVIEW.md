@@ -651,7 +651,8 @@ Limits:
   track, so their ids change.
 - Audio clips — **[GUI]** move, resize, select, and **drawn with their
   waveform** (peaks summarised when the audio arrives; the drawing follows the
-  clip's read offset, stretch, pitch and reverse).
+  clip's read offset, stretch, pitch and reverse, and is as tall as the clip is loud:
+  its gain, its volume line and its fades, also while they are dragged).
 - **What a clip shows** — **[GUI]** its notes however short the row or narrow the
   clip, in the middle of it where they are of one or two pitches; a name on a
   darker strip of its own. Every other bar is a little lighter behind the tracks
@@ -4820,6 +4821,15 @@ an audio strip's **in** button, the Audio Device dialog.
   unsaved-changes guard. Only a target that takes what is dragged lights up.
   **Double-click** does the same with the selected track. Not done: importing
   the tracks *of* another project into this one.
+- **Files from another program** — **[GUI]** let go over the window, out of a file manager
+  or a browser, land as what is dragged out of the browser at the side does: on the track
+  they are over, below the tracks on a new one, in the mixer, in a slot of the looper, or in
+  the window of a plugin that takes files. While they are over the window it says so.
+  - **Several at once, or a folder**: sounds go one after another on an audio track, and
+    anywhere else on a track each that all begin together, which is how the stems of a song
+    are brought in. It is one step to undo. The status line names what could not be read.
+  - A project opens, and a `.dawproject` is imported, as their menus do it.
+  - Let go where nothing takes them, they get tracks of their own at the playhead.
 - **Templates** — **[Menu]** File ▸ *Save as Template…* keeps the whole project
   as it is, recordings and all, in a folder of this machine's; *New from
   Template…* begins a song from one. The song has no file until it is saved, so
@@ -5306,6 +5316,9 @@ start again, with what was autosaved.
   recorded, before it goes to the disk. After a jump to somewhere far off, a slow disk
   may be late for the first moment there. Only tried on this project's test machine,
   not on an old disk.
+- Files from another program were let go here by tests, not by a real file manager. On
+  Linux it needs X11 (or XWayland): what opens the window does not tell of them on Wayland.
+  The system does not say where they are until they are let go, so no track lights up.
 - Sample loops were found out with made-up ones only. One that is played in the browser
   keeps the tempo it was begun at when the song's is changed, until it is clicked again.
 - The sampler reads whole recordings into memory: there is no playing from the
@@ -5350,9 +5363,8 @@ start again, with what was autosaved.
 - Of two mixes, an older version of the program opens the one that was heard.
   Plugins from elsewhere are asked for their settings as a save asks them; this has not been
   tried with one.
-- The volume line of a recording is not heard in a sampler made from the clip, and the
-  waveform is drawn as it was recorded. An older version of the program opens the song
-  without the lines.
+- The volume line of a recording is not heard in a sampler made from the clip. An older
+  version of the program opens the song without the lines.
 - Mixers with motor faders have been tried with a made-up one only. What their messages are
   was held against another open program's. Scrub, zoom, nudge, drop, replace, group, cancel
   and enter do nothing. None of it is in the browser version, where nothing can be sent.

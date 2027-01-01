@@ -1,0 +1,158 @@
+//! **Files let go over the window by another program**: where they land, one and several.
+
+use applause_studio_shared as _;
+
+use std::path::{Path, PathBuf};
+
+use applause_model::track::TrackKind;
+use applause_studio::App;
+use applause_time::PPQN;
+use egui::{pos2, vec2, Event, Pos2};
+use egui_kittest::Harness;
+
+/// A recording of so many beats at 120, without a beat to be heard in it.
+fn wav(dir: &Path, name: &str, beats: usize) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let sine = |i: usize| ((i as f32 * 0.05).sin() * 9_000.0) as i16;
+    let data: Vec<u8> = (0..beats * 24_000).map(sine).flat_map(i16::to_le_bytes).collect();
+    let word = |n: usize| (n as u32).to_le_bytes();
+    let mut b = [&b"RIFF"[..], &word(36 + data.len()), b"WAVEfmt ", &word(16)].concat();
+    b.extend([1, 0, 1, 0]); // PCM, mono
+    b.extend([word(48_000), word(96_000)].concat());
+    b.extend([2, 0, 16, 0]);
+    b.extend([&b"data"[..], &word(data.len()), &data].concat());
+    std::fs::write(&path, b).unwrap();
+    path
+}
+
+fn empty() -> Harness<'static, App> {
+    let app = App::new();
+    let mut h = Harness::builder()
+        .with_size(vec2(1280.0, 800.0))
+        .build_ui_state(|ui, app: &mut App| app.frame(ui), app);
+    h.run_steps(3);
+    h
+}
+
+/// Let go of files, as the window is told of it.
+fn let_go(h: &mut Harness<'static, App>, files: &[PathBuf]) {
+    let file = |path: &PathBuf| egui::DroppedFile { path: Some(path.clone()), ..Default::default() };
+    h.input_mut().dropped_files = files.iter().map(file).collect();
+    h.step();
+}
+
+fn over(h: &mut Harness<'static, App>, at: Pos2, files: &[PathBuf]) {
+    h.event(Event::PointerMoved(at));
+    h.run_steps(2);
+    let_go(h, files);
+    h.run_steps(3);
+}
+
+/// What is on each track: its kind, and where each of its recordings begins, in beats.
+fn tracks(h: &Harness<'static, App>) -> Vec<(TrackKind, Vec<f64>)> {
+    let starts = |t: &applause_model::track::Track| {
+        t.audio_clips.iter().map(|c| c.start.0 as f64 / PPQN as f64).collect()
+    };
+    let all = h.state().session.document().tracks.iter();
+    all.filter(|t| t.id != applause_model::ids::TrackId::MASTER).map(|t| (t.kind, starts(t))).collect()
+}
+
+/// The free space under the tracks, and the first track is above it at 180.
+const BELOW: Pos2 = pos2(700.0, 300.0);
+
+#[test]
+fn a_folder_of_stems_is_a_track_each_and_one_step_to_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["song/Bass.wav", "song/drums.wav", "song/Voice.wav"] {
+        wav(dir.path(), name, 2);
+    }
+    std::fs::write(dir.path().join("song/read me.txt"), "hello").unwrap();
+    let mut h = empty();
+    let before = tracks(&h).len();
+    over(&mut h, BELOW, &[dir.path().join("song")]);
+    let now = tracks(&h);
+    assert_eq!(now.len(), before + 3, "{}", h.state().status);
+    let first = now[before].1[0];
+    assert!(now[before..].iter().all(|t| *t == (TrackKind::Audio, vec![first])), "{now:?}");
+    let names = h.state().session.document().tracks.iter().map(|t| t.name.clone());
+    let names: Vec<String> = names.skip(before).filter(|n| n != "Master").collect();
+    assert_eq!(names, ["Bass", "drums", "Voice"]);
+    h.state_mut().session.undo();
+    assert_eq!(tracks(&h).len(), before);
+}
+
+#[test]
+fn several_on_an_audio_track_go_one_after_another_from_where_they_were_let_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b] = [wav(dir.path(), "a.wav", 2), wav(dir.path(), "b.wav", 4)];
+    let mut h = empty();
+    over(&mut h, BELOW, &[a.clone()]);
+    let count = tracks(&h).len();
+    over(&mut h, pos2(BELOW.x, 180.0), &[a, b]);
+    let now = tracks(&h);
+    assert_eq!(now.len(), count, "{}", h.state().status);
+    let on = &now[count - 1].1;
+    assert_eq!(on.len(), 3, "{on:?}");
+    let mut of_these = on[on.len() - 2..].to_vec();
+    of_these.sort_by(f64::total_cmp);
+    assert!((of_these[1] - of_these[0] - 2.0).abs() < 1e-3, "{on:?}");
+}
+
+#[test]
+fn they_wait_to_be_told_where_the_pointer_is_but_not_for_long() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = wav(dir.path(), "a.wav", 2);
+    let mut h = empty();
+    let before = tracks(&h).len();
+    h.event(Event::PointerMoved(BELOW));
+    h.event(Event::PointerGone);
+    h.step();
+    let_go(&mut h, &[a.clone()]);
+    h.run_steps(2);
+    assert_eq!(tracks(&h).len(), before, "nobody has said where");
+    h.event(Event::PointerMoved(BELOW));
+    h.run_steps(3);
+    let now = tracks(&h);
+    assert_eq!(now.len(), before + 1);
+    assert!(now[before].1[0] > 0.0, "where the pointer is: {now:?}");
+
+    // And if nobody ever says, at the playhead on a track of its own.
+    h.event(Event::PointerGone);
+    h.step();
+    let_go(&mut h, &[a]);
+    h.run_steps(60);
+    let now = tracks(&h);
+    assert_eq!((now.len(), &now[before + 1].1), (before + 2, &vec![0.0]));
+    h.run_steps(60);
+    assert_eq!(tracks(&h).len(), before + 2, "once");
+}
+
+#[test]
+fn what_lands_where_nothing_takes_it_is_for_the_song_and_what_is_no_use_is_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = wav(dir.path(), "a.wav", 2);
+    let text = dir.path().join("words.txt");
+    std::fs::write(&text, "la").unwrap();
+    let mut h = empty();
+    let before = tracks(&h).len();
+    // The bar along the top.
+    over(&mut h, pos2(640.0, 4.0), &[a]);
+    assert_eq!(tracks(&h).len(), before + 1);
+    over(&mut h, BELOW, &[text]);
+    assert_eq!(tracks(&h).len(), before + 1);
+    assert_eq!(h.state().status, "words.txt cannot be opened here");
+    // One that cannot be read does not keep the others out.
+    let torn = dir.path().join("torn.wav");
+    std::fs::write(&torn, "RIFF").unwrap();
+    let b = wav(dir.path(), "b.wav", 2);
+    over(&mut h, BELOW, &[torn, b]);
+    assert_eq!(tracks(&h).len(), before + 2);
+    let said = &h.state().status;
+    assert!(said.starts_with("Imported 1 of 2 files. torn.wav: "), "{said}");
+    // While they are over the window it says what will become of them.
+    let file = egui::HoveredFile { path: Some("x.wav".into()), ..Default::default() };
+    h.input_mut().hovered_files = vec![file];
+    h.step();
+    h.snapshot("files-over");
+}

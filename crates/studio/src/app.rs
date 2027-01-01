@@ -2863,6 +2863,14 @@ impl App {
             }
             other => other,
         };
+        if let D::Files(paths) = what {
+            return self.drop_files(paths, onto);
+        }
+        if let D::File { path, kind: F::Foreign } = &what {
+            let path = Value::Text(path.display().to_string());
+            self.dispatch(vec![Intent::act_with("project.import-daw", path)]);
+            return;
+        }
         // A project opens wherever it lands, through the unsaved-changes guard.
         if let D::File {
             path,
@@ -2942,7 +2950,7 @@ impl App {
                 Some(TrackKind::Midi),
                 name.clone(),
             ),
-            (D::Loop { .. }, None) => return,
+            (D::Loop { .. } | D::Files(_), None) => return,
         };
         // A MIDI file onto nothing is Import MIDI, which makes its own tracks.
         if let (
@@ -3037,12 +3045,72 @@ impl App {
                 );
                 outcome.status = Some(format!("Added {name}"));
             }
-            D::Loop { .. } => return,
+            D::Loop { .. } | D::Files(_) => return,
         }
         let done = self.driver.apply(&mut self.session, outcome);
         self.absorb(done);
         if let Some(then) = then {
             self.dispatch(vec![then]);
+        }
+    }
+
+    /// Several files from another program let go at once. Sounds go one after another on an
+    /// audio track, and on a track each anywhere else, which is how a song's stems are
+    /// brought in. What goes on a track of notes goes there if it is the only one.
+    fn drop_files(&mut self, paths: Vec<PathBuf>, onto: crate::sidebar::Onto) {
+        use crate::sidebar::{accepts, Dragged as D, FileKind as F, Onto as O};
+
+        let of = |path: &PathBuf| {
+            F::of(path).map(|kind| D::File { path: path.clone(), kind })
+        };
+        // A song opens in place of this one, so nothing is brought into that.
+        let all: Vec<D> = paths.iter().filter_map(of).collect();
+        let song = |d: &&D| matches!(d, D::File { kind: F::Project | F::Foreign, .. });
+        if let Some(song) = all.iter().find(song) {
+            return self.drop_in(song.clone(), onto);
+        }
+        let (track, at) = match onto {
+            O::Track { track, at } => (Some(track), at),
+            O::NewTrack { at } => (None, at),
+            O::Slot { .. } | O::Selected => (None, None),
+        };
+        if all.is_empty() {
+            self.status = match &paths[..] {
+                [] => "There is nothing in that folder this program can open".into(),
+                _ => format!("{} cannot be opened here", D::Files(paths).name()),
+            };
+            return;
+        }
+        let playhead = self.session.transient().playhead;
+        let at = at.unwrap_or_else(|| self.driver.edit.snap.floor(playhead));
+        let (sounds, rest): (Vec<D>, Vec<D>) =
+            all.into_iter().partition(|d| matches!(d, D::File { kind: F::Audio, .. }));
+        let kind = track.and_then(|t| self.session.document().track(t)).map(|t| t.kind);
+        let sounds: Vec<PathBuf> = sounds
+            .into_iter()
+            .filter_map(|d| match d {
+                D::File { path, .. } => Some(path),
+                _ => None,
+            })
+            .collect();
+        if !sounds.is_empty() {
+            let asked = Request::ImportFiles {
+                track: track.filter(|_| kind == Some(TrackKind::Audio)),
+                paths: sounds,
+                at,
+                fit: self.settings.browsers.fit,
+            };
+            let done = self.driver.apply(&mut self.session, Outcome::request(asked));
+            self.absorb(done);
+        }
+        let only = rest.len() == 1;
+        for what in rest {
+            let here = only && kind.is_some() && accepts(&what, kind);
+            let onto = match track.filter(|_| here) {
+                Some(track) => O::Track { track, at: Some(at) },
+                None => O::NewTrack { at: Some(at) },
+            };
+            self.drop_in(what, onto);
         }
     }
 
@@ -6158,6 +6226,7 @@ impl App {
     /// `eframe` in the signature, so the whole app runs under `egui_kittest`
     /// with no window and no audio device.
     pub fn frame(&mut self, ui: &mut Ui) {
+        crate::arrivals::listen(ui.ctx());
         // The roll's sidebar changes its tools in place; they are saved once
         // the frame is over if it did.
         let tools = self.settings.roll_tools;
@@ -6781,6 +6850,14 @@ impl App {
                 self.status = why;
             }
         }
+
+        // Files from another program that were let go where nothing takes them, or nobody can
+        // say where, are for the song all the same.
+        if let Some(what) = crate::arrivals::left(ui.ctx()) {
+            self.drop_in(what, crate::sidebar::Onto::NewTrack { at: None });
+            ui.ctx().request_repaint();
+        }
+        crate::arrivals::hint(ui);
 
         // Repaint while something on screen is moving, and otherwise not at
         // all: an idle DAW should cost nothing.

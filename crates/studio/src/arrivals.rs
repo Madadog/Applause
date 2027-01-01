@@ -1,0 +1,159 @@
+//! **Files let go over the window by another program**: a file manager, a browser.
+//!
+//! They land as what is dragged out of the browser at the side does. They are carried to
+//! where the pointer is, and let go of there a frame later, so whatever takes the one takes
+//! the other ([`crate::sidebar::dragging`], [`crate::drops`]).
+//!
+//! The system says that files were let go, and not where: it knows nothing of the pointer
+//! while another program is dragging. It does as soon as that is over and the pointer is
+//! over this window, so the files are held for that long ([`PATIENCE`]). If it still says
+//! nothing, they are whoever's asks first, and then the song's.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use egui::{Context, Event, Pos2, RawInput, Ui, ViewportId};
+
+use crate::sidebar::Dragged;
+use crate::theme;
+
+/// How long to wait to be told where the pointer is, in seconds.
+const PATIENCE: f64 = 0.5;
+
+/// Files that were let go, until they have landed.
+#[derive(Default)]
+struct Held {
+    paths: Vec<PathBuf>,
+    /// The window they were let go over.
+    over: Option<ViewportId>,
+    since: f64,
+    /// Where they are being carried, for the frame they are let go of in.
+    carried: Option<(Arc<Dragged>, Pos2)>,
+}
+
+#[derive(Default)]
+struct Arrivals {
+    /// Where the pointer is in each window it is in.
+    pointers: std::collections::HashMap<ViewportId, Pos2>,
+    held: Held,
+    /// To be carried in the pass that is beginning.
+    begin: Option<Arc<Dragged>>,
+}
+
+/// What was let go of and nobody has taken.
+fn key() -> egui::Id {
+    egui::Id::new("files from outside that nobody took")
+}
+
+/// Somebody took what was let go of.
+pub(crate) fn taken(ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<Arc<Dragged>>(key()));
+}
+
+/// What was let go of this frame where nobody took it, to be asked when everybody has had
+/// the chance.
+pub(crate) fn left(ctx: &Context) -> Option<Dragged> {
+    let left = ctx.data(|d| d.get_temp::<Arc<Dragged>>(key()));
+    if let Some(left) = left {
+        taken(ctx);
+        egui::DragAndDrop::clear_payload(ctx);
+        return Some((*left).clone());
+    }
+    let files = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
+    let paths: Vec<PathBuf> = files.into_iter().filter_map(|f| f.path).collect();
+    (!paths.is_empty()).then(|| Dragged::files(paths))
+}
+
+/// While files are over the window, what becomes of them.
+pub(crate) fn hint(ui: &Ui) {
+    let over: Vec<PathBuf> =
+        ui.input(|i| i.raw.hovered_files.iter().filter_map(|f| f.path.clone()).collect());
+    if over.is_empty() {
+        return;
+    }
+    let what = Dragged::files(over);
+    let (name, rest) = match what.is_of_use() {
+        true => (what.name(), "on a track, or below the tracks for a new one"),
+        false => (what.name(), "nothing this program can open"),
+    };
+    let window = ui.ctx().content_rect();
+    let layer = egui::LayerId::new(egui::Order::Tooltip, key());
+    let p = ui.ctx().layer_painter(layer);
+    let edge = egui::Stroke::new(2.0, theme::selected());
+    p.rect_stroke(window.shrink(1.0), 3.0, edge, egui::StrokeKind::Inside);
+    let font = egui::FontId::proportional(13.0);
+    let words = p.layout_no_wrap(format!("{name}: {rest}"), font, theme::text());
+    let at = egui::pos2(window.center().x - words.size().x * 0.5, window.max.y - 64.0);
+    let plate = egui::Rect::from_min_size(at, words.size()).expand2(egui::vec2(10.0, 6.0));
+    p.rect_filled(plate, 4.0, theme::row_focus());
+    p.rect_stroke(plate, 4.0, edge, egui::StrokeKind::Inside);
+    p.galley(at, words, theme::text());
+}
+
+/// To be told of files from now on. It may be asked every frame.
+pub fn listen(ctx: &Context) {
+    ctx.add_plugin(Arrivals::default());
+}
+
+impl egui::Plugin for Arrivals {
+    fn debug_name(&self) -> &'static str {
+        "files from outside"
+    }
+
+    fn input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        let window = input.viewport_id;
+        for event in &input.events {
+            match event {
+                Event::PointerMoved(at) | Event::PointerButton { pos: at, .. } => {
+                    self.pointers.insert(window, *at);
+                }
+                Event::PointerGone => {
+                    self.pointers.remove(&window);
+                }
+                _ => {}
+            }
+        }
+        let now = input.time.unwrap_or_else(|| ctx.input_for(window, |i| i.time));
+        let paths = input.dropped_files.iter().filter_map(|f| f.path.clone());
+        let paths: Vec<PathBuf> = paths.collect();
+        if !paths.is_empty() {
+            input.dropped_files.clear();
+            self.held.paths.extend(paths);
+            self.held.over = Some(window);
+            self.held.since = now;
+            ctx.request_repaint_of(window);
+        }
+        if self.held.over != Some(window) {
+            return;
+        }
+        ctx.request_repaint_of(window);
+        if let Some((what, pos)) = self.held.carried.take() {
+            self.held.over = None;
+            let modifiers = input.modifiers;
+            let button = egui::PointerButton::Primary;
+            input.events.push(Event::PointerButton { pos, button, pressed: false, modifiers });
+            ctx.data_mut(|d| d.insert_temp(key(), what));
+            return;
+        }
+        match self.pointers.get(&window) {
+            Some(at) => {
+                let paths = std::mem::take(&mut self.held.paths);
+                let what = Arc::new(Dragged::files(paths));
+                self.begin = Some(Arc::clone(&what));
+                self.held.carried = Some((what, *at));
+            }
+            None if now - self.held.since > PATIENCE => {
+                let file = |path| egui::DroppedFile { path: Some(path), ..Default::default() };
+                input.dropped_files = self.held.paths.drain(..).map(file).collect();
+                self.held.over = None;
+            }
+            None => {}
+        }
+    }
+
+    fn on_begin_pass(&mut self, ui: &mut Ui) {
+        if let Some(what) = self.begin.take() {
+            egui::DragAndDrop::set_payload(ui.ctx(), (*what).clone());
+        }
+    }
+}
