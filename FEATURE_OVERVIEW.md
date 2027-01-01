@@ -1057,6 +1057,14 @@ Limits:
   undoes, and moves with its bars when bars are inserted or deleted. It changes
   nothing outside its own bars, except that the key is read with a corrected
   chord in place.
+- **A whole progression** **[GUI]**: type several chords into that field, one to a bar
+  from there on: `C Am F G`. Bar lines have some share a bar (`C | Am F | G`), `%` is the
+  one before again, and numerals (`I vi IV V7`) are read in the song's key, or in C
+  major if it has none yet. In the loop they go round until it is full.
+- **Write as Notes** **[GUI]**: right-click the lane (**[Menu]** `harmony.write-chords`):
+  the chords as a clip of held notes, each close to the one before, over its bass note.
+  Of the loop if the playhead is in it, or else of the song; on the selected
+  instrument's track if it is free there, or else on a new track.
 - **From the keyboard** — **[Menu]** Edit ▸ Set Chord..., Set Key...
   (the loop if the playhead is in it, else the playhead's bar; a key runs on to
   the next one set), Chords and Keys Back to Automatic, Use Selected Tracks in

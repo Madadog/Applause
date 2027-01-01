@@ -884,7 +884,7 @@ fn add(c: &mut Ctx, kind: TrackKind) -> Outcome {
 }
 
 /// `name`, or that and a number if a track has it.
-fn free_name(c: &Ctx, name: &str) -> String {
+pub(super) fn free_name(c: &Ctx, name: &str) -> String {
     let taken = |name: &str| c.doc.tracks.iter().any(|t| t.name == name);
     (1..)
         .map(|n| match n {

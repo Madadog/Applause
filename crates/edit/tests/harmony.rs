@@ -160,3 +160,34 @@ fn back_to_automatic_takes_every_correction_out_in_one_undo() {
     assert_eq!(session.document().harmony.chords.len(), 1);
     assert_eq!(session.document().harmony.keys.len(), 1);
 }
+
+#[test]
+fn a_progression_is_typed_and_written_down_as_notes() {
+    let mut session = Session::new(Config::default());
+    let mut driver = Driver::new();
+    driver.run(&mut session, "track.add-midi", None);
+    let id = session.document().tracks[0].id;
+    typed(&mut session, &mut driver, "harmony.set-chord", "C | Am F | G7");
+    let names = |s: &Session| {
+        [bar(1), bar(2), bar(2) + MusicalTime::BEAT * 2, bar(3), bar(4)].map(|at| chord_at(s, at))
+    };
+    assert_eq!(names(&session), ["C", "Am", "F", "G7", "none"]);
+    let mut sel = Selection::default();
+    sel.select_track(id);
+    driver.apply(&mut session, Outcome::edit(Edit::Selection(sel)));
+    driver.run(&mut session, "harmony.write-chords", None);
+    let clips = &session.document().tracks[0].clips;
+    assert_eq!((clips.len(), clips[0].start, clips[0].len), (1, bar(1), bar(4)));
+    let mut lows: Vec<_> = clips[0].notes.iter().filter(|n| n.pitch < 50).map(|n| (n.start, n.pitch)).collect();
+    lows.sort();
+    let half = bar(2) + MusicalTime::BEAT * 2;
+    assert_eq!(lows, [(bar(1), 36), (bar(2), 45), (half, 41), (bar(3), 43)]);
+    // Left to be heard, they are what was typed.
+    driver.run(&mut session, "harmony.clear", None);
+    assert_eq!(names(&session)[..4], ["C", "Am", "F", "G7"]);
+    // Not twice in one place: the second goes on a track of its own.
+    driver.run(&mut session, "harmony.write-chords", None);
+    let tracks = &session.document().tracks;
+    assert_eq!((tracks.len(), tracks[0].clips.len(), tracks[1].clips.len()), (2, 1, 1));
+    assert_eq!(tracks[1].name, "Chords");
+}

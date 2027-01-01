@@ -22,7 +22,7 @@
 
 use egui::{pos2, vec2, Align2, Color32, FontId, Painter, Rect, Sense, Stroke, Ui};
 
-use applause_edit::actions::harmony::{chord, chord_name, key};
+use applause_edit::actions::harmony::{chord_name, chords, key};
 use applause_edit::harmony::{Analysis, ChordSpan, KeySpan};
 use applause_model::document::Document;
 use applause_model::harmony::HarmonyCommand;
@@ -79,20 +79,12 @@ struct Typing {
 }
 
 impl Typing {
-    fn command(&self) -> Result<HarmonyCommand, String> {
+    fn commands(&self, doc: &Document) -> Result<Vec<HarmonyCommand>, String> {
         let (at, len) = (self.at, self.len);
-        Ok(match self.what {
-            What::Chord => HarmonyCommand::PinChord {
-                at,
-                len,
-                chord: chord(&self.text)?,
-            },
-            What::Key => HarmonyCommand::PinKey {
-                at,
-                len,
-                key: key(&self.text)?,
-            },
-        })
+        match self.what {
+            What::Chord => chords(&self.text, doc, (at, len), doc.loop_region == Some((at, at + len))),
+            What::Key => Ok(vec![HarmonyCommand::PinKey { at, len, key: key(&self.text)? }]),
+        }
     }
 }
 
@@ -268,6 +260,13 @@ impl ChordLane<'_> {
             ));
             ui.close();
         }
+        let write = ui.button("Write as Notes").on_hover_text(
+            "The chords as held notes, on the selected track if it is free there or else on a new one: of the loop, if the playhead is in it, or of the whole song",
+        );
+        if write.clicked() {
+            out.push(Intent::act("harmony.write-chords"));
+            ui.close();
+        }
         if ui.button("Hide Chords and Key").clicked() {
             out.push(Intent::act("view.toggle-harmony"));
             ui.close();
@@ -319,9 +318,15 @@ impl ChordLane<'_> {
                             What::Key => format!("Key, {bars}"),
                         });
                         let field = egui::TextEdit::singleline(&mut typing.text)
-                            .desired_width(72.0)
+                            .desired_width(if typing.what == What::Chord { 170.0 } else { 72.0 })
                             .show(ui);
-                        let resp = field.response;
+                        let resp = match typing.what {
+                            What::Chord => field.response.response.on_hover_text(
+                                "One chord, or several, one to a bar: C Am F G. Bar lines have some share \
+                                 one: C | Am F | G. Numerals do too: I vi IV V",
+                            ),
+                            What::Key => field.response.response,
+                        };
                         if !typing.focused {
                             typing.focused = true;
                             resp.request_focus();
@@ -338,9 +343,9 @@ impl ChordLane<'_> {
                                 open = false;
                                 return;
                             }
-                            match typing.command() {
-                                Ok(cmd) => {
-                                    out.push(Intent::Command(vec![cmd.into()]));
+                            match typing.commands(self.doc) {
+                                Ok(all) => {
+                                    out.push(Intent::Command(all.into_iter().map(Into::into).collect()));
                                     open = false;
                                 }
                                 Err(why) => {

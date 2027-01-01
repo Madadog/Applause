@@ -141,6 +141,22 @@ fn a_name_that_is_no_chord_stays_in_the_field_with_the_reason() {
 }
 
 #[test]
+fn a_whole_progression_is_typed_into_one_bar_and_written_down() {
+    let mut h = open(App::song());
+    let at = on_lane(&h, 2, false);
+    press(&mut h, at, PointerButton::Primary, 2);
+    type_in(&mut h, "Em A7 D");
+    assert_eq!([1, 2, 3, 4, 5].map(|n| chord(&h, n)), ["Cmaj7", "Em", "A7", "D", "Cmaj7"]);
+    let tracks = h.state().session.document().tracks.len();
+    right_click(&mut h, at);
+    h.get_by_label("Write as Notes").click();
+    h.run();
+    let doc = h.state().session.document();
+    assert_eq!(doc.tracks.len(), tracks + 1);
+    assert_eq!(doc.tracks[tracks].clips.len(), 1);
+}
+
+#[test]
 fn the_menu_sets_a_key_and_takes_it_back_out() {
     let mut h = open(App::song());
     let at = on_lane(&h, 3, true);
