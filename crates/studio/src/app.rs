@@ -5827,7 +5827,8 @@ impl App {
                     out.push(Intent::cursor(applause_edit::action::Edit::Selection(sel)));
                     out.push(Intent::act("plugin.load-soundfont"));
                 }
-                browser::Chosen::Insert(plugin) => {
+                browser::Chosen::Insert(plugin, sound) => {
+                    let patch = sound.and_then(|name| crate::faces::presets::patch(&plugin, name));
                     let (track, slot) = (browsing.track, browsing.slot);
                     // Chosen for a slot with an effect in it, it is instead of
                     // that one. An instrument's is replaced as it is.
@@ -5860,6 +5861,9 @@ impl App {
                         }
                         .into(),
                     );
+                    if let Some(patch) = patch {
+                        cmds.push(PluginCommand::SetPatch { track, slot, patch }.into());
+                    }
                     let part = match browsing.nth {
                         Some(nth) => Some((within, nth)),
                         None => part.map(|(w, to)| (Some(w), to)),

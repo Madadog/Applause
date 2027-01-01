@@ -35,7 +35,7 @@
 //! simply does not list them.
 
 use applause_model::plugin::PluginRef;
-use applause_plugin::PluginKind;
+use applause_plugin::{BuiltinId, PluginKind};
 use applause_scan::{Report, Scanner};
 
 /// Which hosting backend an offer came from. Shown as a tag, because two
@@ -116,6 +116,14 @@ impl Offer {
         self.name.to_lowercase().contains(&needle)
             || self.vendor.to_lowercase().contains(&needle)
             || self.format.tag().to_lowercase() == needle
+            || self.is_for(&needle)
+    }
+
+    /// Whether `needle`, in small letters, begins one of the words for what it is used for.
+    /// One or two letters are the beginning of too many.
+    fn is_for(&self, needle: &str) -> bool {
+        let PluginRef::Builtin(id) = self.plugin else { return false };
+        needle.chars().count() > 2 && uses(id).split(", ").any(|word| word.starts_with(needle))
     }
 
     /// Where it goes among those that match `needle`: one that is called just
@@ -128,8 +136,80 @@ impl Offer {
             _ if needle.is_empty() => 0,
             Some("") => 0,
             Some(_) => 1,
-            None => 2,
+            None if name.contains(&needle) => 2,
+            None => 3,
         }
+    }
+}
+
+/// What a built-in is looked for as, by whoever does not know what it is called here.
+fn uses(id: BuiltinId) -> &'static str {
+    use applause_plugin::{MachineId as M, ShaperId as S};
+    match id {
+        BuiltinId::PolySynth => "synthesizer, synthesiser, analog, analogue, subtractive, pad, lead, bass",
+        BuiltinId::Gain => "volume, level, loudness, polarity, phase, invert",
+        BuiltinId::LowPass => "cutoff, high cut, muffle",
+        BuiltinId::Delay => "echo",
+        BuiltinId::Filter => "low pass, lowpass, high pass, highpass, band pass, cutoff, wah, sweep",
+        BuiltinId::Eq => "equaliser, equalizer, tone, bass, treble, shelf, low cut, high pass",
+        BuiltinId::Compressor => "dynamics, squash, sidechain, side-chain, ducking, glue, punch",
+        BuiltinId::Gate => "noise gate, expander, dynamics",
+        BuiltinId::Reverb => "hall, space, ambience, echo",
+        BuiltinId::Saturator => "distortion, overdrive, warmth, tape, tube, clipper",
+        BuiltinId::Chorus => "doubler, width, thicken, modulation",
+        BuiltinId::Flanger => "jet, modulation",
+        BuiltinId::StereoUtil => "width, widener, mono, pan, balance, mid, side",
+        BuiltinId::DrumMachine => "beat, kit, percussion, kick, snare, hi-hat, cymbal, 808, 909",
+        BuiltinId::Retro => "chiptune, 8-bit, 8 bit, game boy, gameboy, nes, c64, sid",
+        BuiltinId::Speech => "voice, vocal, vocals, vocaloid, sing, singer, singing, lyrics, words, choir, talk",
+        BuiltinId::Strings => "guitar, acoustic guitar, electric guitar, bass, piano, grand piano, upright piano, violin, viola, cello, harp, harpsichord, orchestra, mandolin, banjo, ukulele, sitar",
+        BuiltinId::Winds => "flute, recorder, clarinet, oboe, bassoon, saxophone, sax, trumpet, trombone, horn, tuba, brass, woodwind, orchestra, whistle",
+        BuiltinId::Modular => "synthesizer, synthesiser, patch, cables, analog, analogue, drone",
+        BuiltinId::Spectral => "additive, resynthesis, pad, texture, synthesizer, synthesiser",
+        BuiltinId::Machine(m) => match m {
+            M::JunoChorus | M::Dimension => "width, thicken, doubler, modulation",
+            M::StringEnsemble => "chorus, solina, modulation",
+            M::BbdFlanger => "jet, modulation, analog, analogue",
+            M::BbdDelay => "echo, analog, analogue",
+            M::TapeEcho => "delay, space echo",
+            M::SpringReverb => "surf, guitar amp, dub",
+            M::PlateReverb => "vocal reverb, space",
+            M::Phaser => "modulation, sweep",
+            M::Rotary => "leslie, organ, modulation, vibrato",
+            M::RingMod => "robot, metallic, bell",
+            M::Shifter => "detune, barber pole",
+            M::Drive => "distortion, overdrive, fuzz, guitar pedal",
+        },
+        BuiltinId::GuitarAmp => "distortion, overdrive, cabinet, speaker, metal",
+        BuiltinId::Room => "reverb, space, ambience",
+        BuiltinId::DrumBus => "punch, glue, kit, compressor",
+        BuiltinId::Section => "ensemble, unison, orchestra, doubler",
+        BuiltinId::Fm => "bell, electric piano, dx7, operator, digital, bass, synthesizer, synthesiser",
+        BuiltinId::Wavetable => "dubstep, growl, wobble, edm, supersaw, synthesizer, synthesiser, serum",
+        BuiltinId::Sampler => "sample, sfz, pads, slicer, kit, mpc, recording",
+        BuiltinId::ElectricPiano => "rhodes, wurlitzer, keys, keyboard, tine, reed",
+        BuiltinId::Organ => "hammond, drawbar, church, gospel, keys, keyboard, leslie",
+        BuiltinId::Limiter => "maximiser, maximizer, loudness, mastering, ceiling, clipper",
+        BuiltinId::Multiband => "mastering, ott, dynamics",
+        BuiltinId::Transient => "attack, punch, sustain, drums",
+        BuiltinId::Convolution => "impulse response, hall, church, space, cabinet",
+        BuiltinId::Granular => "grains, cloud, texture, freeze, ambient",
+        BuiltinId::Glitch => "stutter, beat repeat, chop, reverse, tape stop",
+        BuiltinId::VocalTune => "autotune, auto-tune, pitch correction, voice, harmony, harmoniser, harmonizer, formant",
+        BuiltinId::Vocoder => "robot, voice, vocal, talkbox",
+        BuiltinId::Machinery => "industrial, factory, engine, metal, noise, sound effects",
+        BuiltinId::Shaper(s) => match s {
+            S::Arpeggiator => "arp, pattern, sequencer",
+            S::Chord => "harmony, strum",
+            S::Scale => "key, quantise, quantize, harmony",
+            S::NoteEcho => "delay, repeat",
+            S::Velocity => "dynamics, humanise, humanize, random",
+            S::KeyRange => "split, transpose, octave, zone",
+        },
+        BuiltinId::Split => "multiband, crossover, mid, side, parallel, bands",
+        BuiltinId::External => "hardware, outboard, midi out",
+        BuiltinId::DeEsser => "sibilance, voice, vocal",
+        BuiltinId::NoiseRemover => "denoise, hiss, hum, restoration",
     }
 }
 

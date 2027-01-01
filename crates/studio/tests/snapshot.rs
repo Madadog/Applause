@@ -528,6 +528,12 @@ fn the_plugin_picker_over_the_slot_it_is_filling() {
     app::setup(&h.ctx);
     h.run();
     snapshot(&mut h, "plugin-browser");
+    // Looked for by what it is for, and the sounds there are.
+    for c in "tape".chars() {
+        h.input_mut().events.push(egui::Event::Text(c.to_string()));
+    }
+    h.run();
+    snapshot(&mut h, "plugin-browser-sounds");
 }
 
 #[test]

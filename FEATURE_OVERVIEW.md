@@ -2321,7 +2321,10 @@ lane with points is in charge for the whole song, not only under its clips.
 
 - CLAP + LV2 + VST3 hosting, plus the built-in shelf — **[GUI]** the rack: an
   instrument slot and an insert chain per track, with a picker listing what this
-  machine actually has, tagged by format.
+  machine actually has, tagged by format. What is typed there finds a built-in by what
+  it is used for as well as by its name ("voice", "rhodes", "echo", "ducking"), and from
+  three letters on the **sounds** that come with the built-ins, by name or heading, under
+  the plugins: picking one puts the plugin there with that sound, as one undo.
 - Duplicate an effect — **[GUI]** its slot's right-click menu; also **[Menu]**
   "Duplicate Plugin…". The copy goes straight after it with the same
   parameters, state, bypass and side-chain.

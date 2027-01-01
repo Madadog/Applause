@@ -30,6 +30,32 @@ pub fn factory(plugin: &PluginRef) -> Vec<(&'static str, Sets)> {
     }
 }
 
+/// A sound that comes with a built-in.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Sound {
+    pub of: BuiltinId,
+    /// The heading it is under, if it has one.
+    pub family: &'static str,
+    pub name: &'static str,
+}
+
+/// Every sound of every built-in, as they are listed. Gathered once.
+pub fn sounds() -> &'static [Sound] {
+    static ALL: std::sync::OnceLock<Vec<Sound>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let of_one = |of: BuiltinId| {
+            let plugin = PluginRef::Builtin(of);
+            let families = families(&plugin);
+            let under = move |name: &str| {
+                let it = families.iter().find(|(_, names)| names.contains(&name));
+                it.map_or("", |(family, _)| *family)
+            };
+            builtin(of).into_iter().map(move |(name, _)| Sound { of, family: under(name), name })
+        };
+        BuiltinId::ALL.into_iter().flat_map(of_one).collect()
+    })
+}
+
 /// One of them, as a patch.
 pub fn patch(plugin: &PluginRef, name: &str) -> Option<Patch> {
     let (_, sets) = factory(plugin).into_iter().find(|(n, _)| *n == name)?;

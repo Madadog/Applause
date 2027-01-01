@@ -3287,6 +3287,32 @@ fn the_picker_inserts_what_is_chosen_where_it_was_opened() {
 }
 
 #[test]
+fn a_sound_is_looked_for_by_its_name_and_comes_with_what_makes_it() {
+    use applause_model::plugin::{BuiltinId, PluginRef, PluginSlot};
+    let mut h = app(App::demo(Shape::demo()));
+    let sound = applause_studio::faces::presets::sounds().iter().find(|s| s.of == BuiltinId::Winds).unwrap();
+    let track = h.state().session.document().tracks[0].id; // an instrument's
+    let entries = h.state().session.history().depth().0;
+    let browsing = applause_studio::browser::Browsing::new(track, PluginSlot::Instrument);
+    h.state_mut().browsing = Some(browsing);
+    h.run();
+    for c in sound.name.chars() {
+        h.input_mut().events.push(egui::Event::Text(c.to_string()));
+    }
+    h.run();
+    h.get_by_label(sound.name).click();
+    h.run();
+    let plays = h.state().session.document().tracks[0].instrument.clone().unwrap();
+    assert_eq!(plays.plugin, PluginRef::Builtin(sound.of));
+    let patch = applause_studio::faces::presets::patch(&plays.plugin, sound.name).unwrap();
+    assert!(!patch.params.is_empty());
+    for (id, value) in patch.params {
+        assert!(plays.params.contains(&(id, value)), "{id}");
+    }
+    assert_eq!(h.state().session.history().depth().0, entries + 1, "one undo");
+}
+
+#[test]
 fn a_plugin_that_leaves_the_document_takes_its_editor_with_it() {
     // A window holding a `ProcessorId` that no longer exists would name a slot
     // on every command it sent — and `PluginSlot::Fx(2)` of a two-long chain is

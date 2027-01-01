@@ -35,6 +35,7 @@ use applause_model::plugin::{BuiltinId, PluginRef, PluginSlot};
 use applause_session::catalogue::{Catalogue, Offer};
 use applause_session::{PluginKind, PluginScan};
 
+use crate::faces::presets::{self, Sound};
 use crate::theme;
 
 /// A picker that is open, and what it is filling.
@@ -93,6 +94,37 @@ impl Browsing {
         all
     }
 
+    /// The sounds of the built-ins that are called what is typed, or are under such a
+    /// heading, once that is more than a letter or two: those called so first. None of a
+    /// plugin that is hidden.
+    pub fn sounds(&self, catalogue: &Catalogue) -> Vec<Sound> {
+        let words: Vec<String> = self.filter.split_whitespace().map(str::to_lowercase).collect();
+        if self.filter.trim().chars().count() < 3 || self.notes == Notes::Only {
+            return Vec::new();
+        }
+        let open: Vec<BuiltinId> = (catalogue.matching("", self.wants()).iter())
+            .filter_map(|o| match o.plugin {
+                PluginRef::Builtin(id) if self.notes != Notes::None || !id.shapes_notes() => Some(id),
+                _ => None,
+            })
+            .collect();
+        let has = |text: &str| {
+            let text = text.to_lowercase();
+            words.iter().all(|w| text.contains(w.as_str()))
+        };
+        let (mut named, mut under) = (Vec::new(), Vec::new());
+        for s in presets::sounds().iter().filter(|s| open.contains(&s.of)) {
+            match (has(s.name), has(s.family)) {
+                (true, _) => named.push(*s),
+                (false, true) => under.push(*s),
+                _ => {}
+            }
+        }
+        named.extend(under);
+        named.truncate(MOST);
+        named
+    }
+
     /// Type into the filter, moving the cursor back to the top if the text
     /// changed: [`Self::cursor`] indexes the *filtered* list, and Enter would
     /// otherwise take whatever is now at its old row.
@@ -116,6 +148,9 @@ impl Browsing {
     }
 }
 
+/// The most sounds that are listed.
+const MOST: usize = 60;
+
 /// What the picker decided this frame.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Chosen {
@@ -123,8 +158,9 @@ pub enum Chosen {
     Nothing,
     /// Closed without picking.
     Closed,
-    /// Put this in the slot the window was opened for.
-    Insert(PluginRef),
+    /// Put this in the slot the window was opened for, sounding like this one of its own
+    /// sounds if one was picked.
+    Insert(PluginRef, Option<&'static str>),
     /// Ask for a SoundFont file, and play it in the slot the window was
     /// opened for — for a bank that is not in one of the folders the scan
     /// looks in.
@@ -160,7 +196,10 @@ pub fn show(
         let mut typed = browsing.filter.clone();
         let field = ui.add(
             egui::TextEdit::singleline(&mut typed)
-                .hint_text("filter")
+                .hint_text(match browsing.slot {
+                    PluginSlot::Instrument => "a name or a use: piano, bass, voice…",
+                    _ => "a name or a use: echo, warm, width…",
+                })
                 .desired_width(f32::INFINITY),
         );
         // Focus is requested every frame the field lacks it: a window that
@@ -171,6 +210,8 @@ pub fn show(
         browsing.filter_to(typed);
 
         let matches = browsing.offers(catalogue);
+        let sounds = browsing.sounds(catalogue);
+        let count = matches.len() + sounds.len();
         let (up, down, enter, esc) = ui.input(|i| {
             (
                 i.key_pressed(Key::ArrowUp),
@@ -183,13 +224,13 @@ pub fn show(
             out = Chosen::Closed;
             return;
         }
-        if down && !matches.is_empty() {
-            browsing.cursor = (browsing.cursor + 1).min(matches.len() - 1);
+        if down && count > 0 {
+            browsing.cursor = (browsing.cursor + 1).min(count - 1);
         }
         if up {
             browsing.cursor = browsing.cursor.saturating_sub(1);
         }
-        let cursor = browsing.cursor.min(matches.len().saturating_sub(1));
+        let cursor = browsing.cursor.min(count.saturating_sub(1));
 
         if !catalogue.is_scanned() {
             ui.label(
@@ -213,7 +254,7 @@ pub fn show(
                     }
                     let top = ui.cursor().min;
                     if row(ui, offer, i == cursor) {
-                        out = Chosen::Insert(offer.plugin.clone());
+                        out = Chosen::Insert(offer.plugin.clone(), None);
                     }
                     // The arrows keep the one they are on in view.
                     if i == cursor && (up || down) {
@@ -221,14 +262,29 @@ pub fn show(
                         ui.scroll_to_rect(egui::Rect::from_min_max(top, end), None);
                     }
                 }
-                if matches.is_empty() {
+                if !sounds.is_empty() {
+                    title(ui, "Sounds", !matches.is_empty());
+                }
+                for (i, sound) in sounds.iter().enumerate().map(|(i, s)| (matches.len() + i, s)) {
+                    let top = ui.cursor().min;
+                    if sound_row(ui, sound, i == cursor) {
+                        out = Chosen::Insert(PluginRef::Builtin(sound.of), Some(sound.name));
+                    }
+                    if i == cursor && (up || down) {
+                        let end = egui::pos2(ui.max_rect().max.x, ui.cursor().min.y);
+                        ui.scroll_to_rect(egui::Rect::from_min_max(top, end), None);
+                    }
+                }
+                if count == 0 {
                     ui.label(RichText::new("nothing matches").color(theme::text_dim()));
                 }
             });
 
         if enter {
             if let Some(offer) = matches.get(cursor) {
-                out = Chosen::Insert(offer.plugin.clone());
+                out = Chosen::Insert(offer.plugin.clone(), None);
+            } else if let Some(sound) = sounds.get(cursor - matches.len()) {
+                out = Chosen::Insert(PluginRef::Builtin(sound.of), Some(sound.name));
             }
         }
 
@@ -266,13 +322,18 @@ pub fn show(
 
 /// What the rows under it change: the notes, or the sound.
 fn heading(ui: &mut Ui, notes: bool) {
-    if !notes {
-        ui.add_space(6.0);
-    }
     let text = match notes {
         true => "For the notes, before the instrument",
         false => "For the sound",
     };
+    title(ui, text, !notes);
+}
+
+/// A heading in the list, `below` other rows or at its top.
+fn title(ui: &mut Ui, text: &str, below: bool) {
+    if below {
+        ui.add_space(6.0);
+    }
     ui.label(RichText::new(text).small().strong().color(theme::text_dim()));
 }
 
@@ -316,9 +377,51 @@ fn row(ui: &mut Ui, offer: &Offer, highlighted: bool) -> bool {
     clicked
 }
 
+/// One sound: its name, and pushed right what makes it.
+fn sound_row(ui: &mut Ui, sound: &Sound, highlighted: bool) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(sound.of.display_name()).small().color(theme::text_dim()));
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                clicked = ui.selectable_label(highlighted, sound.name).clicked();
+            });
+        });
+    });
+    clicked
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_something_is_for_finds_it_and_so_do_the_sounds_there_are() {
+        let c = Catalogue::builtins();
+        let mut b = Browsing::new(TrackId(1), PluginSlot::Instrument);
+        let mut first = |typed: &str| {
+            b.filter_to(typed.into());
+            (b.offers(&c).first().map(|o| o.name.clone()), b.sounds(&c))
+        };
+        for (typed, name) in [
+            ("sing", "Speech Synth"),
+            ("vocal", "Speech Synth"),
+            ("grand piano", "Strings"),
+            ("trumpet", "Winds"),
+            ("rhodes", "Electric Piano"),
+            ("808", "Drum Machine"),
+            ("organ", "Tonewheel Organ"),
+        ] {
+            assert_eq!(first(typed).0.as_deref(), Some(name), "{typed}");
+        }
+        let (_, sounds) = first("violin");
+        assert!(sounds.iter().any(|s| s.of == BuiltinId::Strings), "{sounds:?}");
+        assert!(first("vi").1.is_empty(), "too little to go by");
+        assert!(first("").1.is_empty());
+        // And none of an effect's in an instrument's place.
+        let fx = |id: BuiltinId| c.offers().iter().any(|o| o.plugin == PluginRef::Builtin(id) && o.kind == PluginKind::Effect);
+        assert!(!first("warm").1.iter().any(|s| fx(s.of)));
+    }
 
     #[test]
     fn a_slot_only_offers_what_can_fill_it() {
