@@ -21,6 +21,7 @@ pub mod amp;
 pub mod chorus;
 pub(crate) mod common;
 pub mod convolution;
+pub mod deesser;
 pub mod delay;
 pub mod dynamics;
 pub mod eq;

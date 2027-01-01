@@ -2457,6 +2457,20 @@ lane with points is in charge for the whole song, not only under its clips.
   - Bypassed, it lets the sound through as it came, and what is on its parts is
     skipped.
   - 7 presets, which set how it splits and put no effects on the parts.
+- **De-esser** — **[GUI]** in every effect picker: turns what is sharp in a voice down for
+  as long as it is sharp.
+  - It goes by how much there is over a frequency beside how much there is under it, and
+    not by how loud the voice is, so a line sung softly needs no other setting. What is not
+    sharp comes out as it went in, to the bit.
+  - The picture is the last four seconds: how sharp the voice was, and from the top what
+    was taken. Drag the line across to where a sound begins to be too sharp.
+  - *At most* is how much may go before a voice lisps. *What is high* turns down a shelf,
+    *All of it* the whole voice. *What is taken* lets you hear that by itself: there
+    should be an "s" in it here and there, and no words.
+  - No latency, 0.2 % of a core. 7 presets, two of them for guitar strings and cymbals.
+  - On the built-in singer's "she sells sea shells" the "s" came down by 3 dB or so as it is
+    set at first, and the vowels by nothing. It has not been tried on real singers. A
+    project with one in it does not open in a version from before it.
 - **Transient Shaper** — **[GUI]** *attack* and *sustain*, up or down by as much as
   24 dB. It goes by how a sound moves and not by how loud it is: there is no
   threshold, and a soft hit is shaped like a hard one.

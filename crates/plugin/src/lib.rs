@@ -915,10 +915,12 @@ pub enum BuiltinId {
     Split,
     /// A synth on the other end of a cable, which is sent the notes.
     External,
+    /// The de-esser: what is sharp in a voice turned down.
+    DeEsser,
 }
 
 impl BuiltinId {
-    pub const ALL: [BuiltinId; 59] = [
+    pub const ALL: [BuiltinId; 60] = [
         BuiltinId::PolySynth,
         BuiltinId::Gain,
         BuiltinId::LowPass,
@@ -978,6 +980,7 @@ impl BuiltinId {
         BuiltinId::Shaper(ShaperId::KeyRange),
         BuiltinId::Split,
         BuiltinId::External,
+        BuiltinId::DeEsser,
     ];
 
     pub fn display_name(self) -> &'static str {
@@ -1024,6 +1027,7 @@ impl BuiltinId {
             BuiltinId::Shaper(s) => s.name(),
             BuiltinId::Split => "Split",
             BuiltinId::External => "External Instrument",
+            BuiltinId::DeEsser => "De-esser",
         }
     }
 
@@ -1253,6 +1257,7 @@ mod builtin_id {
             BuiltinId::Shaper(ShaperId::KeyRange) => "KeyRange",
             BuiltinId::Split => "Split",
             BuiltinId::External => "External",
+            BuiltinId::DeEsser => "DeEsser",
         }
     }
 

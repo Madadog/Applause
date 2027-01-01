@@ -79,7 +79,9 @@ fn all_of(id: BuiltinId, quieter: f32, louder: f32, but: &[&str]) {
         .collect();
     let chord = [chord.clone(), chord];
     let list = presets(id);
-    assert!(list.len() >= 12, "{id:?} comes with {}", list.len());
+    // One knob that matters, or two, has fewer uses than a compressor.
+    let least = if id == BuiltinId::DeEsser { 6 } else { 12 };
+    assert!(list.len() >= least, "{id:?} comes with {}", list.len());
     let mut wrong = Vec::new();
     for (k, preset) in list.iter().enumerate() {
         assert!(
@@ -116,6 +118,11 @@ fn the_limiters_are_as_loud_as_they_say() {
 #[test]
 fn the_multiband_compressors_are_as_loud_as_what_went_in() {
     all_of(BuiltinId::Multiband, -2.0, 2.0, &[]);
+}
+
+#[test]
+fn the_de_essers_only_take_away() {
+    all_of(BuiltinId::DeEsser, -3.0, 0.05, &[]);
 }
 
 #[test]

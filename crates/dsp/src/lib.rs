@@ -136,6 +136,7 @@ pub fn make(id: BuiltinId) -> Box<dyn Plugin> {
         BuiltinId::Machinery => machinery::make(),
         BuiltinId::Shaper(s) => shapers::make(s),
         BuiltinId::External => external::make(),
+        BuiltinId::DeEsser => effects::deesser::make(),
     }
 }
 
