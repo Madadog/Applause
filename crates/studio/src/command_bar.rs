@@ -533,6 +533,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Versions", "Track"),
     ("Reference", "Mixer"),
     ("Outputs", "Mixer"),
+    ("Two Mixes", "Mixer"),
 ];
 
 /// The verbs that choose notes by a rule: a menu of their own inside Notes.
@@ -1071,7 +1072,7 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["track.set-low-shelf-", "track.set-high-shelf-"]),
             Group::ids(&["monitor."]),
             // Mixer snapshots (`Category::Routing` in the model).
-            Group::ids(&["scene."]),
+            Group::ids(&["scene."]).but_not(&["scene.compare", "scene.compare-"]),
             // Looking into the mix, and taking sound out of any point of it.
             // The window itself is under View.
             Group::ids(&["visualiser."]),
@@ -1091,6 +1092,12 @@ pub const MENUS: &[Menu] = &[
         groups: &[
             Group::ids(&["outputs.add-headphones", "outputs.as-the-song", "outputs.click"]),
             Group::ids(&["outputs."]),
+        ],
+    },
+    Menu {
+        label: "Two Mixes",
+        groups: &[
+            Group::ids(&["scene.compare", "scene.compare-"]),
         ],
     },
     Menu {

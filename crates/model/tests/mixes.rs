@@ -64,7 +64,7 @@ fn each_of_two_mixes_has_its_own_faders_effects_and_master() {
     let b = d.clone();
 
     d.apply(R::SwapMix);
-    assert_eq!(chain(&d), [(5, true, Some(0.25)), (7, false, None)].map(|(a, b, c)| (a, b, c)));
+    assert_eq!(chain(&d), [(7, false, None), (5, true, Some(0.25))]);
     assert_eq!((d.track(T).unwrap().gain_db, d.master.strip.gain_db), (0.0, 0.0));
     assert_eq!(d.master.strip.fx[0].params.first().map(|p| p.1), song().master.strip.fx[0].params.first().map(|p| p.1));
     assert_eq!(d.track(T).unwrap().lanes, b.track(T).unwrap().lanes, "its lane waits for it");
