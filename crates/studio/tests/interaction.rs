@@ -9569,6 +9569,26 @@ fn a_clips_sides_drag_in_the_roll() {
     assert_eq!(song(&after), song(&now)[2..].to_vec());
 }
 
+/// The first note of a part goes right inside its start, and its last right before its
+/// end: the pen writes them there rather than taking hold of the clip's side.
+#[test]
+fn a_note_is_written_right_beside_a_clips_side() {
+    let (mut h, track, clip) = roll_app_with(Tool::Pencil);
+    let clip_now =
+        |h: &Harness<'static, App>| h.state().session.document().track(track).unwrap().clips[0].clone();
+    let was = clip_now(&h);
+    let p = at(&h, clip, MusicalTime::ZERO, 50);
+    drag(&mut h, pos2(p.x + 3.5, p.y), pos2(p.x + 30.0, p.y));
+    h.run();
+    assert_eq!(clip_now(&h).notes.len(), was.notes.len() + 1);
+    let p = at(&h, clip, was.len, 48);
+    click(&mut h, pos2(p.x - 3.5, p.y));
+    h.run();
+    let now = clip_now(&h);
+    assert_eq!((now.start, now.len), (was.start, was.len));
+    assert_eq!(now.notes.len(), was.notes.len() + 2);
+}
+
 #[test]
 fn the_tools_are_picked_from_the_sidebar_and_the_number_keys() {
     let (mut h, _, clip) = roll_app_with(Tool::Pencil);

@@ -106,8 +106,11 @@ const EDGE_W: f32 = 5.0;
 /// moved, wherever it is pressed: a 1/128 seen from far off has no room for two
 /// ends. It is resized from nearer, or by the arrow keys.
 const HELD_W: f32 = 6.0;
-/// How close to a clip's side counts as grabbing it, either side of the line.
+/// How close to a clip's side counts as grabbing it: with a tool that takes hold of
+/// things, either side of the line. One that writes takes it from outside, a
+/// little wider, because the first note of a part is written right inside its start.
 const SIDE_W: f32 = 4.0;
+const SIDE_OUT_W: f32 = 6.0;
 /// The tool buttons down the sidebar: their size, and where they start under
 /// the gutter's other rows.
 const TOOL_W: f32 = 26.0;
@@ -1277,7 +1280,7 @@ impl<'a> Roll<'a> {
                 }
                 Some(_) => ui.ctx().set_cursor_icon(CursorIcon::Grab),
                 None if handle.is_some() => {}
-                None if tool != Tool::Knife && self.side_at(parts, x).is_some() => {
+                None if tool != Tool::Knife && self.side_at(parts, x, tool).is_some() => {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                 }
                 None => {
@@ -1598,7 +1601,7 @@ impl<'a> Roll<'a> {
                 pitch: pf,
             };
         }
-        if let Some((clip, left)) = self.side_at(parts, x) {
+        if let Some((clip, left)) = self.side_at(parts, x, tool) {
             return Grab::Side { clip, left };
         }
         if self.ghost_at(canvas, parts, ghosts, x, y).is_some() || self.just_opened(ui) {
@@ -1697,7 +1700,7 @@ impl<'a> Roll<'a> {
             ui.data_mut(|d| d.insert_temp(self.fresh_key(ui), Some(hit.note)));
             return vec![Intent::cursor(Edit::Selection(sel))];
         }
-        if self.side_at(parts, x).is_some() {
+        if self.side_at(parts, x, self.tools.tool).is_some() {
             return Vec::new();
         }
         match self.ghost_at(canvas, parts, ghosts, x, y) {
@@ -1890,7 +1893,7 @@ impl<'a> Roll<'a> {
             Tool::Knife | Tool::Bend | Tool::Modulation => false,
         };
         let pitch = self.state.pitch.at(y, canvas.height());
-        let inside = self.room_at(parts, tick).filter(|_| self.side_at(parts, x).is_none());
+        let inside = self.room_at(parts, tick).filter(|_| self.side_at(parts, x, tool).is_none());
         if let (true, Some(part), Some(pitch)) = (draws, inside, pitch) {
             let len = match tool {
                 Tool::Pencil => self.tools.pencil.unwrap_or(NoteLen::Last),
@@ -2886,11 +2889,21 @@ impl<'a> Roll<'a> {
 
     /// The side of an edited clip within grabbing distance of `x`: the clip,
     /// and whether it is its start.
-    fn side_at(&self, parts: &[Part], x: f32) -> Option<(ClipId, bool)> {
+    fn side_at(&self, parts: &[Part], x: f32, tool: Tool) -> Option<(ClipId, bool)> {
+        let (within, outside) = match tool {
+            Tool::Pencil | Tool::Repeat => (2.0, SIDE_OUT_W),
+            _ => (SIDE_W, SIDE_W),
+        };
+        // Right beside one clip may be right inside the next.
+        let near = |out: f32| {
+            (-within..=0.0).contains(&out)
+                || (0.0..=outside).contains(&out)
+                    && (out <= within || part_at(parts, self.view.tick_at(x)).is_none())
+        };
         parts.iter().rev().find_map(|p| {
-            if (x - self.view.x_of(p.end())).abs() <= SIDE_W {
+            if near(x - self.view.x_of(p.end())) {
                 Some((p.clip, false))
-            } else if (x - self.view.x_of(p.start)).abs() <= SIDE_W {
+            } else if near(self.view.x_of(p.start) - x) {
                 Some((p.clip, true))
             } else {
                 None

@@ -520,6 +520,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Move, Size and Divide", "Notes"),
     ("Chords", "Notes"),
     ("Grids", "Edit"),
+    ("Chords of the Song", "Edit"),
     ("In the Roll", "Notes"),
     ("Reshape", "Notes"),
     ("Writing on Notes", "Notes"),
@@ -649,8 +650,6 @@ pub const MENUS: &[Menu] = &[
                 "edit.split-at-ends",
             ]),
             Group::ids(&["edit.insert-bars", "edit.delete-bars", "clip.paste-at-bar"]),
-            // Correcting the chords and the key the notes were heard to be in.
-            Group::ids(&["harmony."]),
         ],
     },
     Menu {
@@ -818,6 +817,11 @@ pub const MENUS: &[Menu] = &[
     Menu {
         label: "Move, Size and Divide",
         groups: &[Group::ids(NOTE_NUDGES)],
+    },
+    // Writing them, and correcting the chords and the key the notes were heard to be in.
+    Menu {
+        label: "Chords of the Song",
+        groups: &[Group::ids(&["harmony."])],
     },
     // The timeline's grid, the notes', and what is about both, inside Edit.
     Menu {

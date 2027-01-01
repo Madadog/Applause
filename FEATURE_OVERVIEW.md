@@ -1065,7 +1065,7 @@ Limits:
   the chords as a clip of held notes, each close to the one before, over its bass note.
   Of the loop if the playhead is in it, or else of the song; on the selected
   instrument's track if it is free there, or else on a new track.
-- **From the keyboard** — **[Menu]** Edit ▸ Set Chord..., Set Key...
+- **From the keyboard** — **[Menu]** Edit ▸ Chords of the Song ▸ Set Chord..., Set Key...
   (the loop if the playhead is in it, else the playhead's bar; a key runs on to
   the next one set), Chords and Keys Back to Automatic, Use Selected Tracks in
   Chords and Key... (auto, always, never).
@@ -1115,7 +1115,8 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   beside them. Clicking a ghost note opens its clip with that note selected.
 - **Notes are drawn only inside a clip being edited** (they may hang past its
   end, as before); a click outside one clears the selection instead.
-- **A clip's sides drag in the canvas** — the resize cursor shows where — and
+- **A clip's sides drag in the canvas** — the resize cursor shows where: with the pen
+  just outside the clip, so that the first note is written right at its start — and
   the clip follows live. Dragging the end in or out changes its length;
   dragging the start in drops the notes it uncovers (as Trim Clip Start
   does), and dragging it out leaves every note where it was in the song.
