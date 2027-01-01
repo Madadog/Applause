@@ -84,6 +84,9 @@ pub struct Input {
     /// are worked out with the pinned chords in place.
     pub chord_pins: Vec<ChordPin>,
     pub key_pins: Vec<KeySpan>,
+    /// Chords that some of the notes were made from, which those may be too few to say: a
+    /// bass line's. Not an answer, but something to go by along with the notes.
+    pub said: Vec<ChordSpan>,
 }
 
 /// What [`analyse`] found. Spans are in order and do not overlap; a gap between
@@ -171,6 +174,9 @@ impl Analysis {
     }
 }
 
+/// How far chords are believed that notes were made from. Less than a part that plays others.
+const SAID: f32 = 0.5;
+
 /// Read the harmony of a song.
 pub fn analyse(input: &Input) -> Analysis {
     let sorted: Vec<Vec<PatternNote>> = input.tracks.iter().map(|t| in_order(&t.notes)).collect();
@@ -191,6 +197,10 @@ pub fn analyse(input: &Input) -> Analysis {
         }
     }
     let mut row = chords::row(&grid, &heard, None);
+
+    if !input.said.is_empty() {
+        heard.add(&grid, &chords::as_notes(&input.said), SAID);
+    }
 
     // Where those say nothing, the held single notes may say it between them:
     // three tracks of one note each are a chord.

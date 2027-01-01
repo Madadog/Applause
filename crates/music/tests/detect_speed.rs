@@ -59,6 +59,7 @@ fn song(tracks: usize, bars: i64) -> Input {
         tempo: TempoMap::constant(120.0),
         chord_pins: Vec::new(),
         key_pins: Vec::new(),
+        said: Vec::new(),
     }
 }
 

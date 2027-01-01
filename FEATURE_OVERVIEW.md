@@ -241,6 +241,8 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   should without the mixer. (A new MIDI track gets the built-in synth, or
   whatever Preferences ▸ "New MIDI tracks get" says — an empty slot is one of the
   choices.)
+  The Strings and the Winds, which are many instruments each, go by the one they are here
+  and in the mixer: `Grand Piano`, `Upright Bass`.
 - Rename track — **[GUI]** double-click the name, in the header column or on a
   mixer strip: the field opens seeded with the current name and selected, so
   typing replaces it. Enter commits as one undo entry, Escape abandons. Also
@@ -1059,7 +1061,11 @@ Limits:
   instrument (a Drum Machine, a SoundFont's percussion bank), name or notes; a
   held single note counts only if it fits the others; chromatic runs do not
   count. Always Use and Never Use overrule it. A
-  muted clip is left out, a muted track is not.
+  muted clip is left out, a muted track is not. A bass line or a chord part out of the
+  library of loops that was given chords of its own to go over (in a song that had none)
+  says those as well as its notes do, for as long as nobody has edited it: a piano that is
+  put over a bass line plays the chords the bass line was made over. Notes you write yourself
+  count for more.
 - **For other features** **[Headless]**: `edit::harmony::of(&doc)` reads a
   document there and then; `Reader::settle` gives the app's cached reading,
   brought up to date. Ask it `.at(tick)`, `.chords_in(a, b)`, `.keys_in(a, b)`.

@@ -86,6 +86,15 @@ pub fn nearest(v: &Values) -> (usize, bool) {
     SHELF.nearest(|id| v.get(id))
 }
 
+/// What one of these is called, by its parameters.
+pub fn called(params: &[(u32, f64)]) -> &'static str {
+    let mut v = Values::default();
+    for (id, value) in params {
+        v.set(*id, *value as f32);
+    }
+    INSTRUMENTS[nearest(&v).0].name
+}
+
 /// All of it as it stands.
 fn values(desk: &Desk<'_, '_>) -> Values {
     let mut v = Values::default();

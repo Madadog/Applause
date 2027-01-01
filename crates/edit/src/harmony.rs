@@ -41,6 +41,8 @@ use applause_model::note::Note;
 use applause_model::track::Track;
 use applause_model::tuning::Tuning;
 use applause_music::detect::{analyse, TrackNotes};
+use applause_music::Pattern;
+use applause_time::MusicalTime;
 pub use applause_music::PatternNote;
 
 pub use applause_music::detect::{
@@ -61,7 +63,33 @@ pub fn input(doc: &Document) -> Input {
         tempo: doc.tempo.clone(),
         chord_pins: doc.harmony.chords.clone(),
         key_pins: doc.harmony.keys.clone(),
+        said: said(doc),
     }
+}
+
+/// The chords that loops in the song were made over, if they were given some and are as they
+/// were written: what a bass line goes over is not to be guessed from the bass line.
+fn said(doc: &Document) -> Vec<ChordSpan> {
+    let mut out: Vec<ChordSpan> = Vec::new();
+    for c in (doc.tracks.iter().filter(|t| !is_kit(t))).flat_map(|t| &t.clips) {
+        let Some(made) = c.made.as_ref().filter(|m| !c.muted && m.is_as_written(c)) else { continue };
+        let Some(changes) = &made.recipe.changes else { continue };
+        let here = doc.tempo.segments().iter().rev().find(|s| MusicalTime::from_beats(s.start_beat) <= c.start);
+        let Some(meter) = here.map(|s| (s.numer, s.denom)) else { continue };
+        let bar = Pattern::bar(meter).0.max(1);
+        let (first, over) = (made.from.0.div_euclid(bar), made.from.0.rem_euclid(bar));
+        let bars = (c.len.0 + over).div_euclid(bar) + 1;
+        for s in changes.over(meter, first, bars as u32) {
+            let from = s.at.0 - over;
+            let (at, end) = (from.max(0), (from + s.len.0).min(c.len.0));
+            let span = ChordSpan { at: c.start + MusicalTime(at), len: MusicalTime(end - at), ..s };
+            // Of a band, each player's part says the same.
+            if end > at && !out.contains(&span) {
+                out.push(span);
+            }
+        }
+    }
+    out
 }
 
 fn heard(t: &Track, tuning: Option<&Tuning>) -> TrackNotes {

@@ -25,6 +25,7 @@
 
 use applause_time::MusicalTime;
 
+use crate::pattern::PatternNote;
 use crate::theory::{Chord, ChordSpan, Key, PitchClass, Quality};
 
 use super::evidence::{Evidence, Heard};
@@ -518,4 +519,17 @@ pub fn resample(
         row[b] = most.1;
     }
     row
+}
+
+/// Chords as somebody would hold them, high enough to be nobody's bass.
+pub fn as_notes(chords: &[ChordSpan]) -> Vec<PatternNote> {
+    let held = |c: &ChordSpan| {
+        let c = *c;
+        let mut keys: Vec<u8> = c.chord.tones().map(|t| 72 + t.0 % 12).collect();
+        keys.sort_unstable();
+        keys.into_iter().map(move |pitch| PatternNote { at: c.at, len: c.len, pitch, velocity: 1.0 })
+    };
+    let mut out: Vec<PatternNote> = chords.iter().flat_map(held).collect();
+    out.sort_by_key(|n| (n.at, n.pitch));
+    out
 }

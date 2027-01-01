@@ -871,7 +871,11 @@ impl Slots<'_> {
         });
         resp.on_hover_text(match (instance, trouble) {
             (Some(_), Some(t)) => format!("{said} {}", crate::apart::said(t)),
-            (Some(_), None) => format!("{said}\nClick to open it; right-click to replace it"),
+            (Some(i), None) => {
+                let plugin = plugin_name(&i.plugin);
+                let of = if plugin == said { String::new() } else { format!(", of {plugin}") };
+                format!("{said}{of}\nClick to open it; right-click to replace it")
+            }
             (None, _) => "This track has nothing to play its notes. Click to choose an instrument".into(),
         });
         out
@@ -1036,9 +1040,13 @@ fn dashed(p: &egui::Painter, r: Rect, color: egui::Color32) {
 }
 
 /// What a row is labelled. The plugin's own name for a built-in; for a hosted
-/// one, the last meaningful part of its key rather than a whole path.
+/// one, the last meaningful part of its key rather than a whole path. The strings
+/// and the winds are many instruments each, and go by which it is.
 pub fn name(instance: &PluginInstance) -> String {
-    plugin_name(&instance.plugin)
+    match crate::faces::which(instance) {
+        Some(which) => which.into(),
+        None => plugin_name(&instance.plugin),
+    }
 }
 
 /// The same, of a plugin that is in no slot.
@@ -1060,6 +1068,17 @@ mod tests {
             ));
         }
         t
+    }
+
+    #[test]
+    fn a_plugin_that_is_many_instruments_goes_by_which_it_is() {
+        let mut i = PluginInstance::new(ProcessorId(1), PluginRef::Builtin(BuiltinId::Strings));
+        for (called, sets) in crate::faces::strings::SETS.iter() {
+            i.params = sets.iter().map(|(id, v)| (*id, f64::from(*v))).collect();
+            assert_eq!(name(&i), *called);
+        }
+        i.plugin = PluginRef::Builtin(BuiltinId::PolySynth);
+        assert_eq!(name(&i), "PolySynth");
     }
 
     #[test]

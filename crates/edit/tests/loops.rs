@@ -5,9 +5,10 @@ use applause_edit_shared as _;
 
 use applause_edit::action::{Edit, Outcome};
 use applause_edit::loops::cast::preset;
+use applause_edit::loops::catalogue::entries;
 use applause_edit::loops::place::{made_with, place, rewrite, Onto, Placed};
 use applause_edit::loops::sound::Sounds;
-use applause_edit::loops::{Chair, Changes, Form, Ground, PartKind, Piece, Recipe};
+use applause_edit::loops::{Chair, Changes, Form, Ground, Kind, PartKind, Piece, Recipe};
 use applause_edit::{Driver, Focus, Selection};
 use applause_model::automation::AutomationCommand;
 use applause_model::clip::{Clip, ClipCommand};
@@ -527,4 +528,31 @@ fn one_that_takes_the_place_of_another_brings_its_own_instrument() {
     let theirs = on(&d, track);
     assert_eq!(try_out(&mut d, "bass/walking"), track);
     assert_eq!(on(&d, track), theirs);
+}
+
+#[test]
+fn a_bass_line_says_which_chords_it_was_made_over() {
+    let (mut right, mut all, mut wrong) = (0, 0, Vec::new());
+    for p in entries().iter().filter(|e| e.kind == Kind::Bass).map(|e| e.id) {
+        let mut recipe = Recipe::new(p);
+        let key = applause_edit::loops::HOME;
+        recipe.changes = Some(Changes::new(recipe.suits(false), key));
+        let changes = recipe.changes.clone().unwrap();
+        let mut d = Desk::new();
+        if recipe.meter().is_some_and(|m| m != (4, 4)) {
+            continue;
+        }
+        d.put(&recipe, 0, Onto::New).unwrap();
+        let heard = applause_edit::harmony::of(d.doc());
+        for span in changes.over((4, 4), 0, 4).iter().filter(|s| s.at.0 < BAR.0 * 4) {
+            let got = heard.chord_at(span.at + span.len / 2).map(|s| s.chord);
+            all += 1;
+            match got.is_some_and(|c| c.root == span.chord.root && c.tones().any(|t| (t.0 + 12 - c.root.0) % 12 == 3) == span.chord.tones().any(|t| (t.0 + 12 - span.chord.root.0) % 12 == 3)) {
+                true => right += 1,
+                false => wrong.push(format!("{p}: {} for {}", got.map_or("none".into(), |c| c.name(None)), span.chord.name(None))),
+            }
+        }
+    }
+    println!("{right} of {all} {:#?}", &wrong[..wrong.len().min(60)]);
+    assert!(right * 20 >= all * 19);
 }

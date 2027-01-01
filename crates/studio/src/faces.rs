@@ -566,6 +566,16 @@ pub fn accent(id: BuiltinId) -> Color32 {
     })
 }
 
+/// Which of the instruments it is that one of the built-ins can be: a grand piano, a bass.
+/// None for those that are one instrument with many sounds.
+pub fn which(instance: &applause_model::plugin::PluginInstance) -> Option<&'static str> {
+    match builtin(&instance.plugin)? {
+        BuiltinId::Strings => Some(strings::called(&instance.params)),
+        BuiltinId::Winds => Some(winds::called(&instance.params)),
+        _ => None,
+    }
+}
+
 fn builtin(plugin: &PluginRef) -> Option<BuiltinId> {
     match plugin {
         PluginRef::Builtin(id) => Some(*id),

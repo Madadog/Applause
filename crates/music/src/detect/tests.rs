@@ -31,6 +31,7 @@ fn song(tracks: Vec<TrackNotes>) -> Input {
         tempo: TempoMap::constant(120.0),
         chord_pins: Vec::new(),
         key_pins: Vec::new(),
+        said: Vec::new(),
     }
 }
 
