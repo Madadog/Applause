@@ -224,7 +224,7 @@ impl Arrange<'_> {
 
     /// The lines on a clip, and the marks of those that are held.
     pub(super) fn paint_moments(&self, p: &egui::Painter, canvas: Rect, r: Rect, c: &AudioClip) {
-        if r.height() < MIN_H || !self.moments.on && c.timing.is_plain() {
+        if r.height() < MIN_H || !self.moments.on && c.timing.in_time() {
             return;
         }
         let ink = theme::clip_mix();

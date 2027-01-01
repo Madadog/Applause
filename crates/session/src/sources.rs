@@ -58,6 +58,7 @@ use applause_dsp::sampler::levels::Owned;
 use applause_model::clip::{AudioClip, AudioSource, Care};
 use applause_model::ids::ClipId;
 use applause_model::list::Seen;
+use applause_dsp::tune::hand::{self, Voice};
 use applause_model::timing::Timing;
 use applause_model::plugin::{BuiltinId, PluginRef};
 use applause_model::track::Track;
@@ -86,13 +87,17 @@ struct RenderKey {
 }
 
 /// A [`Timing`] as a hash key, bit by bit.
-type Held = Vec<[u64; 2]>;
+type Held = (Vec<[u64; 2]>, Vec<[u64; 4]>);
 
 fn held(timing: &Timing) -> Held {
-    match timing.is_plain() {
+    let held = match timing.in_time() {
         true => Vec::new(),
         false => (timing.held().iter()).map(|h| [h.at.to_bits(), h.to.to_bits()]).collect(),
-    }
+    };
+    let sung = timing.sung().iter().map(|s| {
+        [s.from, s.to, s.by.into(), s.steady.into()].map(f64::to_bits)
+    });
+    (held, sung.collect())
 }
 
 /// [`AudioSource`] as a hash key. The model's type is compared, serialized and
@@ -214,14 +219,15 @@ fn warp_of(clip: &AudioClip) -> Warp {
 
 /// The recording of `clip` with its moments moved, where it has to be made for it.
 fn to_retime(clip: &AudioClip) -> Option<(SourceKey, Held)> {
-    let wanted = !clip.timing.is_plain() && !at_once(&warp_of(clip), clip.algo);
+    let wanted = !clip.timing.is_plain() && !at_once(&warp_of(clip), clip.algo, &clip.timing);
     (wanted && !clip.muted).then(|| ((&clip.source).into(), held(&clip.timing)))
 }
 
 /// Whether a clip that is stretched so is stretched from its recording as it was made,
-/// its moments moved on the way, and not from one that has them moved already.
-fn at_once(warp: &Warp, algo: StretchAlgo) -> bool {
-    !warp.is_identity() && algo == StretchAlgo::Spectral && warp.pitch_semitones == 0.0
+/// its moments moved on the way, and not from one that has them moved already. One whose
+/// notes are sung otherwise has to have that done first.
+fn at_once(warp: &Warp, algo: StretchAlgo, timing: &Timing) -> bool {
+    timing.sung().is_empty() && !warp.is_identity() && algo == StretchAlgo::Spectral && warp.pitch_semitones == 0.0
 }
 
 /// What is to be made beside the song.
@@ -238,12 +244,14 @@ enum Job {
     },
     /// Listened to, for where something is struck in it.
     Listen { key: SourceKey, whole: Arc<Source> },
+    /// Listened to, for the notes a voice sings in it.
+    Sing { key: SourceKey, whole: Arc<Source> },
     /// A recording with its moments moved, and what was made of it before.
     Retime {
         key: (SourceKey, Held),
         whole: Arc<Source>,
         timing: Timing,
-        before: Vec<(Vec<retimed::Cut>, Arc<Source>)>,
+        before: Vec<Retimed>,
     },
 }
 
@@ -252,6 +260,7 @@ enum Made {
     Render(RenderKey, Arc<Source>),
     Retimed((SourceKey, Held), Retimed),
     Struck(SourceKey, Vec<f64>),
+    Heard(SourceKey, Arc<Voice>),
 }
 
 impl Job {
@@ -275,7 +284,7 @@ impl Job {
             // clip never reaches.
             Self::Stretch { key, whole, offset, len, warp, how, timing } => {
                 let long = len as f64 / warp.stretch.max(1e-9);
-                let made = match !timing.is_plain() && at_once(&warp, how.0) {
+                let made = match !timing.is_plain() && at_once(&warp, how.0, &timing) {
                     true => {
                         let all = retimed::cuts(&timing, whole.frames(), rate);
                         let part = retimed::part(&all, (offset, long), warp.stretch, len);
@@ -295,9 +304,11 @@ impl Job {
                 Made::Struck(key, hits.collect())
             }
             Self::Retime { key, whole, timing, before } => {
-                let cuts = retimed::cuts(&timing, whole.frames(), rate);
-                let sound = retimed::made(&whole, &cuts, rate, &before);
-                Made::Retimed(key, Retimed { cuts, sound })
+                Made::Retimed(key, retimed::whole(whole, &timing, rate, &before))
+            }
+            Self::Sing { key, whole } => {
+                let sides: Vec<&[f32]> = (0..whole.channels()).map(|c| whole.channel(c)).collect();
+                Made::Heard(key, Arc::new(hand::voice(&sides, rate as f32)))
             }
         }
     }
@@ -379,6 +390,10 @@ pub struct SourcePark {
     /// and whether all of the song's are to be.
     struck: HashMap<SourceKey, Vec<f64>>,
     listening: bool,
+    /// What is sung in those that somebody wanted to know it of, and the one that is
+    /// wanted now.
+    voices: HashMap<SourceKey, Arc<Voice>>,
+    singing: Option<AudioSource>,
     /// What is being made beside the song.
     working: Option<Receiver<Made>>,
     /// Whether the song may want a clip stretched that is not.
@@ -408,6 +423,8 @@ impl SourcePark {
             renders: HashMap::new(),
             retimed: HashMap::new(),
             struck: HashMap::new(),
+            voices: HashMap::new(),
+            singing: None,
             listening: false,
             working: None,
             due: true,
@@ -534,8 +551,39 @@ impl SourcePark {
         self.struck.get(&source.into()).map(Vec::as_slice)
     }
 
+    /// What is sung in `source`, once that is known. Asked for, it is listened to beside
+    /// the song, and after what is to be heard.
+    pub fn voice(&mut self, source: &AudioSource) -> Option<Arc<Voice>> {
+        if let Some(voice) = self.voices.get(&source.into()) {
+            return Some(Arc::clone(voice));
+        }
+        if self.singing.as_ref() != Some(source) {
+            self.singing = Some(source.clone());
+            self.due = true;
+        }
+        None
+    }
+
+    /// The same, listened to here and now.
+    pub fn voice_now(&mut self, source: &AudioSource) -> Option<Arc<Voice>> {
+        if let Some(voice) = self.voices.get(&source.into()) {
+            return Some(Arc::clone(voice));
+        }
+        let (key, whole) = (source.into(), self.get(source)?);
+        self.put(Job::Sing { key, whole }.done(self.sample_rate));
+        self.voices.get(&source.into()).cloned()
+    }
+
     /// A recording to listen to, if there is one that is to be.
     fn to_hear(&self, document: &Document) -> Option<Job> {
+        let wanted = self.singing.as_ref().and_then(|source| {
+            let key = SourceKey::from(source);
+            let whole = self.peek(source).filter(|_| !self.voices.contains_key(&key))?;
+            Some(Job::Sing { key, whole })
+        });
+        if wanted.is_some() {
+            return wanted;
+        }
         let clips = document.tracks.iter().flat_map(|t| t.audio_clips.iter());
         clips.filter(|_| self.listening).find_map(|c| {
             let key = SourceKey::from(&c.source);
@@ -546,7 +594,7 @@ impl SourcePark {
 
     /// What a clip that asks for `req` is stretched from, if it is here.
     fn stretched_from(&self, req: &Warped<'_>) -> Option<Arc<Source>> {
-        match req.timing.is_plain() || at_once(&req.warp, req.algo) {
+        match req.timing.is_plain() || at_once(&req.warp, req.algo, req.timing) {
             true => self.peek(req.source),
             false => self.retimed(req.source, req.timing),
         }
@@ -557,7 +605,7 @@ impl SourcePark {
         let key = to_retime(clip).filter(|key| !self.retimed.contains_key(key))?;
         let whole = self.peek(&clip.source)?;
         let same = self.retimed.iter().filter(|(k, _)| k.0 == key.0);
-        let before = same.map(|(_, r)| (r.cuts.clone(), Arc::clone(&r.sound))).collect();
+        let before = same.map(|(_, r)| r.clone()).collect();
         let timing = clip.timing.clone();
         Some(Job::Retime { key, whole, timing, before })
     }
@@ -569,6 +617,7 @@ impl SourcePark {
             Made::Retimed(key, made) => drop(self.retimed.insert(key, made)),
             // Nothing that is played has to do with it.
             Made::Struck(key, hits) => return drop(self.struck.insert(key, hits)),
+            Made::Heard(key, voice) => return drop(self.voices.insert(key, voice)),
         }
         self.edition = another();
     }
@@ -841,6 +890,7 @@ impl SourcePark {
         };
         self.retimed.retain(|(source, _), _| there(source));
         self.struck.retain(|source, _| there(source));
+        self.voices.retain(|source, _| there(source));
         self.meanwhile.forget_gone(document);
         if (self.held(), self.recorded.len()) != held {
             self.edition = another();
@@ -864,6 +914,7 @@ impl SourcePark {
         self.retimed
             .retain(|key, _| key.0 != SourceKey::File(path.to_path_buf()));
         self.struck.remove(&SourceKey::File(path.to_path_buf()));
+        self.voices.remove(&SourceKey::File(path.to_path_buf()));
         self.edition = another();
     }
 

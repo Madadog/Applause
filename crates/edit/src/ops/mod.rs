@@ -54,4 +54,5 @@ pub mod tighten;
 pub mod tonal;
 pub mod tracks;
 pub mod tuned;
+pub mod voice;
 pub mod written;

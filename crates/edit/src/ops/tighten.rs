@@ -131,7 +131,7 @@ pub fn moved(doc: &Document, rate: u32, all: &Together, moves: &[(f64, f64)]) ->
         }
         let hit = |&(at, to): &(f64, f64)| Held { at: timing.played(under(at)), to: under(to) };
         held.extend(here.iter().map(hit));
-        cmds.extend(set(track, &run, Timing::of(held)));
+        cmds.extend(set(track, &run, timing.holding(held)));
     }
     cmds
 }
@@ -196,7 +196,7 @@ pub fn carried(
         let mut held: Vec<Held> = timing.held().iter().filter(outside).copied().collect();
         held.extend([low, high].map(|to| Held { at: timing.played(to), to }));
         held.push(Held { at: timing.played(under(from)), to: under(to) });
-        let timing = Timing::of(held);
+        let timing = timing.holding(held);
         out.extend(run.iter().map(|c| (track, c.id, timing.clone())));
     }
     out
@@ -218,14 +218,14 @@ pub fn with_its_run(doc: &Document, rate: u32, track: TrackId, clip: ClipId) -> 
 pub fn held_at(timing: &Timing, at: f64) -> Timing {
     let mut held = timing.held().to_vec();
     held.push(Held { at, to: timing.heard(at) });
-    Timing::of(held)
+    timing.holding(held)
 }
 
 /// Let go of what is held at the moment `at` of a clip's recording: it is where those
 /// about it have it then.
 pub fn let_go(timing: &Timing, at: f64) -> Timing {
     let others = timing.held().iter().filter(|h| (h.at - at).abs() > 1e-6);
-    Timing::of(others.copied().collect())
+    timing.holding(others.copied().collect())
 }
 
 /// Have what was moved in these clips go only `by` so much of the way: at nought it is as
@@ -234,8 +234,8 @@ pub fn loosened(all: &Together, by: f64) -> Vec<Command> {
     let one = |(track, c): &Placed| {
         let held = c.timing.held().iter().map(|h| Held { at: h.at, to: h.at + (h.to - h.at) * by });
         let timing = match by <= 0.0 {
-            true => Timing::default(),
-            false => Timing::of(held.collect()),
+            true => c.timing.holding(Vec::new()),
+            false => c.timing.holding(held.collect()),
         };
         set(*track, std::slice::from_ref(c), timing)
     };

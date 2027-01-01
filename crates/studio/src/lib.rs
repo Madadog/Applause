@@ -212,6 +212,7 @@ pub mod upright;
 pub mod verbs;
 pub mod view;
 pub mod visualiser;
+pub mod voice_roll;
 #[cfg(target_os = "emscripten")]
 pub mod web;
 

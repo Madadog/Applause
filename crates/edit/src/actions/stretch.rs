@@ -16,7 +16,9 @@ use super::clip::has_audio;
 use super::clips;
 use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Request, Value};
 use crate::ops::clips::Kind;
-use crate::ops::stretch::{self as ops, End, Pull, Together};
+use crate::ops::stretch::{self as ops, End, Placed, Pull, Together};
+use crate::ops::tonal::Tones;
+use crate::ops::voice;
 
 pub fn install(r: &mut Registry) {
     let k = Category::Clip;
@@ -57,6 +59,10 @@ pub fn install(r: &mut Registry) {
         Action::new("clip.as-played", "As It Was Played", k, |c| loosen(c, 0.0))
             .when(is_retimed)
             .or_say(|c| has_audio(c).then_some("Nothing in it was moved")),
+        Action::new("clip.tune-voice", "Correct the Pitch of a Voice", k, tune).when(has_audio),
+        Action::new("clip.as-sung", "Pitch as It Was Sung", k, as_sung)
+            .when(|c| clips(c).iter().any(|r| is_tuned(&r.kind)))
+            .or_say(|c| has_audio(c).then_some("No note of it was changed")),
     ]);
 }
 
@@ -75,8 +81,32 @@ fn tighten<const N: i64>(id: &'static str, title: &'static str) -> Action {
 /// Whether something in one of the selected clips is heard at another moment than it was
 /// played.
 fn is_retimed(c: &Ctx) -> bool {
-    let moved = |kind: &Kind| matches!(kind, Kind::Audio(a) if !a.timing.is_plain());
+    let moved = |kind: &Kind| matches!(kind, Kind::Audio(a) if !a.timing.in_time());
     clips(c).iter().any(|r| moved(&r.kind))
+}
+
+fn is_tuned(kind: &Kind) -> bool {
+    matches!(kind, Kind::Audio(a) if !a.timing.sung().is_empty())
+}
+
+/// Every note of the selected recordings onto the nearest of the song's scale, or the
+/// nearest there is where it has none.
+fn tune(c: &mut Ctx) -> Outcome {
+    let Some(all) = together(c) else {
+        return Outcome::refused("no audio clip is selected");
+    };
+    let tones = c.prefs.scale.map_or(Tones::ALL, Tones::of_scale);
+    let clips = all.clips().iter().map(|(track, c)| (*track, c.id)).collect();
+    Outcome::request(Request::TuneVoice { clips, tones })
+}
+
+fn as_sung(c: &mut Ctx) -> Outcome {
+    let all = together(c).map(|all| all.clips().to_vec()).unwrap_or_default();
+    let back = |(track, c): &Placed| {
+        let one = std::slice::from_ref(&(*track, c.clone())).to_vec();
+        voice::set(&one, &c.timing.clone().singing(Vec::new()))
+    };
+    Outcome::commands(all.iter().flat_map(back).collect())
 }
 
 /// Have what was moved in the selected clips go only so much of the way.

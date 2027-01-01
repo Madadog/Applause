@@ -138,6 +138,8 @@ pub use applause_dsp::{retro, strings, winds};
 pub use applause_dsp::speech;
 /// The curve of the two shelves at the end of a channel.
 pub use applause_dsp::shelves::response as shelf_response;
+/// What is sung in a recording, and a note of it.
+pub use applause_dsp::tune::hand::{Heard as HeardNote, Voice};
 /// The ways of singing that can be written on a note.
 pub use applause_dsp::speech::ways as singing;
 

@@ -12,15 +12,65 @@ use std::sync::Arc;
 
 use applause_dsp::parts::stretch;
 use applause_engine::Source;
-use applause_model::timing::Timing;
+use applause_dsp::tune::hand::{self, Note};
+use applause_model::timing::{Sung, Timing};
 
 /// A place in the recording and where in what is made of it that is, in samples.
 pub(crate) type Cut = (i64, i64);
 
 /// What was made before, and of which pieces.
+#[derive(Clone)]
 pub(crate) struct Retimed {
     pub cuts: Vec<Cut>,
     pub sound: Arc<Source>,
+    /// The notes that are sung otherwise, and the recording with them, in its own time.
+    notes: Vec<Note>,
+    sung: Arc<Source>,
+}
+
+/// All of `recording` as `timing` has it: first what is sung otherwise, then when.
+pub(crate) fn whole(
+    recording: Arc<Source>,
+    timing: &Timing,
+    rate: u32,
+    before: &[Retimed],
+) -> Retimed {
+    let place = |seconds: f64| (seconds * f64::from(rate)).round() as i64;
+    let note = |s: &Sung| Note {
+        from: place(s.from),
+        to: place(s.to),
+        by: s.by,
+        steady: s.steady,
+    };
+    let notes: Vec<Note> = timing.sung().iter().map(note).collect();
+    let sung = match notes.is_empty() {
+        true => recording,
+        false => match before.iter().find(|b| b.notes == notes) {
+            Some(same) => Arc::clone(&same.sung),
+            None => {
+                let here: Vec<&[f32]> =
+                    (0..recording.channels()).map(|c| recording.channel(c)).collect();
+                // The one it has most of its notes from.
+                let shared = |b: &&Retimed| b.notes.iter().filter(|n| notes.contains(n)).count();
+                let had = before.iter().filter(|b| shared(b) > 0).max_by_key(shared);
+                let was: Vec<&[f32]> = had.map_or(Vec::new(), |b| {
+                    (0..b.sung.channels()).map(|c| b.sung.channel(c)).collect()
+                });
+                let had = had.map(|b| (&b.notes[..], &was[..]));
+                Source::new(hand::sung(&here, rate as f32, &notes, had))
+            }
+        },
+    };
+    let cuts = cuts(timing, sung.frames(), rate);
+    let sound = match timing.in_time() {
+        true => Arc::clone(&sung),
+        false => {
+            let same = before.iter().filter(|b| b.notes == notes);
+            let before: Vec<_> = same.map(|b| (b.cuts.clone(), Arc::clone(&b.sound))).collect();
+            made(&sung, &cuts, rate, &before)
+        }
+    };
+    Retimed { cuts, sound, notes, sung }
 }
 
 /// The pieces that `whole` is cut into at `rate`, all of it from where it would begin.
@@ -216,5 +266,21 @@ mod tests {
         for at in [18_000, 54_000, 90_000] {
             assert!(loud(at) > 0.6 && loud(at - 200) < 0.3, "{at}: {} {}", loud(at), loud(at - 200));
         }
+    }
+
+    #[test]
+    fn notes_are_sung_first_and_then_moved_and_neither_makes_the_other_again() {
+        let x = |i: usize| (1..6).map(move |h| (TAU * 220.0 * f64::from(h) * i as f64 / 48e3).sin() / f64::from(h));
+        let recording = Source::mono((0..96_000).map(|i| 0.2 * x(i).sum::<f64>() as f32).collect());
+        let sung = Timing::default().singing(vec![Sung { from: 0.5, to: 1.0, by: 1.0, steady: 0.0 }]);
+        let first = super::whole(Arc::clone(&recording), &sung, RATE, &[]);
+        assert!(first.sound.channel(0) != recording.channel(0));
+        let both = sung.holding(vec![Held { at: 1.2, to: 1.3 }, Held { at: 1.5, to: 1.5 }]);
+        let then = super::whole(Arc::clone(&recording), &both, RATE, std::slice::from_ref(&first));
+        assert!(Arc::ptr_eq(&then.sung, &first.sung));
+        assert_eq!(then.sound.channel(0), made(&first.sung, &cuts(&both, 96_000, RATE), RATE, &[]).channel(0));
+        // And plain again it is the recording itself.
+        let back = super::whole(Arc::clone(&recording), &Timing::default(), RATE, &[then]);
+        assert!(Arc::ptr_eq(&back.sound, &recording));
     }
 }

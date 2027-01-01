@@ -9,9 +9,12 @@
 //! dragged on them, and silence is cut by cutting the clips, and all of it can be
 //! dragged back afterwards.
 
+use std::sync::Arc;
+
 use applause_dsp::beat::{self, Beat};
 use applause_dsp::written::{self, Hit, Melody};
-use applause_model::clip::{AudioClip, ClipCommand, StretchAlgo};
+use applause_dsp::tune::hand::Voice;
+use applause_model::clip::{AudioClip, AudioSource, ClipCommand, StretchAlgo};
 use applause_model::ids::{ClipId, TrackId};
 use applause_model::track::Track;
 use applause_model::Command;
@@ -193,6 +196,12 @@ impl Session {
     pub fn melody_of(&mut self, at: (TrackId, ClipId)) -> Result<Melody, String> {
         let (sides, rate) = self.as_written(at)?;
         Ok(written::melody(&sides[0], &sides[sides.len() - 1], rate))
+    }
+
+    /// What is sung in this recording, listened to now if it has not been.
+    pub fn voice_of(&mut self, source: &AudioSource) -> Result<Arc<Voice>, String> {
+        let none = || "there is no sound for that clip".to_string();
+        self.sources.voice_now(source).ok_or_else(none)
     }
 
     /// The drums this clip plays, likewise. See [`written::drums`].

@@ -277,6 +277,13 @@ same thread works that out first, as a new recording of the piece the clip reads
 to hold is decided in `edit/src/ops/tighten.rs`, for the actions and for the lines on a
 clip (`studio/src/arrange/moments.rs`) alike.
 
+The notes of a voice that are to be sung at another pitch are kept in the same place, and
+are of the recording too: they are made first (`dsp/src/tune/hand.rs`, which is the pitch
+corrector told where to go), phrase by phrase, and a phrase that is as it was is taken
+from what was made before. What is sung in a recording is heard once, on that thread and
+only when somebody asks (`Session::voice`), and is never saved: a note that nobody changed
+is known only from listening again (`edit/src/ops/voice.rs`).
+
 The inputs of the device are the machine's in the same way, and three things
 about them live beside the plan rather than in it. The engine measures every
 input channel only while somebody is looking (`Shared::watch_inputs`), so an

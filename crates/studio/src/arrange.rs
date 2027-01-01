@@ -1438,6 +1438,12 @@ impl<'a> Arrange<'a> {
                             row(ui, "Melody", "clip.melody-to-notes");
                             row(ui, "Drums", "clip.drums-to-notes");
                         });
+                        ui.menu_button("Pitch", |ui| {
+                            row(ui, "Correct the Pitch of a Voice", "clip.tune-voice");
+                            row(ui, "As It Was Sung", "clip.as-sung");
+                            ui.separator();
+                            row(ui, "Show the Notes, to Move Them", "view.open-piano");
+                        });
                         ui.menu_button("Timing", |ui| {
                             row(ui, "Tighten to the Beats", "clip.tighten-beats");
                             row(ui, "Tighten to Eighths", "clip.tighten-eighths");
@@ -1587,6 +1593,13 @@ impl<'a> Arrange<'a> {
                     .doc
                     .track(h.track)
                     .is_some_and(|t| t.clips.iter().any(|c| c.id == h.clip));
+                if !midi && self.audio(h.track, h.clip).is_some() {
+                    // And a recording opens there for the notes that are sung in it.
+                    let mut sel = self.sel.clone();
+                    sel.select_clip(h.track, h.clip);
+                    out.push(Intent::cursor(Edit::Selection(sel)));
+                    out.push(Intent::act("view.open-piano"));
+                }
                 if midi {
                     let mut sel = self.sel.clone();
                     sel.select_clip(h.track, h.clip);
@@ -4462,7 +4475,7 @@ pub(crate) fn paint_wave(
     let half = (r.height() * 0.5 - 2.0).max(1.0);
     let read = source_frames(clip, offset, columns.tempo, columns.rate);
     // Which moment of the recording that is, if some of them were moved.
-    let (plain, rate) = (clip.timing.is_plain(), f64::from(columns.rate));
+    let (plain, rate) = (clip.timing.in_time(), f64::from(columns.rate));
     let frame = |at: u64| match (plain, read(at)) {
         (true, at) => at,
         (false, at) => (clip.timing.played(at as f64 / rate) * rate).round() as i64,

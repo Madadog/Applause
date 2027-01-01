@@ -691,6 +691,8 @@ pub const MENUS: &[Menu] = &[
                 "clip.tighten-",
                 "clip.loosen",
                 "clip.as-played",
+                "clip.tune-voice",
+                "clip.as-sung",
                 "clip.toggle-reverse-selected",
                 "clip.set-offset-selected",
                 "clip.resample-",
@@ -712,6 +714,7 @@ pub const MENUS: &[Menu] = &[
             ]),
             Group::ids(&["clip.cut-silence-selected"]),
             Group::ids(&["clip.melody-to-notes", "clip.drums-to-notes"]),
+            Group::ids(&["clip.tune-voice", "clip.as-sung"]),
             // How long it lasts, and what that does to it.
             Group::ids(&[
                 "clip.fit-to-bars",

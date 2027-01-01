@@ -424,6 +424,12 @@ pub enum Request {
         clips: crate::ops::stretch::Together,
         grid: MusicalTime,
     },
+    /// Put every note that is sung in these clips on the nearest of these, by listening to
+    /// them — see [`crate::ops::voice`].
+    TuneVoice {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+        tones: crate::ops::tonal::Tones,
+    },
     /// Have these clips and the song go at one tempo with their beats on one another, by
     /// listening to them — see [`crate::ops::beat`].
     OneTempo {

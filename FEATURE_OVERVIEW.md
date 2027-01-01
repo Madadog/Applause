@@ -816,6 +816,29 @@ Limits:
     recording that was cut up and still reads on.
   - A hit cannot be dragged past the one beside it. The new timing is worked out beside
     the song, as a stretch is, and the clip is heard as it was until it is ready.
+- **The pitch of a recorded voice, note by note** — what is sung is heard by listening, and
+  any note of it can be put where it was meant. Its loudness, its words and the colour of
+  the voice stay, and so does everything that is not near a note that was changed: that is
+  the recording itself. The file is not touched. For one voice, or anything else that
+  plays one note at a time.
+  - **All at once** — *Correct the Pitch of a Voice*, under *Pitch* in a right-click on an
+    audio clip and in *Recording* inside Clip: every note goes to the nearest one of the
+    song's scale, or to the nearest key if the song has no scale. Slides and vibrato stay
+    as they were, only higher or lower. *As It Was Sung* there takes all of it back.
+  - **By hand** — double-click the clip, or select it with the piano roll open. Where the
+    roll is there are now the notes that were heard, each with its pitch drawn through it
+    as it really goes. Drag one up or down: it lands on a key (Alt lets it go between
+    them, Escape puts it back), and an outline stays where it was sung. Click or drag a
+    box to pick several, which then go together. The arrow keys move them by a semitone,
+    with Shift by an octave and with Alt by ten cents; Delete puts them back. A
+    double-click puts a note on the nearest key, and a second one puts it back.
+  - **Steadier** beside the keys takes out as much of the wavering within a note as you
+    like, for the picked notes or for all. *Cut in Two Here* in a right-click is for two
+    notes that were heard as one.
+  - The pieces of a recording that was cut up and still reads on are changed together, so
+    a cut in a note is not heard. A clip that is played higher or lower shows its notes
+    as it plays them. The new sound is made beside the song, only the phrase that was
+    changed, and the clip is heard as it was until it is ready.
 - **Write a recording as notes** — **[Menu]**, *Write as Notes* in a right-click on an
   audio clip, and in *Recording* inside Clip. The notes go on a new track under the
   recording, in a clip as long as it, where they were played and not on a grid; the
@@ -4971,6 +4994,10 @@ start again, with what was autosaved.
 - Tightening a recording has been tried on made-up drums only, not on real playing. Two
   microphones that are tightened one after the other, and not together, can end up with
   different timings.
+
+- Correcting a voice has been tried on the built-in singer only, not on a real
+  recording. It goes by the twelve ordinary keys, whatever tuning the song has. A project
+  with a corrected voice in it does not open in a version from before that.
 
 - The bolts of the Prepared Piano keep the highs of its lowest strings between
   the bolt and the bridge, out of the damper's reach: those notes take a second

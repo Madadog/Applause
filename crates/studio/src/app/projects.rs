@@ -158,6 +158,8 @@ per_project! {
         behind: crate::app::BehindNotes,
         /// Where the sounds of the notes it sings are.
         sung: crate::piano::sounds::Kept,
+        /// What is picked of a recording's notes, where the roll is.
+        voice_roll: crate::voice_roll::State,
         take_clipped: crate::app::TakeClipped,
         browsing: Option<crate::browser::Browsing>,
         picking: Option<crate::banks::picker::Picker>,

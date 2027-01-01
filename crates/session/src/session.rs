@@ -78,6 +78,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use applause_dsp::tune::hand::Voice;
 use applause_engine::{
     BuildError, Captured, Config, Control, DisposalWorker, Engine, EngineHandle, FinishedMidi,
     Health, Monitor, NodeId, ProbePoint, ProcId, ProgramUpdate, Shared, Tap,
@@ -2375,6 +2376,12 @@ impl Session {
     /// something is struck in them, so that [`Waveforms::struck`] can say it.
     pub fn listen_for_hits(&mut self, on: bool) {
         self.sources.listen(on);
+    }
+
+    /// What is sung in a recording, once it has been listened to, which is done beside the
+    /// song from when this is asked on: [`poll`](Self::poll) brings it.
+    pub fn voice(&mut self, source: &AudioSource) -> Option<Arc<Voice>> {
+        self.sources.voice(source)
     }
 
     /// Whether a clip is waiting to be stretched. [`poll`](Self::poll) brings it, so

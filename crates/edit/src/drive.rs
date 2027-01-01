@@ -1162,6 +1162,19 @@ impl Driver {
                 });
                 session.edit_all(cmds)
             }
+            R::TuneVoice { clips, tones } => {
+                use crate::ops::voice;
+                let rate = session.sample_rate() as u32;
+                let mut did = voice::Did::default();
+                let mut cmds = Vec::new();
+                for run in voice::runs(session.document(), rate, &clips) {
+                    let heard = session.voice_of(&run[0].1.source)?;
+                    let doc = session.document();
+                    cmds.extend(voice::corrected(doc, rate, &run, &heard, tones, &mut did));
+                }
+                done.status = Some(did.said());
+                session.edit_all(cmds)
+            }
             R::OneTempo { clips, song, keep } => {
                 use crate::ops::beat;
                 let these = beat::listened_to(&clips);
