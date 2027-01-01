@@ -793,6 +793,29 @@ Limits:
   - *Set Stretch Algorithm…* takes `resample` (tape), `spectral` (what keeps the
     pitch), `voice` (that, and the voice) or `wsola`: from short slices laid over one another, rougher, and there for
     songs that have it.
+- **The timing inside a recording** — **[GUI]** loose playing can be pulled onto the beat,
+  all of it at once or a hit at a time. Nothing is cut: what lies between two hits is
+  made a little longer or shorter, its pitch stays, and the recording itself is not
+  touched. It works on recorded playing with clear hits, such as drums, guitar or
+  piano; singing has few of them.
+  - **All at once** — *Timing* in a right-click on an audio clip, and inside Clip:
+    *Tighten to the Beats*, *to Eighths*, *to Eighth Triplets* or *to Sixteenths*.
+    Every hit goes to the line it is nearest to; one that is about half way between two
+    lines goes along with those around it. What was done is said underneath, with how
+    far off the playing was. *Half as Tight* gives half of the looseness back, as often
+    as you like, and *As It Was Played* all of it.
+  - **By hand** — *Hits in recordings, to move them* under **Show** in the toolbar, or
+    *Show the Hits, to Move Them* in the same menu, draws a line at every hit. Drag one:
+    it goes onto the grid (Alt lets it go free, Escape puts it back), and the hits on
+    either side stay where they are. A plate by the pointer says where it is now and how
+    many milliseconds from where it was played. Lines with a handle are held in place; a
+    double-click holds a hit where it is or lets go of it again, and a double-click
+    between two of them makes a place to hold where no hit was heard.
+  - **Several microphones at one playing** — the selected clips are listened to together
+    and all get the same timing, so that they stay in step. So do the pieces of a
+    recording that was cut up and still reads on.
+  - A hit cannot be dragged past the one beside it. The new timing is worked out beside
+    the song, as a stretch is, and the clip is heard as it was until it is ready.
 - **Write a recording as notes** — **[Menu]**, *Write as Notes* in a right-click on an
   audio clip, and in *Recording* inside Clip. The notes go on a new track under the
   recording, in a clip as long as it, where they were played and not on a grid; the
@@ -4884,6 +4907,10 @@ start again, with what was autosaved.
 - What is drawn on a note (slides, vibrato, words) is dropped by the
   Arpeggiator; the other effects for notes hand it on. A project with one in it
   does not open in a version from before them.
+
+- Tightening a recording has been tried on made-up drums only, not on real playing. Two
+  microphones that are tightened one after the other, and not together, can end up with
+  different timings.
 
 - The bolts of the Prepared Piano keep the highs of its lowest strings between
   the bolt and the bridge, out of the damper's reach: those notes take a second

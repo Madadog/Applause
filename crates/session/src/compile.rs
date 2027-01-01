@@ -73,6 +73,7 @@ use applause_model::track::{Shelf, Track, TrackKind};
 use applause_model::tuning::{sounds, Tuning};
 use applause_model::Document;
 use applause_plugin::{lined_up, BuiltinId, mark_events, NoteEvent, EVERY_CHANNEL, Place, PluginRef};
+use applause_model::timing::Timing;
 use applause_time::{MusicalTime, TempoMap};
 
 use crate::kept::Kept;
@@ -91,6 +92,12 @@ pub trait Resources {
     /// than played as silence, so a clip beneath it shows through — the same
     /// rule mute follows.
     fn source(&self, source: &AudioSource) -> Option<Arc<Source>>;
+
+    /// The same with its moments heard when `timing` has them, once that has been made.
+    /// Until then it is played as it was recorded.
+    fn retimed(&self, _source: &AudioSource, _timing: &Timing) -> Option<Arc<Source>> {
+        None
+    }
 
     /// A finished pitch-preserving render of a clip's region, if one exists, and
     /// where in it the region begins.
@@ -152,6 +159,8 @@ pub struct Warped<'a> {
     pub algo: StretchAlgo,
     /// How carefully it is read where its pitch is changed too.
     pub care: Care,
+    /// When what is in the source is heard: `offset` is a place in that.
+    pub timing: &'a Timing,
 }
 
 /// When a track's input is heard through its strip.
@@ -1271,7 +1280,7 @@ pub fn reads_on(
         true => a.offset_samples - read(b),
         false => b.offset_samples - read(a),
     };
-    a.source == b.source && like(a) == like(b) && next.abs() <= 2
+    a.source == b.source && a.timing == b.timing && like(a) == like(b) && next.abs() <= 2
 }
 
 /// One audio clip, or `None` if the session has no audio for it.
@@ -1325,7 +1334,13 @@ fn placed(
     if len == 0 {
         return None;
     }
-    let source = ctx.resources.source(&c.source)?;
+    let mut source = ctx.resources.source(&c.source)?;
+    let mut there = true;
+    if !c.timing.is_plain() {
+        let made = ctx.resources.retimed(&c.source, &c.timing);
+        there = made.is_some();
+        source = made.unwrap_or(source);
+    }
     let offset = recount(c.offset_samples, counted, rate);
     let least = |soft: bool| if soft { u64::from(rate / SOFT).min(len / 2) } else { 0 };
     let fades = (
@@ -1345,7 +1360,6 @@ fn placed(
         .care(care)
         .fades(fades.0, fades.1);
 
-    let mut there = true;
     if !warp.is_identity() {
         // Varispeed first, so the clip is in the right place whatever happens
         // next — then, if the pitch-preserving render exists, swap to it.
@@ -1358,6 +1372,7 @@ fn placed(
                 warp,
                 algo: c.algo,
                 care,
+                timing: &c.timing,
             };
             let made = ctx.resources.warped(&req);
             there = made.is_some();

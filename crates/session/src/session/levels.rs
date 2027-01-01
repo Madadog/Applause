@@ -146,7 +146,46 @@ impl Session {
         let mono: Vec<f32> = (0..frames)
             .map(|k| sides.iter().map(|side| side[k]).sum())
             .collect();
-        Ok(beat::beat(&mono, self.sample_rate() as f32))
+        Ok(beat::beat(&mono, self.sample_rate()))
+    }
+
+    /// Where something is struck in what these clips play together, as they are heard now,
+    /// in seconds of the song. Clips of several tracks are several microphones at the
+    /// same playing, and what is struck in one of them is struck in all.
+    pub fn hits_of(&mut self, clips: &[(TrackId, ClipId)]) -> Result<Vec<f64>, String> {
+        let all = clips.iter().filter_map(|at| Some((at.0, self.audio_clip(*at)?)));
+        let all: Vec<(TrackId, AudioClip)> = all.collect();
+        let Some(from) = all.iter().map(|(_, c)| c.start).min() else {
+            return Err("there is no audio clip to listen to".into());
+        };
+        let mut tracks: Vec<TrackId> = all.iter().map(|(t, _)| *t).collect();
+        tracks.sort_unstable();
+        tracks.dedup();
+        let mut mix: Vec<f32> = Vec::new();
+        for track in tracks {
+            let plain = |c: &AudioClip| AudioClip {
+                gain_db: 0.0,
+                fade_in: MusicalTime::ZERO,
+                fade_out: MusicalTime::ZERO,
+                muted: false,
+                ..c.clone()
+            };
+            let clips: Vec<_> =
+                all.iter().filter(|(t, _)| *t == track).map(|(_, c)| plain(c)).collect();
+            let first = clips.iter().map(|c| c.start).min().unwrap_or(from);
+            let at = (self.samples(first) - self.samples(from)) as usize;
+            let sides = self.heard_together(track, clips)?;
+            let long = at + sides.first().map_or(0, Vec::len);
+            mix.resize(mix.len().max(long), 0.0);
+            for side in &sides {
+                mix[at..].iter_mut().zip(side).for_each(|(m, x)| *m += x);
+            }
+        }
+        let rate = self.cfg.sample_rate;
+        let begins = self.samples(from) as f64;
+        let hits = applause_dsp::parts::stretch::hits::find(&[&mix], rate);
+        let hits = hits.into_iter().map(|at| (begins + at as f64) / f64::from(rate));
+        Ok(hits.collect())
     }
 
     /// The melody of what this clip plays, as it is played now, in seconds from where it
@@ -176,7 +215,7 @@ impl Session {
         let sides = self.heard_alone(at.0, &plain)?;
         match sides.is_empty() {
             true => Err("there was nothing to listen to".into()),
-            false => Ok((sides, self.sample_rate() as f32)),
+            false => Ok((sides, self.sample_rate())),
         }
     }
 

@@ -512,6 +512,7 @@ impl Menu {
 /// rather than from the bar, which is for what every project has.
 const INSIDE: &[(&str, &str)] = &[
     ("Recording", "Clip"),
+    ("Timing", "Clip"),
     ("Resampling", "Settings"),
     ("Drums", "Track"),
     ("Select Notes", "Notes"),
@@ -686,6 +687,9 @@ pub const MENUS: &[Menu] = &[
                 "clip.match-tempo-heard",
                 "clip.tempo-from-recording",
                 "clip.own-speed",
+                "clip.tighten-",
+                "clip.loosen",
+                "clip.as-played",
                 "clip.toggle-reverse-selected",
                 "clip.set-offset-selected",
                 "clip.resample-",
@@ -721,6 +725,15 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["clip.toggle-reverse-selected", "clip.set-offset-selected"]),
             // How it is read when its length or pitch is not its own.
             Group::ids(&["clip.resample-"]),
+        ],
+    },
+    // When what is in a recording is heard.
+    Menu {
+        label: "Timing",
+        groups: &[
+            Group::ids(&["clip.tighten-"]),
+            Group::ids(&["clip.loosen", "clip.as-played"]),
+            Group::ids(&["view.toggle-timing"]),
         ],
     },
     Menu {
@@ -1167,6 +1180,7 @@ pub const MENUS: &[Menu] = &[
             ]),
             Group::ids(&["view."]).but_not(&[
                 "view.toggle-knife",
+                "view.toggle-timing",
                 "view.toggle-keyboard",
                 "view.toggle-history",
                 "view.insert-",

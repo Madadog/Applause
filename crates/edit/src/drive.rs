@@ -1139,6 +1139,29 @@ impl Driver {
                 done.status = Some(format!("Cut out the silence: {left} clip(s) left"));
                 session.edit_all(cmds)
             }
+            R::Tighten { clips, grid } => {
+                use crate::ops::tighten;
+                let ids: Vec<_> = clips.clips().iter().map(|(t, c)| (*t, c.id)).collect();
+                let hits = session.hits_of(&ids)?;
+                let (doc, rate) = (session.document(), session.sample_rate() as u32);
+                let (moves, did) = tighten::targets(&doc.tempo, &hits, grid);
+                let cmds = tighten::moved(doc, rate, &clips, &moves);
+                let ms = |s: f64| (s * 1000.0).round();
+                done.status = Some(match (did.on, cmds.is_empty()) {
+                    (0, _) => "Nothing was heard in it that is near a line of the grid".into(),
+                    (_, true) => "It is on the grid already".into(),
+                    (on, false) => format!(
+                        "{on} hits are on the grid now, moved by {} ms on average and {} at most{}",
+                        ms(did.mean),
+                        ms(did.most),
+                        match did.between {
+                            0 => String::new(),
+                            n => format!("; {n} between its lines went along"),
+                        }
+                    ),
+                });
+                session.edit_all(cmds)
+            }
             R::OneTempo { clips, song, keep } => {
                 use crate::ops::beat;
                 let these = beat::listened_to(&clips);

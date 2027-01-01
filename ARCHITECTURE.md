@@ -270,6 +270,13 @@ asked for through `Resources::meanwhile`), and so are the clips that were change
 the same edit: a loop in pieces changes once, all of it together. The document has
 the new clip from the start; only what is played waits.
 
+What is struck in a clip can be held at another moment than it was played
+(`model/src/timing.rs`): a list of places in the recording and where each is heard. The
+same thread works that out first, as a new recording of the piece the clip reads
+(`session/src/retimed.rs`), and stretches the result if the clip is stretched too. What
+to hold is decided in `edit/src/ops/tighten.rs`, for the actions and for the lines on a
+clip (`studio/src/arrange/moments.rs`) alike.
+
 The inputs of the device are the machine's in the same way, and three things
 about them live beside the plan rather than in it. The engine measures every
 input channel only while somebody is looking (`Shared::watch_inputs`), so an

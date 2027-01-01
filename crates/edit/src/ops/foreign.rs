@@ -406,6 +406,7 @@ mod tests {
             algo: Default::default(),
             soft: false,
             resampling: None,
+            timing: Default::default(),
         };
         let land_at = |bpm: f64| {
             let here = doc_at(bpm, &[]);

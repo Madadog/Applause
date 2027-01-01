@@ -202,6 +202,7 @@ verbs! {
     // project. What comes out of it is the same `ops::clips::split` batch
     // `clip.split-at-playhead` emits.
     "view.toggle-knife"   => "Knife",
+    "view.toggle-timing"  => "Show the Hits in Recordings",
     // The full roll, framed on the selected clips — what double-clicking a
     // MIDI clip does.
     "view.open-piano"     => "Open the Selected Clips in the Piano Roll",

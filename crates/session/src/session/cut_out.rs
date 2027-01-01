@@ -382,6 +382,7 @@ impl Session {
                     care: c.resampling,
                 }
                 .into(),
+                ClipCommand::SetAudioTiming { track, clip, timing: c.timing.clone() }.into(),
             ]);
         }
         if let Some(name) = c.name.clone() {

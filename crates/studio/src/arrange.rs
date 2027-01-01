@@ -33,6 +33,7 @@
 //! undo entry, and one engine recompile, for a gesture that is finished.
 
 mod links;
+pub mod moments;
 pub mod stretch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -287,6 +288,8 @@ pub struct Arrange<'a> {
     pub overview: Option<(u64, u64)>,
     /// Which clips have others linked to them. Worked out by the arrangement.
     pub links: Links,
+    /// The moments of the recordings, if they are shown — see [`moments`].
+    pub moments: moments::Moments,
 }
 
 /// What a right-click on the canvas landed on — see [`Arrange::clip_menu`].
@@ -334,6 +337,9 @@ enum Grab {
     /// Dragging a grip of an audio clip: the end that is held, and how far to the
     /// right of the pointer it was when it was taken hold of, in points.
     Stretch { clip: ClipId, end: End, off: f32 },
+    /// Dragging a moment of a clip's recording, at so many seconds of it, and how far to
+    /// the right of the pointer it was.
+    Moment { track: TrackId, clip: ClipId, at: f64, off: f32 },
     /// A rubber band from an empty spot, from the track it started in.
     Band { tick: MusicalTime, track: usize },
 
@@ -405,6 +411,9 @@ enum Part {
     Stretch(End),
     Fade(Side),
     Gain,
+    /// A moment of its recording, at so many seconds of it, heard so far along the canvas
+    /// — see [`moments`].
+    Moment(f64, f32),
 }
 
 impl<'a> Arrange<'a> {
@@ -550,6 +559,8 @@ impl<'a> Arrange<'a> {
         let placing = self.placing(ui, &resp, canvas, &rows);
         let going = self.stretching(ui, &resp, canvas);
         let going = going.as_ref();
+        let moment = self.carrying_moment(ui, &resp, canvas);
+        self.show_carried(moment.as_ref());
 
         self.paint_canvas(ui, canvas, &vis, &rows, &lines, live, placing, going);
         let over = self.over(ui, canvas, &rows).filter(|_| !theirs);
@@ -560,6 +571,9 @@ impl<'a> Arrange<'a> {
             out.extend(self.inline_roll(ui, rect, target));
         }
         if !theirs {
+            if let Some(going) = &moment {
+                out.extend(self.carry_moment(ui, &resp, canvas, going));
+            }
             out.extend(self.gestures(ui, &resp, canvas, &rows, live, going));
             if let Some(calm) = self.calm(&resp, canvas, &rows) {
                 crate::calm::here(ui, calm);
@@ -1128,7 +1142,7 @@ impl<'a> Arrange<'a> {
                     let h = hit.filter(|_| !resp.dragged());
                     h.iter().for_each(|h| self.over_a_grip(ui, resp, h.track, h.clip));
                 }
-                Some(Part::Edge(_)) | Some(Part::Fade(_)) => {
+                Some(Part::Edge(_) | Part::Fade(_) | Part::Moment(..)) => {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                 }
                 Some(Part::Gain) => ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical),
@@ -1179,6 +1193,10 @@ impl<'a> Arrange<'a> {
                             track: h.track,
                             clip: h.clip,
                         },
+                        Part::Moment(at, there) => {
+                            let (track, clip, off) = (h.track, h.clip, there - x);
+                            Grab::Moment { track, clip, at, off }
+                        }
                         Part::Body => {
                             // Grabbing an unselected clip selects it first, so
                             // a drag moves what is under the pointer.
@@ -1228,6 +1246,13 @@ impl<'a> Arrange<'a> {
                 ui.data_mut(|d| d.remove_temp::<Grab>(key));
             }
             out.extend(going.into_iter().flat_map(|g| self.stretch_on(ui, resp, canvas, g)));
+            return out;
+        }
+        // What it does is done by [`moments`].
+        if let Grab::Moment { .. } = grab {
+            if resp.drag_stopped() {
+                ui.data_mut(|d| d.remove_temp::<Grab>(key));
+            }
             return out;
         }
         let (x, y) = local(p);
@@ -1401,7 +1426,7 @@ impl<'a> Arrange<'a> {
                     if midi {
                         row(ui, "Save as MIDI Snippet…", "clip.save-snippet");
                     }
-                    let mut resampled = None;
+                    let (mut resampled, mut hits) = (None, false);
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
                         row(ui, "Set Gain…", "clip.set-gain-selected");
@@ -1412,6 +1437,21 @@ impl<'a> Arrange<'a> {
                         ui.menu_button("Write as Notes", |ui| {
                             row(ui, "Melody", "clip.melody-to-notes");
                             row(ui, "Drums", "clip.drums-to-notes");
+                        });
+                        ui.menu_button("Timing", |ui| {
+                            row(ui, "Tighten to the Beats", "clip.tighten-beats");
+                            row(ui, "Tighten to Eighths", "clip.tighten-eighths");
+                            row(ui, "Tighten to Eighth Triplets", "clip.tighten-triplets");
+                            row(ui, "Tighten to Sixteenths", "clip.tighten-sixteenths");
+                            ui.separator();
+                            row(ui, "Half as Tight", "clip.loosen");
+                            row(ui, "As It Was Played", "clip.as-played");
+                            ui.separator();
+                            let mut on = self.moments.on;
+                            hits = ui.checkbox(&mut on, "Show the Hits, to Move Them").clicked();
+                            if hits {
+                                ui.close();
+                            }
                         });
                         ui.menu_button("Stretch", |ui| {
                             self.stretch_rows(ui, track, clip, &mut asked)
@@ -1426,6 +1466,7 @@ impl<'a> Arrange<'a> {
                     ui.separator();
                     row(ui, "Delete", "edit.delete");
                     out.extend(resampled.map(Intent::act));
+                    out.extend(hits.then(|| Intent::act("view.toggle-timing")));
                 }
                 Under::Row(track, start) => {
                     let midi = (self.doc.track(track)).is_some_and(|t| t.kind == TrackKind::Midi);
@@ -1535,6 +1576,12 @@ impl<'a> Arrange<'a> {
             if let Some(h) = self.at(rows, x, y) {
                 if let Part::Stretch(end) = h.part {
                     return self.own_speed(h.clip, end);
+                }
+                if self.moments.on && matches!(h.part, Part::Body | Part::Moment(..)) {
+                    let held = self.hold_or_let_go(h.track, h.clip, x);
+                    if !held.is_empty() {
+                        return held;
+                    }
                 }
                 let midi = self
                     .doc
@@ -1656,7 +1703,7 @@ impl<'a> Arrange<'a> {
             // The three mix gestures have no ghost: the clip itself is drawn
             // from the [`Proposed`] mix (see [`Arrange::paint_clips`]).
             Grab::Fade { .. } | Grab::Gain { .. } | Grab::Slip { .. } => {}
-            Grab::Stretch { .. } => {}
+            Grab::Stretch { .. } | Grab::Moment { .. } => {}
         }
     }
 
@@ -1744,7 +1791,7 @@ impl<'a> Arrange<'a> {
     ) -> Vec<Intent> {
         match grab {
             // A stretch is done by `stretch_on`.
-            Grab::None | Grab::Stretch { .. } => Vec::new(),
+            Grab::None | Grab::Stretch { .. } | Grab::Moment { .. } => Vec::new(),
             // Whatever was being drawn is what lands. The three share one
             // commit because they share one value, [`Mix`].
             Grab::Fade { .. } | Grab::Gain { .. } | Grab::Slip { .. } => {
@@ -1946,7 +1993,7 @@ impl<'a> Arrange<'a> {
             }
             Grab::Resize { left: false, .. } => &[FREE, REPEAT],
             Grab::Slip { .. } => &[SLIP],
-            Grab::Resize { .. } | Grab::Stretch { .. } => &[FREE],
+            Grab::Resize { .. } | Grab::Stretch { .. } | Grab::Moment { .. } => &[FREE],
             Grab::Band { .. } => &[FREE, (hold::Key::Shift, "as well as what is selected")],
             Grab::Fade { .. } | Grab::Gain { .. } | Grab::None => &[],
         }
@@ -2086,6 +2133,12 @@ impl<'a> Arrange<'a> {
         }
         for c in &t.audio_clips {
             consider(c.id, c.start, c.len, Some(Mix::of(c)));
+        }
+        if let Some(hit) = best.as_mut().filter(|h| matches!(h.part, Part::Body | Part::Gain)) {
+            let c = t.audio_clips.iter().find(|c| c.id == hit.clip);
+            if let Some(m) = c.and_then(|c| self.moment_at(c, x)) {
+                hit.part = Part::Moment(m.at, m.x);
+            }
         }
         best
     }
@@ -2773,6 +2826,7 @@ impl<'a> Arrange<'a> {
 
         for c in &t.audio_clips {
             let c = going.and_then(|g| g.of(c.id)).unwrap_or(c);
+            let c = self.moments.now.iter().find(|now| now.id == c.id).unwrap_or(c);
             let to = pulled(c.id).map(|(left, d, least)| {
                 ops::clips::audio_side(c, left, d, least, &self.doc.tempo, self.counted())
             });
@@ -2944,6 +2998,7 @@ impl<'a> Arrange<'a> {
                 paint_wave(p, r, columns, c, offset, peaks, colour);
             }
         }
+        self.paint_moments(p, canvas, r, c);
         // The true width again, and the same test `part_at` makes, so every
         // drawn control is grabbable and every grabbable one is drawn.
         let full_w = self.view.width(c.start, c.start + c.len);
@@ -4397,7 +4452,13 @@ pub(crate) fn paint_wave(
 ) {
     let mid = r.center().y;
     let half = (r.height() * 0.5 - 2.0).max(1.0);
-    let frame = source_frames(clip, offset, columns.tempo, columns.rate);
+    let read = source_frames(clip, offset, columns.tempo, columns.rate);
+    // Which moment of the recording that is, if some of them were moved.
+    let (plain, rate) = (clip.timing.is_plain(), f64::from(columns.rate));
+    let frame = |at: u64| match (plain, read(at)) {
+        (true, at) => at,
+        (false, at) => (clip.timing.played(at as f64 / rate) * rate).round() as i64,
+    };
 
     let first = r.min.x.ceil();
     let many = (r.max.x - first).ceil().max(0.0) as usize;

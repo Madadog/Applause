@@ -271,6 +271,8 @@ pub struct App {
     /// Whether the knife is out. It changes what a click on the arrangement
     /// means and nothing else.
     pub knife: bool,
+    /// Whether the hits of the recordings are shown on their clips, to be moved.
+    pub timing: bool,
     /// Whether the mixer panel is showing along the bottom.
     pub mixer: bool,
     /// Whether the tempo lane is drawn under the ruler.
@@ -549,6 +551,7 @@ impl App {
             manager: crate::manager::Manager::default(),
             follow: true,
             knife: false,
+            timing: false,
             mixer: true,
             tempo_lane: true,
             sections_lane: true,
@@ -3484,6 +3487,7 @@ impl App {
             "view.toggle-takes" => lead_in(&self.takes_open),
             "view.toggle-inline" => self.inline,
             "view.toggle-knife" => self.knife,
+            "view.toggle-timing" => self.timing,
             "view.editor-arrange" => self.layout == Layout::Arrange,
             "view.editor-split" | "view.toggle-split" => self.layout == Layout::Split,
             "view.editor-piano" => self.layout == Layout::Piano,
@@ -4478,6 +4482,14 @@ impl App {
                     None => format!("Piano roll: {}", tool.name()),
                 };
                 self.save_settings();
+            }
+            "view.toggle-timing" => {
+                self.timing = !self.timing;
+                self.status = match self.timing {
+                    true => "Drag a line on a recording to move what is struck there; double-click to hold or let go",
+                    false => "The hits are not shown",
+                }
+                .into();
             }
             "view.toggle-knife" => {
                 self.knife = !self.knife;
@@ -5987,6 +5999,7 @@ impl App {
         // drawn from it. A surface that read the playhead directly would see a
         // different one in the ruler than in the canvas.
         self.poll_default_midi();
+        self.session.listen_for_hits(self.timing);
         let events = self.session.poll();
         if !events.is_empty() {
             self.driver.edit.prune(self.session.document());

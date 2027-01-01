@@ -38,6 +38,7 @@ use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginS
 use applause_model::routing::RoutingCommand;
 use applause_model::takes::TakeCommand;
 use applause_model::tempo::TempoCommand;
+use applause_model::timing::{Held, Timing};
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::transport::{Transient, TransportCommand};
 use applause_time::{MusicalTime, PPQN};
@@ -406,6 +407,9 @@ fn stretched() -> Bench {
         stretch: 1.5,
         pitch_semitones: 0.0,
     });
+    // And something in it is heard a little sooner than it was played.
+    let timing = Timing::of(vec![Held { at: 0.1, to: 0.08 }]);
+    b.history.edit(ClipCommand::SetAudioTiming { track, clip, timing });
     b
 }
 

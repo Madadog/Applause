@@ -383,6 +383,7 @@ impl LegacyAudioClip {
             algo: self.algo,
             soft: false,
             resampling: None,
+            timing: Default::default(),
             comp: self.comp.map(CompId),
             muted: self.muted,
             name: self.name,

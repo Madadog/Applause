@@ -49,7 +49,42 @@ pub fn install(r: &mut Registry) {
         Action::new("clip.own-speed", "Back to Its Own Speed", k, own_speed)
             .when(is_changed)
             .or_say(|c| has_audio(c).then_some("It plays at its own speed already")),
+        tighten::<1>("clip.tighten-beats", "Tighten to the Beats"),
+        tighten::<2>("clip.tighten-eighths", "Tighten to Eighths"),
+        tighten::<3>("clip.tighten-triplets", "Tighten to Eighth Triplets"),
+        tighten::<4>("clip.tighten-sixteenths", "Tighten to Sixteenths"),
+        Action::new("clip.loosen", "Half as Tight", k, |c| loosen(c, 0.5)).when(is_retimed),
+        Action::new("clip.as-played", "As It Was Played", k, |c| loosen(c, 0.0))
+            .when(is_retimed)
+            .or_say(|c| has_audio(c).then_some("Nothing in it was moved")),
     ]);
+}
+
+/// What moves every hit of the selected clips to the nearest of `N` lines in a beat.
+fn tighten<const N: i64>(id: &'static str, title: &'static str) -> Action {
+    Action::new(id, title, Category::Clip, |c| match together(c) {
+        Some(clips) => {
+            let grid = MusicalTime(MusicalTime::BEAT.0 / N);
+            Outcome::request(Request::Tighten { clips, grid })
+        }
+        None => Outcome::refused("no audio clip is selected"),
+    })
+    .when(has_audio)
+}
+
+/// Whether something in one of the selected clips is heard at another moment than it was
+/// played.
+fn is_retimed(c: &Ctx) -> bool {
+    let moved = |kind: &Kind| matches!(kind, Kind::Audio(a) if !a.timing.is_plain());
+    clips(c).iter().any(|r| moved(&r.kind))
+}
+
+/// Have what was moved in the selected clips go only so much of the way.
+fn loosen(c: &mut Ctx, by: f64) -> Outcome {
+    match together(c) {
+        Some(all) => Outcome::commands(crate::ops::tighten::loosened(&all, by)),
+        None => Outcome::refused("no audio clip is selected"),
+    }
 }
 
 /// The selected audio clips, as one.

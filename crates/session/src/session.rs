@@ -2325,6 +2325,12 @@ impl Session {
 
     // --- recording ----------------------------------------------------------
 
+    /// Whether the song's recordings are to be listened to, beside the song, for where
+    /// something is struck in them, so that [`Waveforms::struck`] can say it.
+    pub fn listen_for_hits(&mut self, on: bool) {
+        self.sources.listen(on);
+    }
+
     /// Whether a clip is waiting to be stretched. [`poll`](Self::poll) brings it, so
     /// somebody has to go on calling that until it is there.
     pub fn stretching(&self) -> bool {
@@ -3348,6 +3354,12 @@ impl<'a> Waveforms<'a> {
         self.park?.peaks(source)
     }
 
+    /// Where something is struck in `source`, in seconds of it, once it has been listened
+    /// to: see [`Session::listen_for_hits`].
+    pub fn struck(&self, source: &AudioSource) -> Option<&'a [f64]> {
+        self.park?.struck(source)
+    }
+
     /// Whether a clip is still heard as it was before it was stretched, because what it
     /// is to be is being made.
     pub fn on_its_way(&self, clip: ClipId) -> bool {
@@ -3370,6 +3382,14 @@ impl Resources for Parks<'_> {
         // loads what the document names *before* it compiles, so a read that
         // would have happened here is a read that already happened.
         self.sources.peek(source)
+    }
+
+    fn retimed(
+        &self,
+        source: &AudioSource,
+        timing: &applause_model::timing::Timing,
+    ) -> Option<Arc<applause_engine::Source>> {
+        self.sources.retimed(source, timing)
     }
 
     fn warped(&self, req: &Warped<'_>) -> Option<(Arc<applause_engine::Source>, i64)> {

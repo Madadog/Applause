@@ -516,6 +516,7 @@ impl App {
                         applause_edit::Clipboard::Clips(_)
                     ),
                     links: Default::default(),
+                    moments: crate::arrange::moments::Moments::shown(self.timing),
                     overview: (self.settings.overview)
                         .then(|| (self.session.documents(), self.session.revision())),
                 }

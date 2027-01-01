@@ -418,6 +418,12 @@ pub enum Request {
         clips: Vec<(TrackId, applause_model::ids::ClipId)>,
         below: f32,
     },
+    /// Move every hit in these clips to the nearest line of a grid, by listening to them —
+    /// see [`crate::ops::tighten`].
+    Tighten {
+        clips: crate::ops::stretch::Together,
+        grid: MusicalTime,
+    },
     /// Have these clips and the song go at one tempo with their beats on one another, by
     /// listening to them — see [`crate::ops::beat`].
     OneTempo {

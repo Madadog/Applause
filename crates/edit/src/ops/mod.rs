@@ -48,6 +48,7 @@ pub mod tables;
 pub mod takes;
 pub mod tempo;
 pub mod time;
+pub mod tighten;
 pub mod tonal;
 pub mod tracks;
 pub mod tuned;
