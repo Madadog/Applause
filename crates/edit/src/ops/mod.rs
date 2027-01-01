@@ -36,6 +36,7 @@ pub mod points;
 pub mod reach;
 pub mod score;
 pub mod sections;
+pub mod sends;
 pub mod shapes;
 pub mod sounds;
 pub mod stretch;

@@ -36,6 +36,8 @@ const GAP: f32 = 28.0;
 const APART: f32 = 12.0;
 /// Between a plugin and what works it from the side.
 const UNDER: f32 = 14.0;
+/// How far under the output of a channel its sends leave it.
+const SENDS: f32 = 14.0;
 /// Between the columns of the project.
 const COLUMN: f32 = 96.0;
 /// What a wire passing through a column has kept for it there.
@@ -106,6 +108,8 @@ pub struct Wire {
     pub colour: Option<Color32>,
     /// The channels at its ends, in the graph of the project.
     pub ends: Option<(TrackId, TrackId)>,
+    /// It is where several go by together, so nobody's in particular.
+    pub shared: bool,
     pub says: String,
 }
 
@@ -129,6 +133,13 @@ impl Gap {
             None => Dest::Before(t.row_of(None).nth(self.nth).unwrap_or(t.fx.len())),
         }
     }
+}
+
+/// Where the wires leave the box of a channel in the graph of the project: its
+/// output, and under that its sends.
+pub fn ports(channel: Rect) -> [Pos2; 2] {
+    let at = channel.right_center();
+    [at, at + vec2(0.0, SENDS)]
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -157,7 +168,7 @@ impl Plan {
 
     fn wire(&mut self, via: Vec<Pos2>, carries: Carries, on: bool) -> &mut Wire {
         let says = String::new();
-        self.wires.push(Wire { via, carries, on, colour: None, ends: None, says });
+        self.wires.push(Wire { via, carries, on, colour: None, ends: None, shared: false, says });
         self.wires.last_mut().expect("just put there")
     }
 
@@ -641,7 +652,10 @@ pub fn project(doc: &Document) -> Plan {
     }
     for (from, to, carries, says) in edges {
         let (a, b) = (column[from], column[to]);
-        let start = pos2(x(a) + CHANNEL.x, heights[&(a, Cell::Channel(from))]);
+        let mut start = pos2(x(a) + CHANNEL.x, heights[&(a, Cell::Channel(from))]);
+        if carries == Carries::Send {
+            start.y += SENDS;
+        }
         let mut via = vec![start, start];
         for c in a + 1..b {
             let y = heights[&(c, Cell::Passing(to))];
@@ -657,7 +671,8 @@ pub fn project(doc: &Document) -> Plan {
             _ => None,
         };
         if b > a + 1 && together[to] > 1 {
-            plan.wire(via[2..].to_vec(), Carries::Sound, on).ends = ends;
+            let trunk = plan.wire(via[2..].to_vec(), Carries::Sound, on);
+            (trunk.ends, trunk.shared) = (ends, true);
             via.truncate(3);
             via.push(via[2]);
         }

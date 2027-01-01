@@ -416,7 +416,7 @@ impl Matrix<'_> {
                     }
                     .into()]));
                 }
-                self.drag(
+                drag_level(
                     ui,
                     &resp,
                     id,
@@ -538,49 +538,6 @@ impl Matrix<'_> {
         out
     }
 
-    /// The level drag: relative, and one undo entry however many frames it
-    /// takes. See [`crate::intent`] — open with `Command`, continue with
-    /// `Amend`.
-    fn drag(
-        &self,
-        ui: &Ui,
-        resp: &egui::Response,
-        id: egui::Id,
-        from_db: f32,
-        value: impl Fn(f32) -> applause_model::document::Command,
-        out: &mut Vec<Intent>,
-    ) {
-        if resp.drag_started() {
-            ui.data_mut(|d| {
-                d.insert_temp(
-                    id,
-                    Drag {
-                        opened: false,
-                        db: from_db,
-                    },
-                )
-            });
-        }
-        if !resp.dragged() {
-            if resp.drag_stopped() {
-                ui.data_mut(|d| d.remove_temp::<Drag>(id));
-            }
-            return;
-        }
-        let mut drag = ui.data(|d| d.get_temp::<Drag>(id)).unwrap_or(Drag {
-            opened: false,
-            db: from_db,
-        });
-        drag.db += resp.drag_delta().y * DB_PER_POINT;
-        let cmd = value(drag.db.clamp(GAIN_MIN as f32, GAIN_MAX as f32));
-        let opened = std::mem::replace(&mut drag.opened, true);
-        ui.data_mut(|d| d.insert_temp(id, drag));
-        out.push(match opened {
-            true => Intent::Amend(vec![cmd]),
-            false => Intent::Command(vec![cmd]),
-        });
-    }
-
     fn name(&self, dest: Route) -> String {
         match dest {
             Route::Master => "Master".into(),
@@ -590,6 +547,48 @@ impl Matrix<'_> {
                 .map_or_else(|| format!("track {id}"), |t| t.name.clone()),
         }
     }
+}
+
+/// The level drag: relative, and one undo entry however many frames it
+/// takes. See [`crate::intent`] — open with `Command`, continue with
+/// `Amend`.
+pub(crate) fn drag_level(
+    ui: &Ui,
+    resp: &egui::Response,
+    id: egui::Id,
+    from_db: f32,
+    value: impl Fn(f32) -> applause_model::document::Command,
+    out: &mut Vec<Intent>,
+) {
+    if resp.drag_started() {
+        ui.data_mut(|d| {
+            d.insert_temp(
+                id,
+                Drag {
+                    opened: false,
+                    db: from_db,
+                },
+            )
+        });
+    }
+    if !resp.dragged() {
+        if resp.drag_stopped() {
+            ui.data_mut(|d| d.remove_temp::<Drag>(id));
+        }
+        return;
+    }
+    let mut drag = ui.data(|d| d.get_temp::<Drag>(id)).unwrap_or(Drag {
+        opened: false,
+        db: from_db,
+    });
+    drag.db += resp.drag_delta().y * DB_PER_POINT;
+    let cmd = value(drag.db.clamp(GAIN_MIN as f32, GAIN_MAX as f32));
+    let opened = std::mem::replace(&mut drag.opened, true);
+    ui.data_mut(|d| d.insert_temp(id, drag));
+    out.push(match opened {
+        true => Intent::Amend(vec![cmd]),
+        false => Intent::Command(vec![cmd]),
+    });
 }
 
 /// The grid cell for one source and destination, as a widget id. Absolute
