@@ -550,8 +550,8 @@ Limits:
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
   Split at Playhead, Glue Clips, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
   the row says what it will do), Rename…, Reverse, Set Gain…,
-  Normalise…, Even Out Loudness, Crossfade, Cut Out Silence…, Stretch and
-  Resampling (audio), Delete. A clip outside the selection is selected first;
+  Normalise…, Even Out Loudness, Crossfade, Cut Out Silence…, Write as Notes,
+  Stretch and Resampling (audio), Delete. A clip outside the selection is selected first;
   inside it, the menu acts on the whole selection. Right-clicking an empty
   stretch of a track offers **Paste Here**, a paste at the playhead, all the
   track's clips selected, and a clip there (MIDI) or a file imported (audio).

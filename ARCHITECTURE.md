@@ -348,6 +348,13 @@ points of the readings with the pencil's own `fit`. The window
 (`studio/src/sound_lane.rs`) asks again after it was called off. The document knows
 nothing of it: what is written is ordinary points.
 
+**What only listening to a clip can say** is asked in `session/levels.rs`, which renders
+the clip by itself on an engine made for it (`sound_of`) and hands the samples to
+`applause-dsp`: `beat.rs` for a tempo and where its beats are, `written.rs` for a melody
+or drums. What is made of the answer is in `edit/src/ops/{beat,written}.rs`, as
+ordinary commands. An engine that is made goes at 120: give it its program
+(`drain_updates`) before it is told where in the song to begin.
+
 **Any plugin can be run at a multiple of the project's rate**
 (`PluginInstance.oversampling`). The park makes it for the higher rate and puts
 `applause_dsp::oversampled::Oversampled` around it, which is a `Plugin` like any
