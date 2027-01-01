@@ -79,6 +79,8 @@ fn routing_ids() {
         "routing.delete-scene",
         "routing.rename-scene",
         "routing.recall-scene",
+        "routing.swap-mix",
+        "routing.drop-other-mix",
     ]);
 }
 
