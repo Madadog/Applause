@@ -20,6 +20,9 @@
 
 use std::ops::RangeInclusive;
 
+use applause_edit::ops::notes;
+use applause_model::tuning::{Step, Tuning};
+
 /// The pitches MIDI has. `HIGHEST + 1` semitones in total.
 pub const HIGHEST: u8 = 127;
 
@@ -169,10 +172,170 @@ fn pitch_f_of(row: f32) -> f32 {
     })
 }
 
+/// **A tuning**: what the keys sound in a roll whose song is not in twelve equal
+/// steps, in force for the length of a draw as a [`Fold`] is ([`tuned`]). The rows
+/// are keys all the same: where something is drawn or pressed between two of them
+/// it is as far between what those sound.
+struct Tune {
+    /// What each key sounds; not a number for one that is mapped to nothing.
+    sounds: [f32; 128],
+    /// The name of each, where the key's own would mislead.
+    names: Option<Vec<String>>,
+    /// The keys on which the scale begins again.
+    roots: u128,
+    /// What sounds on each row, and the same the other way round, from the
+    /// lowest pitch up.
+    by_row: Vec<f32>,
+    by_pitch: Vec<(f32, f32)>,
+}
+
+thread_local! {
+    static TUNE: std::cell::RefCell<Option<std::rc::Rc<Tune>>> = const { std::cell::RefCell::new(None) };
+}
+
+impl Tune {
+    fn of(t: &Tuning) -> Self {
+        let sounds: [f32; 128] =
+            std::array::from_fn(|k| t.pitch(k as u8).map_or(f32::NAN, |p| p as f32));
+        let round = (t.scale.len() as i32).max(1);
+        let twelve = t.is_twelve();
+        let root = |k: u8| match twelve {
+            true => k % 12 == 0,
+            false => t.degree(k).is_some_and(|d| d.rem_euclid(round) == 0),
+        };
+        let roots = (0..128u8).filter(|k| root(*k)).fold(0, |all, k| all | 1 << k);
+        let names = (!twelve).then(|| (0..128u8).map(|k| step_name(t, k)).collect());
+        // The rows there are, and of those that sound nothing what would be
+        // between their neighbours.
+        let rows: Vec<f32> = (0..rows()).map(|r| sounds[usize::from(pitch_of(r as f32))]).collect();
+        let known: Vec<usize> = (0..rows.len()).filter(|r| !rows[*r].is_nan()).collect();
+        let by_row = (0..rows.len()).map(|r| {
+            let above = known.partition_point(|k| *k < r);
+            match (above.checked_sub(1).map(|i| known[i]), known.get(above)) {
+                (_, Some(&b)) if b == r => rows[r],
+                (Some(a), Some(&b)) => {
+                    rows[a] + (rows[b] - rows[a]) * (r - a) as f32 / (b - a) as f32
+                }
+                (Some(a), None) => rows[a] + (r - a) as f32,
+                (None, Some(&b)) => rows[b] - (b - r) as f32,
+                (None, None) => r as f32,
+            }
+        });
+        let by_row: Vec<f32> = by_row.collect();
+        let mut by_pitch: Vec<(f32, f32)> = known.iter().map(|r| (rows[*r], *r as f32)).collect();
+        by_pitch.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Self {
+            sounds,
+            names,
+            roots,
+            by_row,
+            by_pitch,
+        }
+    }
+}
+
+/// What a key is called in a scale that does not have twelve: its step, as a ratio
+/// if that is how the scale has it, and where the scale begins the note nearest to
+/// it.
+fn step_name(t: &Tuning, key: u8) -> String {
+    let (Some(degree), Some(pitch)) = (t.degree(key), t.pitch(key)) else {
+        return String::new();
+    };
+    match degree.rem_euclid((t.scale.len() as i32).max(1)) {
+        0 => notes::pitch_name(pitch.round().clamp(0.0, 127.0) as u8),
+        k => match t.scale.steps.get(k as usize - 1) {
+            Some(Step::Ratio(n, d)) if n.max(d) < &1000 => format!("{n}/{d}"),
+            _ => k.to_string(),
+        },
+    }
+}
+
+/// Run `f` with the keys sounding as `tuning` has them. Inside [`folded`], whose
+/// rows it goes by.
+pub fn tuned<R>(tuning: Option<&Tuning>, f: impl FnOnce() -> R) -> R {
+    struct Back(Option<std::rc::Rc<Tune>>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            TUNE.with(|c| *c.borrow_mut() = self.0.take());
+        }
+    }
+    let tune = tuning.map(|t| std::rc::Rc::new(Tune::of(t)));
+    let _back = Back(TUNE.with(|c| std::mem::replace(&mut *c.borrow_mut(), tune)));
+    f()
+}
+
+/// What a key sounds, 69 being 440 Hz. One that is mapped to nothing is where the
+/// ordinary keyboard has it.
+#[inline]
+pub fn sounds(key: u8) -> f32 {
+    TUNE.with(|c| match c.borrow().as_ref() {
+        None => f32::from(key),
+        Some(t) => {
+            let at = t.sounds[usize::from(key.min(HIGHEST))];
+            if at.is_nan() { f32::from(key) } else { at }
+        }
+    })
+}
+
+/// Whether a key sounds anything at all.
+pub fn is_mapped(key: u8) -> bool {
+    TUNE.with(|c| (c.borrow().as_ref()).is_none_or(|t| !t.sounds[usize::from(key.min(HIGHEST))].is_nan()))
+}
+
+/// The key of the ordinary keyboard a key is nearest to in what it sounds: what
+/// chords, keys and the black and white of a keyboard are about.
+#[inline]
+pub fn ordinary(key: u8) -> u8 {
+    TUNE.with(|c| match c.borrow().as_ref() {
+        Some(t) if t.names.is_some() => {
+            let at = t.sounds[usize::from(key.min(HIGHEST))];
+            if at.is_nan() { key } else { at.round().clamp(0.0, 127.0) as u8 }
+        }
+        _ => key,
+    })
+}
+
+/// The key whose sound is nearest to a pitch.
+pub fn nearest(pitch: f32) -> u8 {
+    let tuned = TUNE.with(|c| {
+        let tune = c.borrow();
+        let all = tune.as_ref()?.sounds.iter().enumerate().filter(|(_, p)| !p.is_nan());
+        let near = all.min_by(|a, b| (a.1 - pitch).abs().total_cmp(&(b.1 - pitch).abs()))?;
+        Some(near.0 as u8)
+    });
+    tuned.unwrap_or_else(|| pitch.round().clamp(0.0, f32::from(HIGHEST)) as u8)
+}
+
+/// Whether every row is as far from the next in pitch.
+pub fn is_even() -> bool {
+    rows() == 128 && TUNE.with(|c| c.borrow().is_none())
+}
+
+/// What a key is called: C4, or in a scale that has not twelve steps which of them
+/// it is.
+pub fn name(key: u8) -> String {
+    let own = TUNE.with(|c| {
+        let tune = c.borrow();
+        Some(tune.as_ref()?.names.as_ref()?[usize::from(key.min(HIGHEST))].clone())
+    });
+    own.unwrap_or_else(|| notes::pitch_name(key))
+}
+
 /// Where a pitch sounds, in rows: the middle of a key's own, and between the
 /// middles of two neighbours as far as it is between their pitches, which may
 /// be more than a semitone apart. Past either end a row is a semitone.
 fn sounding_row(pitch: f32) -> f32 {
+    if let Some(t) = TUNE.with(|c| c.borrow().clone()) {
+        let all = &t.by_pitch;
+        let above = all.partition_point(|(p, _)| *p <= pitch);
+        let row = match (above.checked_sub(1).map(|i| all[i]), all.get(above)) {
+            (Some(a), Some(b)) => a.1 + (b.1 - a.1) * (pitch - a.0) / (b.0 - a.0),
+            (Some(a), None) => a.1 + pitch - a.0,
+            (None, Some(b)) => b.1 - (b.0 - pitch),
+            (None, None) => pitch,
+        };
+        return row + 0.5;
+    }
     FOLD.with(|c| match c.borrow().as_ref() {
         None => pitch + 0.5,
         Some(f) => {
@@ -190,19 +353,23 @@ fn sounding_row(pitch: f32) -> f32 {
 
 /// And back.
 fn sounding_pitch(row: f32) -> f32 {
+    let between = |row: f32, last: usize, at: &dyn Fn(usize) -> f32| match row {
+        r if r < 0.0 => at(0) + r,
+        r if r >= last as f32 => at(last) + r - last as f32,
+        r => at(r as usize) + r.fract() * (at(r as usize + 1) - at(r as usize)),
+    };
+    if let Some(t) = TUNE.with(|c| c.borrow().clone()) {
+        return between(row - 0.5, t.by_row.len() - 1, &|i| t.by_row[i]);
+    }
     FOLD.with(|c| match c.borrow().as_ref() {
         None => row - 0.5,
-        Some(f) => {
-            let row = row - 0.5;
-            let last = f.rows.len() - 1;
-            let at = |i: usize| f32::from(f.rows[i]);
-            match row {
-                r if r < 0.0 => at(0) + r,
-                r if r >= last as f32 => at(last) + r - last as f32,
-                r => at(r as usize) + r.fract() * (at(r as usize + 1) - at(r as usize)),
-            }
-        }
+        Some(f) => between(row - 0.5, f.rows.len() - 1, &|i| f32::from(f.rows[i])),
     })
+}
+
+/// How many rows what sounds `pitch` is above the row of `key`.
+pub fn off_row(key: u8, pitch: f32) -> f32 {
+    sounding_row(pitch) - 0.5 - row(key)
 }
 
 /// Everything the view can show, in rows: the keys and the void either side.
@@ -391,17 +558,22 @@ impl Pitch {
 }
 
 /// Whether a pitch is one of the five black keys of its octave — the roll's
-/// row shading, which makes a pitch readable without counting from a label.
+/// row shading, which makes a pitch readable without counting from a label. In a
+/// scale without twelve, one that is nearest to one of those.
 #[inline]
 pub fn is_black(pitch: u8) -> bool {
-    matches!(pitch % 12, 1 | 3 | 6 | 8 | 10)
+    matches!(ordinary(pitch) % 12, 1 | 3 | 6 | 8 | 10)
 }
 
 /// Whether a pitch is a C — the row the roll draws a heavier line under, and
-/// the only pitch it has room to name at small key heights.
+/// the only pitch it has room to name at small key heights. In a scale without
+/// twelve steps, where that begins.
 #[inline]
 pub fn is_c(pitch: u8) -> bool {
-    pitch.is_multiple_of(12)
+    TUNE.with(|c| match c.borrow().as_ref() {
+        None => pitch.is_multiple_of(12),
+        Some(t) => t.roots & 1 << pitch.min(HIGHEST) != 0,
+    })
 }
 
 #[cfg(test)]

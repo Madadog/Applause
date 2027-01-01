@@ -44,7 +44,8 @@ impl NoteEvent {
             | E::MutedChanged { clip, .. }
             | E::PhraseChanged { clip, .. }
             | E::ChannelChanged { clip, .. }
-            | E::ReleaseChanged { clip, .. } => *clip,
+            | E::ReleaseChanged { clip, .. }
+            | E::TuneChanged { clip, .. } => *clip,
         }
     }
 }

@@ -19,6 +19,7 @@
 //! | [`section`] | a drummer, a bass player and a pianist who know each other |
 //! | [`recipe`] | one of those as somebody chose and shaped it, to play again |
 //! | [`catalogue`] | all of those in one list, to search |
+//! | [`tuning`] | which pitch each key sounds: Scala files, equal steps, ratios |
 //! | [`notation`] | notes as a page of music: read, spelled, written out and engraved |
 //!
 //! Positions are [`MusicalTime`](applause_time::MusicalTime): integer ticks,
@@ -42,6 +43,7 @@ pub mod player;
 pub mod recipe;
 pub mod section;
 pub mod theory;
+pub mod tuning;
 
 pub use drums::Piece;
 pub use param::{ParamSpec, Params};

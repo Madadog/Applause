@@ -227,7 +227,8 @@ impl Roll<'_> {
         dirty |= state.shape != was;
 
         if dirty && verdict != Some(false) {
-            let mut next = phrase::shaped(&state.base, state.shape, SHORTEST, self.ids);
+            let tuning = self.tuning();
+            let mut next = phrase::shaped(&state.base, state.shape, SHORTEST, tuning, self.ids);
             // One that is pulled to a line before its clip has the clip begin
             // there; what the panel began from is counted from there as well.
             let mut cmds = notes::room_before(self.doc, &mut next, |clip, by| {
@@ -280,11 +281,11 @@ impl Roll<'_> {
             };
             for n in &g.notes {
                 let at = part.start + n.start;
-                if !rows.contains(&n.pitch) || !self.view.spans(&vis, at, n.len) {
+                if !Self::in_view(&rows, n) || !self.view.spans(&vis, at, n.len) {
                     continue;
                 }
                 p.rect_stroke(
-                    self.note_rect(canvas, at, n.len, n.pitch),
+                    self.note_rect(canvas, at, n.len, n),
                     1.0,
                     stroke,
                     egui::StrokeKind::Inside,

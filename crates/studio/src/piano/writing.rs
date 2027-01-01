@@ -219,7 +219,7 @@ impl<'a> Roll<'a> {
             close(ui);
             return Vec::new();
         };
-        let at = self.note_rect(canvas, part.start + n.start, n.len, n.pitch);
+        let at = self.note_rect(canvas, part.start + n.start, n.len, n);
         let size = vec2(at.width().clamp(FIELD_W, 200.0), FIELD_H);
         // Where it can be seen, even if the note is half off the edge.
         let x = at.min.x.min(canvas.max.x - size.x).max(canvas.min.x);

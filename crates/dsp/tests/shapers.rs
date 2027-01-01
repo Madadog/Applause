@@ -460,3 +460,26 @@ fn one_after_another_they_are_the_same_in_any_blocks_too() {
     assert_eq!(run(&[256]), run(&[1024]));
     assert_eq!(run(&[256]), run(&[333, 1, 64]));
 }
+
+/// A chord in just intonation stays in it, however it is broken up.
+#[test]
+fn an_arpeggio_keeps_what_its_keys_are_off() {
+    use applause_plugin::NoteExpr;
+    let third = NoteEvent::Expression {
+        frame: 0,
+        pitch: 64,
+        which: NoteExpr::Tuning,
+        value: -0.14,
+    };
+    let notes = [(0, on(60)), (0, on(64)), (0, third), (2 * BEAT, off(60)), (2 * BEAT, off(64))];
+    let rig = made(ShaperId::Arpeggiator, &[], &notes, 3 * BEAT);
+    let struck = rig.pitches().iter().filter(|p| **p == 64).count();
+    let told: Vec<_> = (rig.out.iter())
+        .filter_map(|(_, e)| match e {
+            NoteEvent::Expression { pitch, value, .. } => Some((*pitch, *value)),
+            _ => None,
+        })
+        .collect();
+    assert!(struck > 1);
+    assert_eq!(told, vec![(64, -0.14); struck]);
+}

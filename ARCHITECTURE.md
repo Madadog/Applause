@@ -422,6 +422,16 @@ writes it in the corner. Alt is off the grid everywhere (`hold::FREE`): a new dr
 goes by a `Snap` whose `suspended` is whether Alt is down.
 
 
+What a key sounds is `Document::tuning` (`music/src/tuning.rs`: Scala's scales and
+mappings, `sounds` for a key and `place` for a pitch), and what one note is off its key
+is its `expression.tune`. Everything above the engine goes by keys; the compiler gives
+each instrument a table (`engine/src/tuner.rs`), which puts a note on the nearest key
+the instrument has free and the rest into its `NoteExpr::Tuning`. So no instrument knows
+of tunings, and whoever asks what a note sounds asks `tuning::pitch(doc.tuning_of(track),
+note)`. Ratios between notes are `edit/src/ops/tuned.rs`. The roll's rows are keys: for
+the length of a draw `studio/src/pitch.rs` has the tuning in force, as it has the fold,
+and turns a height into what would sound there.
+
 Stretching clips is `edit/src/ops/stretch.rs`: which clips go together, how far they
 can go, and what becomes of fades, takes and pieces that read on. The grips and the
 badge on a clip (`studio/src/arrange/stretch.rs`) and the actions

@@ -128,6 +128,7 @@ mod source;
 mod state;
 mod timeline;
 mod tiny;
+mod tuner;
 
 pub use arrivals::EARLY;
 pub use engine::{
@@ -140,7 +141,7 @@ pub use level::Level;
 pub use noted::read_noted;
 pub use lights::{Lights, KEYS, MAX_LIT};
 pub use live::{
-    Audition, With, Own, Control, CountIn, Health, Meter, Reading, Shared, Trigger, CONTROLLERS, MAX_INPUTS,
+    Audition, With, Own, Tunes, Control, CountIn, Health, Meter, Reading, Shared, Trigger, CONTROLLERS, MAX_INPUTS,
     MAX_METERS,
 };
 pub use probe::{Heard, ProbeBlock, ProbePoint, ProbeReader, Probed, MAX_PROBES};
@@ -157,6 +158,7 @@ pub use source::{Source, Varispeed};
 pub use state::{
     Cells, Config, DelayLine, NodeCell, OpenTake, ProcCell, Scratch, Smoother, GAIN_SMOOTH,
 };
+pub use tuner::Tuned;
 pub use timeline::{Layout, Ride, Score};
 
 /// Frames to a pair of [`EngineHandle::sketch`].

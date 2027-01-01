@@ -900,7 +900,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
 - **The strip** — **[GUI]** a row over the ruler of the full and split rolls
   (not inline, not in a roll under 150 points, and in a stack only on the top
   roll): the tools, then in three groups what a new note is like (Note grid, Length,
-  Hold to, Chords, Type notes, Channel), what is done to the notes (Shape,
+  Hold to, Chords, Tuning, Type notes, Channel), what is done to the notes (Shape,
   Velocities, Hear), and what is seen of them (**Show**: Rows, Other tracks behind,
   Colour, Highlight), each described below, and at the right what is
   selected: one note in full, or "Cmaj7 · 4 notes". *Show* says on itself what is
@@ -1295,6 +1295,43 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   velocity), *By velocity* (green through yellow to red), *By note* (one hue
   per pitch class, so octaves and fifths can be seen), *By channel* (its MIDI channel), *By voice* (each line
   of a part its own colour, from top to bottom at each moment).
+
+### Tunings, and notes at exact ratios
+
+- **Tuning** — **[GUI]** the strip's *Tuning* menu, **[Menu]** Notes ▸ Tuning
+  (`tuning.*`): what the keys of the whole song sound. Twelve equal steps, another
+  number of them (17, 19, 22, 24, 31, 34, 41, 53, 72, or any: `13 ed3` is thirteen to
+  3/1), fifteen just, old and strange ones by name (5- and 7-limit, meantone,
+  Werckmeister, Partch, Bohlen-Pierce, Carlos...), a **Scala file** (`.scl`, and a
+  `.kbm` mapping over it), or a scale typed as ratios and cents. It is saved in the
+  project, undoes, and can be saved as `.scl` and `.kbm` again. *1/1 on* says which key
+  the scale begins on, and a key can be given a frequency (`A4 = 432`).
+- **The rows are the scale's keys**, one step each, and are named by step or ratio
+  where there are not twelve of them; where the scale begins again has its note name
+  and the heavier line. A key is light or dark, and shaded by the chords, as the
+  ordinary key nearest to it. Hover a key for its step, cents and frequency. Octave
+  moves go by the scale's own round of keys. *Hold to* the key or the chord, and the
+  chords the pencil writes, are of twelve notes: in another scale the first two let
+  go, and a chord is put on the nearest keys.
+- **Hold to: Ratios** — **[GUI]** the strip's *Hold to* menu, or **H**: what is drawn,
+  and what is dragged up and down, goes to an **exact ratio** from the lowest note that
+  sounds there (or else the last one that did). That note is outlined, the ratios there
+  are to go to are drawn beside the pointer with their names, and the one it is on is
+  said with its cents. *Up to 5, 7, 9, 11, 13, 15* beside it is the largest odd number
+  in a ratio. Several notes dragged go by the same interval; a note moved only along
+  keeps its pitch; a chord drawn is exact from its root. Alt goes by keys as usual.
+- **Notes off their keys** — a note at a ratio is on the nearest key that is free and
+  some cents off it (up to 2400). It is drawn and taken hold of where it sounds, says
+  so (`E4 −14`), and is heard so as it is written and moved. Hover it for its cents, its
+  frequency and its ratio to the lowest note of its chord.
+- **Add Notes at a Ratio** (`note.add-ratios`, in the same menu) — to each selected note
+  one at 3/2, 5/4, 7/4..., or a whole chord (`4:5:6:7`), or whatever is typed (`-3/2`
+  for down, `386.3` for cents). **Make Chords Exact** moves the notes over each chord's
+  lowest to the nearest ratios; **Notes off Their Keys...** and **Back on Their Keys**
+  set and clear the cents.
+- **What is tuned**: every track but drums, unless a track says *Always* or *Never*
+  (its menu ▸ Tuning); key switches stay keys. What is played live is in the tuning too.
+  Every built-in instrument follows but those under *Known gaps*.
 
 ### Reshaping a phrase, live
 
@@ -4821,3 +4858,9 @@ start again, with what was autosaved.
 - The convolution reverb, the limiter, the multiband compressor, the transient
   shaper, Glitch, Granular, Vocal Tune and the vocoder have been checked by
   numbers, not by ear; and no recorded voice has been through the last two.
+- Tunings: the organ and the drum machine cannot put a single note off its key, and
+  play the nearest semitone; so do plugins that are not CLAP. A MIDI file goes out with
+  its keys and not its tuning. Patterns from the library of loops, auditioned on their
+  own instrument, are in twelve equal steps, and *Used rows* and *Fit* go by keys.
+- Notes at ratios are measured from the lowest note there; to go by another, select it
+  and use *Add Notes at a Ratio*. The tunings have been checked by numbers, not by ear.

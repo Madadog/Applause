@@ -11,6 +11,7 @@
 use applause_model::document::Command;
 use applause_model::ids::{IdAlloc, NoteId};
 use applause_model::note::{Note, NoteCommand};
+use applause_model::tuning::Tuning;
 use applause_time::{MusicalTime, PPQN};
 
 use super::chords::{self, Arp};
@@ -178,7 +179,16 @@ const QUIETEST: f32 = 1.0 / 127.0;
 ///
 /// Pulled to the grid, a note may want to begin before its clip does, and says
 /// so with a start below zero: see [`super::notes::room_before`].
-pub fn shaped(base: &[Group], shape: Shape, min: MusicalTime, ids: &mut IdAlloc) -> Vec<Group> {
+///
+/// A slide between two notes is as far as it is between what they sound, which
+/// `tuning` says.
+pub fn shaped(
+    base: &[Group],
+    shape: Shape,
+    min: MusicalTime,
+    tuning: Option<&Tuning>,
+    ids: &mut IdAlloc,
+) -> Vec<Group> {
     let min = min.0.max(1);
     match shape {
         Shape::Quantize(q) => each(base, |g, n| {
@@ -282,6 +292,10 @@ pub fn shaped(base: &[Group], shape: Shape, min: MusicalTime, ids: &mut IdAlloc)
                             let made = out.notes.iter_mut().find(|n| n.id == note);
                             made.into_iter().for_each(|n| n.expression.channel = channel);
                         }
+                        Command::Note(NoteCommand::SetTune { note, cents, .. }) => {
+                            let made = out.notes.iter_mut().find(|n| n.id == note);
+                            made.into_iter().for_each(|n| n.expression.tune = cents);
+                        }
                         _ => {}
                     }
                 }
@@ -291,7 +305,7 @@ pub fn shaped(base: &[Group], shape: Shape, min: MusicalTime, ids: &mut IdAlloc)
         Shape::Slides(s) => base
             .iter()
             .map(|g| Group {
-                notes: gestures::slides(&g.notes, s),
+                notes: gestures::slides(&g.notes, s, tuning),
                 ..g.clone()
             })
             .collect(),
@@ -422,8 +436,22 @@ mod tests {
         }]
     }
 
+    #[test]
+    fn an_arpeggio_of_notes_off_their_keys_is_as_far_off_them() {
+        let note = |id, pitch, tune: f32| {
+            let mut n = Note::plain(NoteId(id), pitch, MusicalTime::ZERO, MusicalTime::BEAT, 0.8);
+            n.expression.tune = tune;
+            n
+        };
+        let out = run(&group(vec![note(1, 60, 0.0), note(2, 64, -14.0)]), Shape::Arpeggio(Arp::default()));
+        assert!(out.len() > 1);
+        for n in out {
+            assert_eq!(n.expression.tune, if n.pitch == 64 { -14.0 } else { 0.0 });
+        }
+    }
+
     fn run(base: &[Group], shape: Shape) -> Vec<Note> {
-        shaped(base, shape, MIN, &mut IdAlloc::new())[0]
+        shaped(base, shape, MIN, None, &mut IdAlloc::new())[0]
             .notes
             .clone()
     }
@@ -611,14 +639,14 @@ mod tests {
             note(4, 72, 4 * PPQN, PPQN, 0.8),
         ]);
         assert!(diff(&g, &g).is_empty());
-        let strummed = shaped(&g, Shape::Strum(60), MIN, &mut IdAlloc::new());
+        let strummed = shaped(&g, Shape::Strum(60), MIN, None, &mut IdAlloc::new());
         // Two notes moved and were shortened to stop where they did.
         assert_eq!(diff(&g, &strummed).len(), 4);
         let mut ids = IdAlloc::new();
         for _ in 0..10 {
             ids.note();
         }
-        let arp = shaped(&g, Shape::Arpeggio(Arp::default()), MIN, &mut ids);
+        let arp = shaped(&g, Shape::Arpeggio(Arp::default()), MIN, None, &mut ids);
         let there = diff(&g, &arp);
         let adds = there
             .iter()

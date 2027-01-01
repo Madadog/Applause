@@ -208,6 +208,41 @@ pub struct Own {
     pub modulation: f32,
     /// How hard its key is pressed, `[0, 1]`.
     pub pressure: f32,
+    /// What single notes of the chord are off their keys besides.
+    pub tunes: Tunes,
+}
+
+impl Own {
+    /// Semitones from its pitch that the note on a key sounds.
+    pub fn tuning_of(&self, pitch: u8) -> f32 {
+        self.tuning + self.tunes.of(pitch)
+    }
+}
+
+/// What the notes of an auditioned chord are off their keys, each by itself:
+/// see [`Own::tunes`]. In a fixed place, as [`With`] is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tunes {
+    off: [(u8, f32); 1 + With::MOST],
+    n: u8,
+}
+
+impl Tunes {
+    /// These, in semitones, as many as fit. Those that are not off say nothing.
+    pub fn new(off: impl IntoIterator<Item = (u8, f32)>) -> Self {
+        let mut out = Self::default();
+        let off = off.into_iter().filter(|(_, by)| *by != 0.0);
+        for (to, one) in out.off.iter_mut().zip(off) {
+            *to = one;
+            out.n += 1;
+        }
+        out
+    }
+
+    pub fn of(&self, pitch: u8) -> f32 {
+        let mut off = self.off[..usize::from(self.n)].iter();
+        off.find(|(p, _)| *p == pitch).map_or(0.0, |(_, by)| *by)
+    }
 }
 
 /// The other pitches of an auditioned chord: see [`Control::AuditionWith`].

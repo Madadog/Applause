@@ -8,7 +8,7 @@
 //! other: which of the keys ([`Order`], over so many octaves), and the rhythm,
 //! up to sixteen steps each so loud or left out.
 
-use applause_plugin::{NoteEvent, ParamInfo};
+use applause_plugin::{NoteEvent, NoteExpr, ParamInfo};
 
 use super::clock::{Clock, Piece};
 use super::made::Made;
@@ -94,7 +94,29 @@ struct Key {
     pitch: u8,
     channel: u8,
     velocity: f32,
+    /// Semitones it is off its key as it begins.
+    tune: f32,
     down: bool,
+}
+
+/// What the key that goes down on `frame` is off itself, which is told after it
+/// does.
+fn tune_of<'a>(
+    rest: &(impl Iterator<Item = &'a NoteEvent> + Clone),
+    frame: u32,
+    pitch: u8,
+) -> f32 {
+    let then = rest.clone().take_while(|e| e.frame() == frame);
+    let tune = then.filter_map(|e| match *e {
+        NoteEvent::Expression {
+            pitch: of,
+            which: NoteExpr::Tuning,
+            value,
+            ..
+        } if of == pitch => Some(value),
+        _ => None,
+    });
+    tune.last().unwrap_or(0.0)
 }
 
 pub struct Arpeggiator {
@@ -298,6 +320,11 @@ impl Arpeggiator {
                 channel,
             };
             if made.put(frame.into(), on) {
+                if key.tune != 0.0 {
+                    let (which, value) = (NoteExpr::Tuning, key.tune);
+                    let tune = NoteEvent::Expression { frame, pitch, which, value };
+                    made.put(frame.into(), tune);
+                }
                 made.put(
                     ends,
                     NoteEvent::Off {
@@ -388,6 +415,7 @@ impl Style for Arpeggiator {
                                 pitch,
                                 channel,
                                 velocity,
+                                tune: tune_of(&notes, ev.frame(), pitch),
                                 down: true,
                             };
                             self.press(key, from, piece);
@@ -397,7 +425,8 @@ impl Style for Arpeggiator {
                             self.release(pitch, channel, from, made);
                         }
                         // What is written on a note is about how that one goes,
-                        // and it is not that one that is played.
+                        // and it is not that one that is played. What it was
+                        // off its key from the start is known already.
                         NoteEvent::Expression { .. }
                         | NoteEvent::Mark { .. }
                         | NoteEvent::Length { .. }

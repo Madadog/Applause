@@ -166,6 +166,12 @@ fn graph_at(
                 // measured path too.
                 .sidechain(if t % 3 == 1 { bus } else { aux }),
         );
+        // Every other one is not in twelve equal steps, which makes two events
+        // of every note.
+        let tuned = (t % 2 == 1).then(|| {
+            let steps = 12.0 / 19.0;
+            Arc::new(Tuned::new(|k| Some(60.0 + (f32::from(k) - 60.0) * steps)))
+        });
         let events: Vec<Event> = (0..events_per_track)
             .map(|k| Event {
                 at: (k as u64) * 512,
@@ -214,6 +220,7 @@ fn graph_at(
             .events(events)
             .clips(clips)
             .vca(vca)
+            .tuned(tuned)
             .send(aux, -12.0, t % 2 == 0) // alternating pre- and post-fader
             .automate(AutoTargetSpec::Gain, fader)
             .automate(AutoTargetSpec::Pan, pan)

@@ -46,3 +46,4 @@ pub mod tempo;
 pub mod time;
 pub mod tonal;
 pub mod tracks;
+pub mod tuned;

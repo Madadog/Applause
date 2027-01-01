@@ -464,6 +464,14 @@ pub enum Request {
         path: PathBuf,
         text: String,
     },
+    /// Tune the song by a Scala scale (`.scl`), or lay its scale over the keys as
+    /// a keyboard mapping (`.kbm`) says.
+    LoadTuning(PathBuf),
+    /// Write either, already as text.
+    SaveTuning {
+        path: PathBuf,
+        text: String,
+    },
     /// Have a built-in processor play the recording in a file: see
     /// [`crate::ops::sounds`].
     LoadSound {

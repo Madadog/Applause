@@ -496,3 +496,30 @@ fn a_line_drawn_on_the_note_is_heard_as_it_changes_and_not_said_again() {
     let last = [says(64, Tuning, 0.0), says(64, Modulation, 0.0), off(64)];
     assert_eq!(rig.heard_by(2)[8..], last);
 }
+
+#[test]
+fn notes_of_a_chord_can_each_be_off_their_keys() {
+    use applause_engine::Tunes;
+    let mut rig = Rig::new();
+    let says = |pitch, value| NoteEvent::Expression {
+        frame: 0,
+        pitch,
+        which: applause_plugin::NoteExpr::Tuning,
+        value,
+    };
+    let own = |tuning, tunes: &[(u8, f32)]| Control::AuditionOwn(Own {
+        tuning,
+        tunes: Tunes::new(tunes.iter().copied()),
+        ..Own::default()
+    });
+    rig.control(own(0.0, &[(64, -0.14), (67, 0.02)]));
+    rig.control(Control::AuditionWith(With::of(&[64, 67])));
+    rig.control(hold(2, 60));
+    rig.blocks(1);
+    let first = [on(60), on(64), on(67), says(64, -0.14), says(67, 0.02)];
+    assert_eq!(rig.heard_by(2), first);
+    // Only what changes is said again.
+    rig.control(own(0.0, &[(64, -0.14)]));
+    rig.blocks(1);
+    assert_eq!(rig.heard_by(2)[5..], [says(67, 0.0)]);
+}

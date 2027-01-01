@@ -2279,3 +2279,43 @@ fn programs_key_pressure_and_release_velocity_reach_the_instrument() {
     let lift = find(NoteEvent::Lift { frame, pitch, velocity: 0.25, channel });
     assert_eq!(said[lift + 1], (BEAT, NoteEvent::Off { frame, pitch, channel }));
 }
+
+/// A note that is off its key is told so once, and a bend goes on from there.
+#[test]
+fn a_note_off_its_key_is_bent_from_there() {
+    use applause_model::note::ExprPoint;
+    let mut c = clip_with_note(10, MusicalTime::ZERO, MusicalTime::BEAT * 4, 60);
+    c.notes[0].expression.tune = -14.0;
+    let said = |c: &Clip| -> Vec<(u64, f32)> {
+        let program = build(&midi_doc(vec![c.clone()]), &Park::default());
+        let events = program.nodes()[0].events.iter();
+        let said = events.filter_map(|e| match e.ev {
+            NoteEvent::Expression { value, .. } => Some((e.at, value)),
+            _ => None,
+        });
+        said.collect()
+    };
+    assert_eq!(said(&c), [(0, -0.14)]);
+    c.notes[0].expression.pitch = vec![
+        ExprPoint::new(MusicalTime::ZERO, 0.0),
+        ExprPoint::new(MusicalTime::BEAT, 2.0),
+    ];
+    let bends = said(&c);
+    assert_eq!(bends[0], (0, -0.14));
+    assert!((bends.last().unwrap().1 - 1.86).abs() < 1e-4);
+}
+
+/// A song's tuning is with every track that goes by it, and takes nothing from
+/// one that does not.
+#[test]
+fn the_tuning_of_the_song_is_with_its_tracks() {
+    use applause_model::harmony::Use;
+    use applause_model::tuning::Tuning;
+    let mut d = midi_doc(vec![]);
+    let has = |d: &Document| build(d, &Park::default()).nodes()[0].tuned.is_some();
+    assert!(!has(&d));
+    d.tuning = Some(Tuning::new(applause_model::tuning::named("31").unwrap()));
+    assert!(has(&d));
+    d.tracks[0].tuned = Use::Never;
+    assert!(!has(&d));
+}

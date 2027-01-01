@@ -811,11 +811,11 @@ const CURVE: usize = PPQN as usize / 64;
 fn touched(n: &PhraseNote, pitch: u8, how: &Expression, out: &mut Vec<(f64, NoteEvent)>) {
     let start = n.start.0;
     out.extend(mark_events(pitch, &how.mark).map(|ev| (start as f64, ev)));
-    for which in Expr::ALL.into_iter().filter(|w| !how.get(*w).is_empty()) {
+    for which in Expr::ALL.into_iter().filter(|w| how.says(*w)) {
         let kind = which.told();
         let mut last = None;
         for at in (0..n.len.0.max(1)).step_by(CURVE) {
-            let value = how.value(which, MusicalTime(at));
+            let value = how.told(which, MusicalTime(at));
             if last.replace(value) != Some(value) {
                 let ev = NoteEvent::Expression {
                     frame: 0,

@@ -221,7 +221,15 @@ pub struct Expression {
     /// pianos and organs end a note by. Nothing is said of it at 0.
     #[serde(default, skip_serializing_if = "is_still")]
     pub release: f32,
+    /// How far it is off its key, in cents: a third that is exact is 14 under the
+    /// keyboard's. Counted from where the song's [tuning](crate::tuning) has the key,
+    /// and what it is [bent](Expr::Pitch) by comes on top.
+    #[serde(default, skip_serializing_if = "is_still")]
+    pub tune: f32,
 }
+
+/// The furthest a note may be off its key, in cents.
+pub const MOST_TUNE: f32 = 100.0 * Expr::PITCH_RANGE;
 
 /// Give the phrases these commands put notes in numbers of their own, the same
 /// for the same phrase: for a copy of notes that lands in one clip with them, or
@@ -280,6 +288,22 @@ impl Expression {
     /// The curve's value at `at`, relative to the note's start.
     pub fn value(&self, which: Expr, at: MusicalTime) -> f32 {
         value_at(self.get(which), at).unwrap_or(which.rest())
+    }
+
+    /// Whether there is anything for an instrument to be told of it: a curve, or
+    /// for the pitch a note that is off its key all along.
+    pub fn says(&self, which: Expr) -> bool {
+        !self.get(which).is_empty() || which == Expr::Pitch && self.tune != 0.0
+    }
+
+    /// What an instrument is told there: [`value`](Self::value), and for the pitch
+    /// what the note is off its key besides.
+    pub fn told(&self, which: Expr, at: MusicalTime) -> f32 {
+        let off = match which {
+            Expr::Pitch => self.tune / 100.0,
+            _ => 0.0,
+        };
+        self.value(which, at) + off
     }
 
     /// The commands that give `note` these curves and this mark: what a copy of
@@ -349,6 +373,15 @@ impl Expression {
                 }
                 .into()
             }))
+            .chain((self.tune != 0.0).then(|| {
+                NoteCommand::SetTune {
+                    track,
+                    clip,
+                    note,
+                    cents: self.tune,
+                }
+                .into()
+            }))
     }
 
     /// The same curves for a note that now starts `by` later than it did — a
@@ -363,6 +396,7 @@ impl Expression {
             phrase: self.phrase,
             channel: self.channel,
             release: self.release,
+            tune: self.tune,
             ..Default::default()
         };
         for which in Expr::ALL {
@@ -611,6 +645,15 @@ pub enum NoteCommand {
         #[param(min = 0.0, max = 1.0)]
         release: f32,
     },
+    /// Put a note off its key by so many cents, or back on it: see
+    /// [`Expression::tune`].
+    SetTune {
+        track: TrackId,
+        clip: ClipId,
+        note: NoteId,
+        #[param(min = -2400.0, max = 2400.0)]
+        cents: f32,
+    },
 }
 
 /// What actually changed inside a clip.
@@ -685,6 +728,12 @@ pub enum NoteEvent {
         clip: ClipId,
         note: NoteId,
         release: f32,
+    },
+    TuneChanged {
+        track: TrackId,
+        clip: ClipId,
+        note: NoteId,
+        cents: f32,
     },
 }
 
@@ -964,6 +1013,31 @@ impl Document {
                 }
                 .into()]
             }
+
+            C::SetTune {
+                track,
+                clip,
+                note,
+                cents,
+            } => {
+                if !(-MOST_TUNE..=MOST_TUNE).contains(&cents) {
+                    return reject(format!("a note can be off its key by {MOST_TUNE} cents at most, not {cents}"));
+                }
+                let Some(c) = self.clip_mut(track, clip) else {
+                    return reject(format!("no such clip {clip} on track {track}"));
+                };
+                match c.notes.iter_mut().find(|n| n.id == note) {
+                    Some(n) => n.expression.tune = cents,
+                    None => return reject(format!("no such note {note} in clip {clip}")),
+                }
+                vec![E::TuneChanged {
+                    track,
+                    clip,
+                    note,
+                    cents,
+                }
+                .into()]
+            }
         }
     }
 
@@ -1082,6 +1156,16 @@ impl Document {
             } => {
                 if let Some(n) = self.note_mut(*track, *clip, *note) {
                     n.expression.release = *release;
+                }
+            }
+            E::TuneChanged {
+                track,
+                clip,
+                note,
+                cents,
+            } => {
+                if let Some(n) = self.note_mut(*track, *clip, *note) {
+                    n.expression.tune = *cents;
                 }
             }
         }
@@ -1287,6 +1371,19 @@ fn diff_expression(
                 clip,
                 note: now.id,
                 release: now.expression.release,
+            }
+            .into(),
+        );
+    }
+    if was.tune != now.expression.tune {
+        emit(
+            events,
+            work,
+            NoteEvent::TuneChanged {
+                track,
+                clip,
+                note: now.id,
+                cents: now.expression.tune,
             }
             .into(),
         );

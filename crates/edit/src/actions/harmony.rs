@@ -115,7 +115,7 @@ pub fn usage_name(usage: Use) -> &'static str {
     }
 }
 
-fn usage(typed: &str) -> Result<Use, String> {
+pub(super) fn usage(typed: &str) -> Result<Use, String> {
     let typed = typed.trim().to_lowercase();
     [Use::Auto, Use::Always, Use::Never]
         .into_iter()

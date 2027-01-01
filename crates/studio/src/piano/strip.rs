@@ -12,6 +12,7 @@ use applause_edit::harmony::{Chord, PitchClass, Quality};
 use applause_edit::action::Value;
 use applause_edit::ops;
 use applause_edit::ops::tonal::{Hold, Kind, Stamp, Voicing};
+use applause_edit::ops::tuned::LIMITS;
 use applause_model::clip::Clip;
 use applause_model::note::{Note, CHANNELS};
 
@@ -40,6 +41,7 @@ enum Item {
     Length,
     Hold,
     Chords,
+    Tuning,
     Type,
     Channel,
     Shape,
@@ -49,11 +51,12 @@ enum Item {
 }
 
 impl Item {
-    const ALL: [Item; 10] = [
+    const ALL: [Item; 11] = [
         Item::Grid,
         Item::Length,
         Item::Hold,
         Item::Chords,
+        Item::Tuning,
         Item::Type,
         Item::Channel,
         Item::Shape,
@@ -65,13 +68,14 @@ impl Item {
     /// The most wanted first. Where the roll is too narrow for all of it, the
     /// last of these go into the **More** menu at its end rather than off the
     /// edge.
-    const WANTED: [Item; 10] = [
+    const WANTED: [Item; 11] = [
         Item::Grid,
         Item::Show,
         Item::Shape,
         Item::Hold,
         Item::Chords,
         Item::Length,
+        Item::Tuning,
         Item::Hear,
         Item::Type,
         Item::Channel,
@@ -96,6 +100,8 @@ const CHANNEL_W: f32 = 44.0;
 const MORE_W: f32 = 56.0;
 /// The choice of which line the Modulation tool draws.
 const WHICH_W: f32 = 122.0;
+/// The choice of how far ratios go.
+const LIMIT_W: f32 = 92.0;
 const SAID_W: f32 = 150.0;
 const WIDE: f32 = 760.0;
 
@@ -165,7 +171,9 @@ impl Roll<'_> {
             says.size().x + 2.0 * ui.spacing().button_padding.x + BETWEEN
         };
         match item {
+            Item::Hold if self.tools.hold == Hold::Ratio => 152.0 + LIMIT_W,
             Item::Hold => 152.0,
+            Item::Tuning => button(&format!("{} ▾", self.tuned_said())),
             Item::Chords if self.tools.chords => 310.0,
             Item::Chords => button("Chords"),
             Item::Type => button("Type notes"),
@@ -375,19 +383,40 @@ impl Roll<'_> {
         let track = self.target.track;
         let id = |name: &'static str| crate::pane::id((name, track));
         match item {
-            Item::Hold => choice(
-                ui,
-                inline,
-                id("roll-hold"),
-                ("Hold to", 70.0),
-                "What a note being drawn or dragged up and down lands on: any pitch, \
-                 the notes of the key, or the notes of the chord there. \
-                 Hold Alt to go anywhere.  (H)",
-                &mut self.tools.hold,
-                &Hold::ALL,
-                |h| h.name().to_string(),
-                |h| hold_short(h).to_string(),
-            ),
+            Item::Hold => {
+                choice(
+                    ui,
+                    inline,
+                    id("roll-hold"),
+                    ("Hold to", 70.0),
+                    "What a note being drawn or dragged up and down lands on: any pitch, \
+                     the notes of the key, the notes of the chord there, or exact ratios \
+                     from the lowest note that sounds there. \
+                     Hold Alt to go anywhere.  (H)",
+                    &mut self.tools.hold,
+                    &Hold::ALL,
+                    |h| h.name().to_string(),
+                    |h| hold_short(h).to_string(),
+                );
+                if self.tools.hold == Hold::Ratio {
+                    let limits: Vec<u8> = LIMITS.iter().map(|l| l.0 as u8).collect();
+                    choice(
+                        ui,
+                        inline,
+                        id("roll-limit"),
+                        ("", 76.0),
+                        "How far the ratios go: the largest odd number in one",
+                        &mut self.tools.limit,
+                        &limits,
+                        |l| match LIMITS.iter().find(|x| x.0 == u32::from(l)) {
+                            Some((_, about)) => format!("Up to {l}: {about}"),
+                            None => format!("Up to {l}"),
+                        },
+                        |l| format!("up to {l}"),
+                    );
+                }
+            }
+            Item::Tuning => self.tunings(ui, inline, out),
             Item::Hear => {
                 let tip = "Notes are heard as they are pressed, written and moved: of many moved \
                     together, the first note or chord. Off, only the keyboard beside them is";
@@ -893,6 +922,7 @@ fn hold_short(h: Hold) -> &'static str {
         Hold::Off => "Any note",
         Hold::Key => "The key",
         Hold::Chord => "The chord",
+        Hold::Ratio => "Ratios",
     }
 }
 

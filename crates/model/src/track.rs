@@ -21,7 +21,7 @@ use crate::harmony::Use;
 use crate::ids::{ClipId, LaneId, ProcessorId, TrackId, VersionId};
 use crate::list::List;
 use crate::looper::Loop;
-use crate::plugin::{PluginInstance, PluginSlot};
+use crate::plugin::{BuiltinId, PluginInstance, PluginRef, PluginSlot};
 use crate::routing::{Route, RoutingEvent, Send};
 use crate::versions::Version;
 
@@ -132,6 +132,11 @@ pub struct Track {
     /// the analysis, or decided by hand. See [`crate::harmony`].
     #[serde(default, skip_serializing_if = "is_auto")]
     pub harmony: Use,
+
+    /// Whether it goes by the song's tuning. Left to itself, unless it is drums:
+    /// see [`crate::tuning`].
+    #[serde(default, skip_serializing_if = "is_auto")]
+    pub tuned: Use,
 
     /// Its place in a drum kit, if somebody has said it is drums. `None` is up
     /// to whoever draws it. See [`crate::drums`].
@@ -278,6 +283,26 @@ fn is_auto(u: &Use) -> bool {
 }
 
 impl Track {
+    /// Whether it is known to be a drum kit, whatever it plays: somebody said so, or
+    /// its instrument is one.
+    pub fn is_kit(&self) -> bool {
+        /// The first preset of a SoundFont's percussion bank: the player keys a
+        /// preset `bank × 128 + program`, and General MIDI puts the kits in bank
+        /// 128.
+        const PERCUSSION: f64 = 128.0 * 128.0;
+        if self.drums.as_ref().is_some_and(|d| !d.piano) {
+            return true;
+        }
+        self.instrument.as_ref().is_some_and(|i| {
+            let preset = i.params.iter().find(|(id, _)| *id == 0).map(|(_, v)| *v);
+            match i.plugin {
+                PluginRef::Builtin(BuiltinId::DrumMachine) => true,
+                PluginRef::SoundFont { .. } => preset.is_some_and(|p| p >= PERCUSSION),
+                _ => false,
+            }
+        })
+    }
+
     /// A new track at engine defaults: 0 dB, centred, unmuted, routed to master,
     /// no plugins, no clips.
     pub fn new(id: TrackId, kind: TrackKind, name: String) -> Self {
@@ -307,6 +332,7 @@ impl Track {
             midi_takes: List::new(),
             colour: None,
             harmony: Use::Auto,
+            tuned: Use::Auto,
             drums: None,
             loops: Vec::new(),
             versions: Vec::new(),
@@ -427,6 +453,12 @@ pub enum TrackCommand {
         id: TrackId,
         usage: Use,
     },
+    /// Whether the track goes by the song's tuning. Left to itself it does unless
+    /// it is drums.
+    SetTuned {
+        id: TrackId,
+        usage: Use,
+    },
     /// Make the track drums, part of a kit, with a map that says which note is
     /// which; or with `None` stop saying so.
     SetDrums {
@@ -536,6 +568,10 @@ pub enum TrackEvent {
         colour: Option<Colour>,
     },
     HarmonyUseChanged {
+        id: TrackId,
+        usage: Use,
+    },
+    TunedChanged {
         id: TrackId,
         usage: Use,
     },
@@ -718,6 +754,13 @@ impl Document {
                     None => return reject(format!("no such track {id}")),
                 }
                 vec![E::HarmonyUseChanged { id, usage }.into()]
+            }
+            C::SetTuned { id, usage } => {
+                match self.track_mut(id) {
+                    Some(t) => t.tuned = usage,
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::TunedChanged { id, usage }.into()]
             }
             C::SetDrums { id, drums } => {
                 if let Some(Err(why)) = drums.as_ref().map(|d| d.check()) {
@@ -919,6 +962,11 @@ impl Document {
                     t.harmony = *usage;
                 }
             }
+            E::TunedChanged { id, usage } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.tuned = *usage;
+                }
+            }
             E::DrumsChanged { id, drums } => {
                 if let Some(t) = self.track_mut(*id) {
                     t.drums = drums.clone();
@@ -1105,6 +1153,10 @@ pub(crate) fn diff_track(events: &mut Vec<Event>, work: &mut Document, nt: &Trac
             work,
             TrackEvent::HarmonyUseChanged { id, usage }.into(),
         );
+    }
+    if wt.tuned != nt.tuned {
+        let usage = nt.tuned;
+        emit(events, work, TrackEvent::TunedChanged { id, usage }.into());
     }
     if wt.drums != nt.drums {
         let drums = nt.drums.clone();

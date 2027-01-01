@@ -7,7 +7,7 @@
 
 use applause_model::document::Command;
 use applause_model::ids::{ClipId, IdAlloc, NoteId};
-use applause_model::note::{Note, NoteCommand};
+use applause_model::note::{Expression, Note, NoteCommand};
 use applause_time::{MusicalTime, PPQN};
 use serde::{Deserialize, Serialize};
 
@@ -337,12 +337,12 @@ pub fn arpeggiate(
             let to = to.unwrap_or(from);
             // The chord's notes, then the same again an octave up, and so on,
             // as far as the keyboard goes.
-            let mut steps: Vec<(u8, f32, u8)> = Vec::new();
+            let mut steps: Vec<(u8, f32, &Expression)> = Vec::new();
             for octave in 0..arp.octaves.clamp(1, 4) as i32 {
                 for &i in &chord {
                     let p = g.notes[i].pitch as i32 + 12 * octave;
                     if p <= 127 {
-                        steps.push((p as u8, g.notes[i].velocity, g.notes[i].expression.channel));
+                        steps.push((p as u8, g.notes[i].velocity, &g.notes[i].expression));
                     }
                 }
             }
@@ -363,7 +363,7 @@ pub fn arpeggiate(
             }
             // No more notes than a clip could want, whatever was asked.
             for k in 0..count.min(4096) as usize {
-                let (pitch, velocity, channel) = steps[arp.order.at(k, steps.len(), arp.seed)];
+                let (pitch, velocity, was) = steps[arp.order.at(k, steps.len(), arp.seed)];
                 let start = from + MusicalTime(k as i64 * rate);
                 let note = ids.note();
                 fresh.push((g.clip, note));
@@ -380,7 +380,8 @@ pub fn arpeggiate(
                     }
                     .into(),
                 );
-                cmds.extend(super::notes::on_channel(g, note, channel));
+                cmds.extend(super::notes::on_channel(g, note, was.channel));
+                cmds.extend(super::notes::off_key(g, note, was.tune));
             }
         }
     }

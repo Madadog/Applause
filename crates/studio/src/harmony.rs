@@ -87,7 +87,7 @@ impl Harmony {
         (self.labels.entry(track))
             .or_insert_with(|| {
                 let t = doc.track(track);
-                Arc::new(t.map(|t| labels(heard, t)).unwrap_or_default())
+                Arc::new(t.map(|t| labels(heard, t, doc.tuning_of(t.id))).unwrap_or_default())
             })
             .clone()
     }
@@ -211,7 +211,7 @@ struct Stretch {
 
 impl Stretch {
     fn shade(&self, n: u8) -> Option<Color32> {
-        let pc = PitchClass::of(n);
+        let pc = PitchClass::of(pitch::ordinary(n));
         match (self.chord, self.key) {
             (Some(c), _) if c.root == pc => Some(theme::roll_root()),
             (Some(c), _) if c.contains(pc) => Some(theme::roll_chord()),

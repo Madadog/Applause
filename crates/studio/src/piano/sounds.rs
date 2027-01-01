@@ -210,7 +210,7 @@ impl<'a> Roll<'a> {
             (self.doc.tempo.ticks_to_samples(at, sung.rate), n.pitch)
         };
         let rects: Vec<Rect> = (notes.iter())
-            .map(|(p, n)| self.note_rect(canvas, p.start + n.start, n.len, n.pitch))
+            .map(|(p, n)| self.note_rect(canvas, p.start + n.start, n.len, *n))
             .collect();
         let by: std::collections::HashMap<(u64, u8), usize> = (notes.iter().enumerate())
             .map(|(k, (p, n))| (place(p, n), k))

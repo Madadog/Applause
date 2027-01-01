@@ -30,6 +30,7 @@ use applause_dsp::{db_to_lin, PanLaw};
 use applause_plugin::{Keys, NoteEvent};
 use applause_stretch::Warp;
 
+use crate::tuner::Tuned;
 use crate::fork::{self, ForkPlan, PartOf, Step};
 use crate::id::{NodeId, ProcId, TakeId};
 use crate::looper::LoopPlan;
@@ -907,6 +908,8 @@ pub struct NodeSpec {
     /// Those of the chain that work on a part of what another takes apart. The
     /// rest work on all of it.
     pub parts: Vec<PartOf>,
+    /// Where the keys sound, if not where they do on an ordinary keyboard.
+    pub tuned: Option<Arc<Tuned>>,
     /// A place the mix passes through and not a strip in it: see
     /// [`through`](Self::through).
     pub through: bool,
@@ -939,6 +942,7 @@ impl NodeSpec {
             capture: None,
             loops: Vec::new(),
             parts: Vec::new(),
+            tuned: None,
             through: false,
         }
     }
@@ -972,6 +976,12 @@ impl NodeSpec {
 
     pub fn loops(mut self, loops: Vec<Arc<LoopPlan>>) -> Self {
         self.loops = loops;
+        self
+    }
+
+    /// Have its keys sound elsewhere than on an ordinary keyboard.
+    pub fn tuned(mut self, tuned: Option<Arc<Tuned>>) -> Self {
+        self.tuned = tuned;
         self
     }
 
@@ -1151,6 +1161,8 @@ pub struct NodePlan {
     /// The processors, elsewhere, that have this node's notes too: indices into
     /// [`Program::procs`].
     pub listeners: Vec<u32>,
+    /// See [`NodeSpec::tuned`].
+    pub tuned: Option<Arc<Tuned>>,
     /// Whether this node feeds the AFL/PFL listen bus — soloed *or*
     /// solo-isolated, because isolate's contract is "stay audible while others
     /// are soloed", and in a listen mode the monitor bus is where audible
@@ -1789,6 +1801,7 @@ impl ProgramBuilder {
                 late: 0,
                 loops: spec.loops.clone(),
                 listeners: Vec::new(),
+                tuned: spec.tuned.clone(),
                 through: spec.through,
             });
         }

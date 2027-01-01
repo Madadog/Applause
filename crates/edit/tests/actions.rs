@@ -764,6 +764,19 @@ fn benches() -> Vec<Bench> {
             b.history.edit(LoopCommand::Put { track, item });
             b
         },
+        // A song in another tuning than the ordinary, and a note off its key.
+        {
+            let mut b = Bench::new("a tuned song", true, Clipboard::Empty, false);
+            let scale = applause_model::tuning::named("19").expect("nineteen equal steps");
+            let tuning = Some(applause_model::tuning::Tuning::new(scale));
+            b.history.edit(applause_model::tuning::TuningCommand::Set { tuning });
+            let (clip, held) = b.edit.selection.notes_by_clip().next().expect("notes are selected");
+            let note = held.iter().next().expect("and one of them first");
+            let track = b.history.document().tracks.iter().find(|t| t.clips.iter().any(|c| c.id == clip));
+            let track = track.expect("the clip is on a track").id;
+            b.history.edit(NoteCommand::SetTune { track, clip, note, cents: 12.0 });
+            b
+        },
         // Two beats of the song picked out, across an end of a clip.
         {
             let mut b = Bench::new("a stretch of time selected", false, Clipboard::Empty, false);
@@ -810,6 +823,11 @@ fn typed(id: &str) -> Option<Value> {
         "harmony.set-chord" => text("Am7"),
         "harmony.set-key" => text("D minor"),
         "harmony.set-track-use" => text("never"),
+        "tuning.set" => text("31"),
+        "tuning.load" => text("/tmp/applause-test.scl"),
+        "tuning.save-scale" => text("/tmp/applause-test.scl"),
+        "tuning.save-keys" => text("/tmp/applause-test.kbm"),
+        "note.detune" => Some(Value::Number(-14.0)),
         "drums.set-map" | "drums.retarget" | "drums.retarget-selected" => text("bfd3"),
         "drums.import-map" | "drums.export-map" => text("/tmp/applause-test.txt"),
         "drums.rename-lane" => text("Snare = Crack"),
