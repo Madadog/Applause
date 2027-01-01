@@ -618,6 +618,14 @@ impl Arrange<'_> {
         if offer::row_on(ui, "Match the Song's Tempo…", VERB) {
             out.push(Intent::act(VERB));
         }
+        for (label, verb) in [
+            ("Match the Song's Tempo by Ear", "clip.match-tempo-heard"),
+            ("Set the Song's Tempo from It", "clip.tempo-from-recording"),
+        ] {
+            if offer::row_on(ui, label, verb) {
+                out.push(Intent::act(verb));
+            }
+        }
     }
 
     /// A row that has `all` last `len`, greyed with the reason on it if they cannot or do

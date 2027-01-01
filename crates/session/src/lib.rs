@@ -89,7 +89,7 @@ pub use session::lost::Lost;
 /// The highest peak a file made as loud as asked is given, in dB.
 pub use session::CEILING;
 pub use session::{
-    Audition, Block, ClipLevel, Export, Exported, Gauge, Growing, HowLoud, Level, Listen, LoopAsk, LoopNow,
+    Audition, Beat, Block, ClipLevel, Export, Exported, Gauge, Growing, HowLoud, Level, Listen, LoopAsk, LoopNow,
     LoopTake, Overheard, Part, PluginScan, Point, Progress, Recoverable, Sampled, Saved, Session, Signal,
     TrackLevels, Tweak, Waveforms,
 };

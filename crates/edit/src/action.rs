@@ -418,6 +418,15 @@ pub enum Request {
         clips: Vec<(TrackId, applause_model::ids::ClipId)>,
         below: f32,
     },
+    /// Have these clips and the song go at one tempo with their beats on one another, by
+    /// listening to them — see [`crate::ops::beat`].
+    OneTempo {
+        clips: crate::ops::stretch::Together,
+        /// Whether the song gets the clips' tempo, or they the song's.
+        song: bool,
+        /// Whether a clip that has never been stretched keeps its pitch.
+        keep: bool,
+    },
     /// Something of the looper — see `Session::looper`.
     Looper(applause_session::LoopAsk),
     /// Add an audio file to a track at a position. The length is the file's,

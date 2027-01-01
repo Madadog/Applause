@@ -84,7 +84,7 @@ impl Pull {
 pub type Placed = (TrackId, AudioClip);
 
 /// Clips that are stretched as one, and where they are in the song.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Together {
     clips: Vec<Placed>,
     from: MusicalTime,
@@ -331,24 +331,50 @@ impl Together {
     ///
     /// [`stretched`]: Self::stretched
     pub fn commands(&self, doc: &Document, pull: &Pull, now: &[Placed]) -> Vec<Command> {
+        self.moved(doc, pull, now, MusicalTime::ZERO)
+    }
+
+    /// The same, and all of it `by` later in the song.
+    pub(super) fn moved(
+        &self,
+        doc: &Document,
+        pull: &Pull,
+        now: &[Placed],
+        by: MusicalTime,
+    ) -> Vec<Command> {
         let mut cmds = Vec::new();
         for (track, now) in now {
             let mut all = self.clips.iter();
             let Some((_, was)) = all.find(|(_, c)| c.id == now.id) else {
                 continue;
             };
-            cmds.extend(changes(*track, was, now));
+            let mut now = now.clone();
+            now.start = (now.start + by).at_least_zero();
+            cmds.extend(changes(*track, was, &now));
         }
         if !cmds.is_empty() {
-            cmds.extend(self.takes(doc, pull));
+            let own = self.at_own_speed(&doc.tempo, pull);
+            let same = pull.len == self.len() && pull.set.is_none();
+            cmds.extend(self.takes(doc, |c| {
+                let by_far = self.factor(&doc.tempo, pull, (c.start, c.start + c.len));
+                let mut now = match same {
+                    true => c.clone(),
+                    false => self.one(pull, c, by_far, own),
+                };
+                now.start = (now.start + by).at_least_zero();
+                now
+            }));
         }
         cmds
     }
 
-    /// The other takes of the clips, stretched as they are.
-    fn takes(&self, doc: &Document, pull: &Pull) -> Vec<Command> {
+    /// The other takes of the clips, each as `now` has it.
+    pub(super) fn takes(
+        &self,
+        doc: &Document,
+        now: impl Fn(&AudioClip) -> AudioClip,
+    ) -> Vec<Command> {
         let mut cmds = Vec::new();
-        let own = self.at_own_speed(&doc.tempo, pull);
         for t in &doc.tracks {
             let groups: Vec<_> = (self.clips.iter())
                 .filter(|(track, _)| *track == t.id)
@@ -358,13 +384,9 @@ impl Together {
                 .takes
                 .iter()
                 .filter(|c| c.comp.is_some_and(|g| groups.contains(&g)));
-            let put = theirs.filter(|c| c.len > MusicalTime::ZERO).map(|c| {
-                let by = self.factor(&doc.tempo, pull, (c.start, c.start + c.len));
-                let now = self.one(pull, c, by, own);
-                Put {
-                    clip: AnyClip::Audio(Box::new(now)),
-                    live: false,
-                }
+            let put = theirs.filter(|c| c.len > MusicalTime::ZERO).map(|c| Put {
+                clip: AnyClip::Audio(Box::new(now(c))),
+                live: false,
             });
             let (track, gone, put) = (t.id, Vec::new(), put.collect::<Vec<_>>());
             if !put.is_empty() {
@@ -412,7 +434,7 @@ fn read_on(run: &mut [Placed], samples: impl Fn(MusicalTime) -> u64) {
 }
 
 /// What makes `was` into `now`.
-fn changes(track: TrackId, was: &AudioClip, now: &AudioClip) -> Vec<Command> {
+pub(super) fn changes(track: TrackId, was: &AudioClip, now: &AudioClip) -> Vec<Command> {
     let clip = was.id;
     let mut cmds: Vec<ClipCommand> = Vec::new();
     if now.start != was.start {

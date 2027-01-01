@@ -595,6 +595,8 @@ fn the_right_click_menu_has_the_same_and_knows_a_tempo_that_the_name_says() {
     r.h.get_by_label_contains("Stretch").click();
     r.h.run_steps(3);
     assert!(r.h.query_by_label("Match the Song's Tempo…").is_some());
+    assert!(r.h.query_by_label("Match the Song's Tempo by Ear").is_some());
+    assert!(r.h.query_by_label("Set the Song's Tempo from It").is_some());
     r.press("Match the Song's Tempo: 98 to 120 BPM");
     let long = 8.0 * 98.0 / 120.0;
     is(&r.clip(PIECES[0]), 0.0, long / 4.0, 98.0 / 120.0);

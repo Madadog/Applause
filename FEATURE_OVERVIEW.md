@@ -746,9 +746,22 @@ Limits:
     *Keep the Pitch*, *Keep the Pitch and the Voice* or *Like Tape*; *Fit to 1, 2, 4 … Bars*, the three nearest, and
     *Fit to Bars…* for any number; *Match the Song's Tempo…*, which asks for the
     recording's own and has a guess ready, and needs no asking where the clip or its
-    file is called something like "Break 98bpm"; *Back to Its Own Speed*; and *Set
+    file is called something like "Break 98bpm"; the two by ear, below; *Back to Its
+    Own Speed*; and *Set
     Length and Pitch…*, two numbers. The same is under *Stretch* in a right-click on
     any audio clip, and in **[Menu]** *Recording* inside Clip.
+  - **By ear** — *Match the Song's Tempo by Ear* listens to the recording for its
+    beat, stretches it to the song's tempo and moves it by less than a beat, so that
+    its beats are where the song's are. *Set the Song's Tempo from It* goes the other
+    way: the song gets the tempo that is heard, the recording is not touched and lasts
+    as long as it did, and its first beat begins a bar. What was heard is said
+    underneath, and also how far off the beat the playing is if it is not even; a
+    recording without a steady beat is left alone, and so is a song that changes its
+    tempo under it. Half or twice a tempo is as true of a beat: a clip whose name says
+    its tempo is believed, and otherwise it is what is nearest to the song's, or what
+    people would tap. Several clips are one recording, so a loop that was cut up is
+    listened to as a whole, and other takes go along. Four minutes take about a second. The song keeps one tempo:
+    it does not follow a player who speeds up.
   - **While the song plays** — nothing is worked out while the hand is still dragging.
     When it lets go, a clip that keeps its pitch is listened to as a whole, which
     takes about a second for every eighty of stereo on four cores; that is done beside the song, the

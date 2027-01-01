@@ -1132,6 +1132,24 @@ impl Driver {
                 done.status = Some(format!("Cut out the silence: {left} clip(s) left"));
                 session.edit_all(cmds)
             }
+            R::OneTempo { clips, song, keep } => {
+                use crate::ops::beat;
+                let these = beat::listened_to(&clips);
+                let track = these.first().ok_or("no audio clip is selected")?.0;
+                let ids: Vec<_> = these.iter().map(|(_, c)| c.id).collect();
+                let heard = session.beat_of(track, &ids)?;
+                let heard = heard.ok_or("No steady beat was heard in it")?;
+                let (doc, rate) = (session.document(), session.sample_rate() as u32);
+                let (cmds, say) = match song {
+                    true => beat::from_the_recording(doc, &clips, &heard)?,
+                    false => beat::to_the_song(doc, rate, &clips, &heard, keep)?,
+                };
+                done.status = Some(match cmds.is_empty() {
+                    true => "They are in time with one another already".into(),
+                    false => say,
+                });
+                session.edit_all(cmds)
+            }
             R::Looper(ask) => {
                 let events = session.looper(ask)?;
                 done.status = session.loop_news();

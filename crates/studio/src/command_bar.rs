@@ -679,6 +679,8 @@ pub const MENUS: &[Menu] = &[
                 "clip.set-stretch-algo-selected",
                 "clip.fit-to-bars",
                 "clip.match-tempo",
+                "clip.match-tempo-heard",
+                "clip.tempo-from-recording",
                 "clip.own-speed",
                 "clip.toggle-reverse-selected",
                 "clip.set-offset-selected",
@@ -704,6 +706,8 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&[
                 "clip.fit-to-bars",
                 "clip.match-tempo",
+                "clip.match-tempo-heard",
+                "clip.tempo-from-recording",
                 "clip.own-speed",
                 "clip.set-warp-selected",
                 "clip.toggle-keep-pitch",

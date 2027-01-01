@@ -14,7 +14,7 @@ use applause_time::MusicalTime;
 
 use super::clip::has_audio;
 use super::clips;
-use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Value};
+use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Request, Value};
 use crate::ops::clips::Kind;
 use crate::ops::stretch::{self as ops, End, Pull, Together};
 
@@ -38,6 +38,14 @@ pub fn install(r: &mut Registry) {
             prompt: "The recording's own tempo, in BPM",
             default: Some(tempo_now),
         }),
+        Action::new("clip.match-tempo-heard", "Match the Song's Tempo by Ear", k, |c| {
+            one_tempo(c, false)
+        })
+        .when(has_audio),
+        Action::new("clip.tempo-from-recording", "Set the Song's Tempo from It", k, |c| {
+            one_tempo(c, true)
+        })
+        .when(has_audio),
         Action::new("clip.own-speed", "Back to Its Own Speed", k, own_speed)
             .when(is_changed)
             .or_say(|c| has_audio(c).then_some("It plays at its own speed already")),
@@ -139,6 +147,16 @@ fn match_tempo(c: &mut Ctx) -> Outcome {
         None => Outcome::refused(
             "these clips are at different speeds: first bring them back to their own",
         ),
+    }
+}
+
+/// The selected clips and the song at one tempo, by listening: the `song` at theirs, or
+/// they at the song's.
+fn one_tempo(c: &mut Ctx, song: bool) -> Outcome {
+    let keep = c.edit.keep_pitch;
+    match together(c) {
+        Some(clips) => Outcome::request(Request::OneTempo { clips, song, keep }),
+        None => Outcome::refused("no audio clip is selected"),
     }
 }
 

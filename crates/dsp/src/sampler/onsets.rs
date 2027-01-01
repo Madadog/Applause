@@ -12,7 +12,7 @@ use super::map::{Looped, Zone};
 use crate::fft::Fft;
 
 const SIZE: usize = 512;
-const HOP: usize = 128;
+pub(crate) const HOP: usize = 128;
 
 /// The closest two hits can be, in seconds.
 const APART: f32 = 0.03;
@@ -29,7 +29,7 @@ pub fn onsets(x: &[f32], rate: f32) -> Vec<Onset> {
     if x.len() < SIZE * 2 || !(rate.is_finite() && rate > 1_000.0) {
         return Vec::new();
     }
-    let rises = both(rises(x), louder(x, rate));
+    let rises = strength(x, rate);
     let near = ((0.1 * rate) as usize / HOP).max(2);
     let apart = ((APART * rate) as usize / HOP).max(1);
     let top = rises.iter().copied().fold(0.0f32, f32::max);
@@ -60,6 +60,11 @@ pub fn onsets(x: &[f32], rate: f32) -> Vec<Onset> {
     found
 }
 
+/// How much of a hit there is in every [`HOP`] samples, from 0 to 1.
+pub(crate) fn strength(x: &[f32], rate: f32) -> Vec<f32> {
+    both(rises(x), louder(x, rate))
+}
+
 /// The two together, each against the most there is of it.
 fn both(mut spectrum: Vec<f32>, level: Vec<f32>) -> Vec<f32> {
     let part = |all: &[f32]| 0.5 / all.iter().copied().fold(1e-9f32, f32::max);
@@ -73,7 +78,7 @@ fn both(mut spectrum: Vec<f32>, level: Vec<f32>) -> Vec<f32> {
 /// How much higher the highest of the last while is at each frame than it was
 /// at the one before. A while is longer than the slowest swing of a bass, which
 /// would otherwise be louder with each of its own waves.
-fn louder(x: &[f32], rate: f32) -> Vec<f32> {
+pub(crate) fn louder(x: &[f32], rate: f32) -> Vec<f32> {
     let hops: Vec<f32> = x
         .chunks_exact(HOP)
         .map(|c| c.iter().map(|x| x.abs()).fold(0.0, f32::max))
@@ -130,7 +135,7 @@ fn rises(x: &[f32]) -> Vec<f32> {
 }
 
 /// Where the sound that is a hit by `about` begins to rise.
-fn begins(x: &[f32], about: usize, rate: f32) -> u64 {
+pub(crate) fn begins(x: &[f32], about: usize, rate: f32) -> u64 {
     let small = ((rate * 0.000_7) as usize).max(8);
     let from = about.saturating_sub(3 * HOP);
     let to = (about + 2 * HOP).min(x.len());
