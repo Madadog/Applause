@@ -91,6 +91,7 @@ fn frames(view: View, count: usize) -> (Duration, usize) {
                     empty: "",
                     verbs: &|_| &[],
                     open: None,
+                    steps: false,
                 };
                 gallery.show(ui, "perf", look, count, &mut |i| {
                     asked += 1;
