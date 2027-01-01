@@ -8,6 +8,7 @@
 use std::sync::LazyLock;
 
 use super::filters::Kind;
+use super::graph;
 use super::params::{self, cell, envelope, filter, knob, lfo, macro_at, osc, side, turns, Module};
 use super::params::{ENVS, FILTERS, LFOS, MACROS, OSCS, PUSHED, PUSHERS, SLOTS};
 use super::rack;
@@ -129,12 +130,16 @@ pub mod dest {
     }
     /// What the cloud module of each oscillator has.
     pub const CLOUD: usize = PUSH + KINDS * OSCS;
+    /// The first knob of each effect in the graph inside a note, and how much of it
+    /// there is.
+    pub const FX: usize = own(OSCS, Module::Cloud);
+    pub const FX_MIX: usize = FX + graph::FX;
     /// Whether `d` is one of those that something is multiplied by.
     pub const fn rings(d: usize) -> bool {
         d >= PUSH && d < CLOUD && (d - PUSH) % KINDS == RING
     }
 }
-pub const DESTS: usize = dest::own(OSCS, Module::Cloud);
+pub const DESTS: usize = dest::FX_MIX + graph::FX;
 
 pub fn board() -> &'static Board {
     static BOARD: LazyLock<Board> = LazyLock::new(made);
@@ -294,6 +299,7 @@ fn made() -> Board {
     for n in 0..OSCS {
         dests.extend(of_module(n, Module::Cloud));
     }
+    dests.extend(graph::SHAPE.dests());
     Board {
         sources,
         dests,

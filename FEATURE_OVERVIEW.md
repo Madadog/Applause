@@ -1949,7 +1949,7 @@ or `A` with the master picked. A lane there is on the notes it was drawn over ho
 late the effects on the master are.
 
 **Fading the song out** — **[GUI]** *Fade Out the Song…* in the menu of the master's
-name, **[Menu]** Mixer ▸ Fade Out the End of the Song… and Fade In the Beginning of the
+name, **[Menu]** Automation ▸ Fade Out the End of the Song… and Fade In the Beginning of the
 Song…: over how many bars, and the master's volume lane goes down to silence by the end
 of the last clip, or up from it from the start of the first, in a curve that is heard
 as even. It begins from where the fader is, and nothing that rings on comes back after
@@ -2568,7 +2568,8 @@ lane with points is in charge for the whole song, not only under its clips.
     - Sounds that use it: Driven Chords, Glass Fold, Struck Wire, Temple, Slow
       Glass.
     - Limits: no wire goes round in a loop; boxes stand where they are put and
-      cannot be moved about; the other synths do not have it. A hard drive on a
+      cannot be moved about. The Wavetable and the FM Synth have the same graph;
+      the other instruments do not (the Semi-Modular has cables). A hard drive on a
       high note still has a little of what does not belong in it, unless the
       whole synth is oversampled.
   - A song made before sounds as it did: while nothing but the first eighteen
@@ -3795,6 +3796,16 @@ lane with points is in charge for the whole song, not only under its clips.
     sample rate. Eight notes of a typical patch take 2.2 % of a core at Good, and
     sixteen notes of eight sines each 2.1 %.
   - What comes out — **[GUI]** its wave, standing still, or its spectrum.
+  - Graph — **[GUI]** the graph inside a note that PolySynth has (see there), with the
+    same six effects: *Graph* at the top of the window, in place of the matrix. Its
+    boxes are what is heard of each operator, the filter and out; who pushes whom stays
+    in the matrix. There is no amp among them, since every operator goes up and down by
+    its own envelope, so an effect rings on wherever it is. An effect that is there is
+    in the list of what a chip can move, by its name.
+    - Sixteen notes cost 1.3 % of a core with no graph, 2.2 % with one, and 1.5 to 5 %
+      more for each effect: about twice what one costs in PolySynth, since the notes
+      have two sides here. Measured on a busy cloud machine.
+    - Sounds that use it: Hot Tines, Folded Floor, Glass Pipe, Broken Speaker.
   - Limits: no effects of its own; put a chorus or a reverb after it. It does not
     read the files of other FM machines (`.syx`), and has no waves drawn by hand.
 - **Wavetable Synth** — a built-in instrument of three oscillators, each of which
@@ -3929,6 +3940,16 @@ lane with points is in charge for the whole song, not only under its clips.
     is spent on what is off, or when nothing sounds. Something moved by an
     oscillator costs a tenth more than moved by an LFO, or less; an oscillator that
     moves itself costs about twice what it does otherwise.
+  - Graph — **[GUI]** the graph inside a note that PolySynth has (see there), with the
+    same six effects: the page *Graph*. Its boxes are the three oscillators, the sub, the
+    noise, both filters, the amp and out. What goes to each filter and past them is set by
+    *to* and *past* on the first page, as before, and is drawn thin; the first wire from a
+    sound turns its other ways into wires that are as loud, so nothing changes but what
+    you changed, and taking the effect out puts all of it back. An effect that is there is
+    in the list of what a chip can move, by its name.
+    - Sixteen notes cost 1.5 % of a core with no graph, 2.5 % with one, and 1.5 to 5 %
+      more for each effect. Measured on a busy cloud machine.
+    - Sounds that use it: Clean Under, Loud Chords, Breath on Wire, Walking Notches.
   - Limits: a table of 256 different frames adds up to 1.4 MB to a project (most add
     some kilobytes). It does not read other synthesisers' presets.
 - Side-chain source — **[GUI]** a picker in the editor's bar, listing every

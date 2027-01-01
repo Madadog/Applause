@@ -6,6 +6,7 @@
 //! hears is found out here too. An operator that is off, or at the bottom of its
 //! column and its row, is not in the [`Plan`] and costs nothing.
 
+use super::graph;
 use super::board::{board, dest, source};
 use super::kernel::{Common, Mode};
 use super::params::{self, knob, LFOS, MACROS, OPS, SLOTS, UNISON};
@@ -95,6 +96,9 @@ pub(super) fn empty_set() -> Set {
         apart: [1.0; UNISON],
         loud: [[1.0; UNISON]; 2],
         glide: 0.0,
+        graph: graph::plan(|_| 0.0),
+        fx: [[0.0; 4]; graph::FX],
+        levels: [0.0; graph::WIRES],
     }
 }
 
@@ -161,6 +165,7 @@ fn goes(k: &Look<'_>, d: usize, from: usize) -> Goes {
         dest::RESONANCE => return filter(Push::Resonance, 1.0),
         dest::DRIVE => return filter(Push::Drive, 1.0),
         dest::FILTER_ENV => return filter(Push::Cutoff, 16.0),
+        d if d >= dest::FX => return Goes::Slowly,
         d if d >= dest::CELLS => {
             let (n, by) = ((d - dest::CELLS) / OPS, (d - dest::CELLS) % OPS);
             return one(n, Push::Cell(by as u8), 2.0);
@@ -436,6 +441,7 @@ pub(super) fn read(
         true => 0.0,
         false => WHEEL_VIBRATO,
     };
+    let graph = graph::plan(&at);
     let wires = plugged.wires();
     let matrix_moves = |what: Push| matches!(what, Push::Cell(_) | Push::Depth);
     let wires_move = (0..OPS).any(|n| wires.to(n).iter().any(|w| matrix_moves(w.what)));
@@ -459,6 +465,7 @@ pub(super) fn read(
             }),
             louder: (to::OUTPUT..=to::VOLUME).any(|place| !wires.to(place).is_empty()),
             leads: leads as u8,
+            apart: graph.used,
             one,
         },
         tune,
@@ -505,6 +512,9 @@ pub(super) fn read(
         apart: apart(copies, at(params::DETUNE)),
         loud,
         glide: at(params::GLIDE),
+        graph,
+        fx: std::array::from_fn(|n| std::array::from_fn(|k| at(graph::SHAPE.fx_knob(n, k)))),
+        levels: std::array::from_fn(|n| at(graph::SHAPE.wire_level(n))),
     };
     (set, again || pushed.again)
 }

@@ -9,6 +9,7 @@
 mod held;
 mod low;
 mod struck;
+mod within;
 mod words;
 
 use std::sync::LazyLock;
@@ -55,6 +56,7 @@ fn made() -> Vec<Preset> {
     low::write(&mut add);
     struck::write(&mut add);
     held::write(&mut add);
+    within::write(&mut add);
     all.sort_by_key(|(family, _)| *family);
     all.into_iter().map(|(_, p)| p).collect()
 }

@@ -39,7 +39,7 @@ fn press(rig: &mut Rig, names: &[&str]) {
 #[test]
 fn it_looks_like_this() {
     let mut seen = egui_kittest::SnapshotResults::new();
-    let pages: [(&str, &str, Theme, &[&str]); 3] = [
+    let pages: [(&str, &str, Theme, &[&str]); 4] = [
         ("wavetable-dark", "Half Time", Theme::Dark, &[]),
         (
             "wavetable-light",
@@ -48,6 +48,12 @@ fn it_looks_like_this() {
             &["Tables page"],
         ),
         ("wavetable-pushed", "Folded Steel", Theme::Dark, &[]),
+        (
+            "wavetable-graph",
+            "Breath on Wire",
+            Theme::Dark,
+            &["Graph page"],
+        ),
     ];
     let only = std::env::var("ONLY").ok();
     for (name, sound, theme, press_these) in pages {

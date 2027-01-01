@@ -19,7 +19,7 @@ use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot, St
 use applause_session::wavetable::own::{waves, Between, Own, LONG};
 use applause_session::wavetable::params::{self as p, cell, filter, knob, lfo, osc, side, turns};
 use applause_session::wavetable::params::{way, Module};
-use applause_session::wavetable::{board, dest, filters, presets, rack, source, tables};
+use applause_session::wavetable::{board, dest, filters, graph, presets, rack, source, tables};
 use applause_studio::{app, App, Intent};
 use egui::{vec2, PointerButton, Pos2, Rect};
 use egui_kittest::{kittest::Queryable, Harness};
@@ -598,6 +598,41 @@ fn a_sound_is_one_click_the_next_another_and_each_one_undo() {
     assert!(hand.state().is_none());
 }
 
+/// What goes where from a box of the graph, as the project has it.
+fn goes(hand: &Hand, from: u8) -> Vec<u8> {
+    let rest = |id| p::all().iter().find(|i| i.id == id).unwrap().default;
+    let plan = graph::sketch(|id| hand.set(id).unwrap_or_else(|| rest(id)));
+    let all = plan.ways().into_iter().filter(|f| f.from == from);
+    all.map(|f| f.to).collect()
+}
+
+/// Both filters, a source in shares, an effect in one of them.
+#[test]
+fn the_graph_shows_the_shares_and_a_wire_takes_their_place() {
+    use graph::{fx, FILTER_1, FILTER_2, OSC};
+    let mut hand = Hand::new();
+    hand.dispatch(filter(0, side::KIND), 1.0);
+    hand.dispatch(filter(1, side::KIND), 1.0);
+    hand.dispatch(osc(0, knob::TO), 0.25);
+    hand.press_on(&["Graph page"]);
+    assert_eq!(goes(&hand, OSC), [FILTER_1, FILTER_2]);
+    hand.pick("Oscillator 1 to Filter 2", "Drive");
+    assert_eq!(goes(&hand, OSC), [FILTER_1, fx(0)]);
+    assert_eq!(goes(&hand, fx(0)), [FILTER_2]);
+    let sketch = graph::sketch(|id| hand.set(id).unwrap_or(0.0));
+    let ways = sketch.ways();
+    let level = |to: u8| sketch.level(ways.iter().find(|f| f.from == OSC && f.to == to).unwrap());
+    assert!((level(FILTER_1) - 0.75).abs() < 0.01 && (level(fx(0)) - 0.25).abs() < 0.01);
+    hand.click(hand.at("Drive box"));
+    hand.drag(hand.at("LFO 1"), hand.at("effect 1 knob 1"));
+    assert_eq!((hand.wire(0).0, hand.wire(0).1), (source::LFO, dest::FX));
+    hand.click(hand.at("Take it out"));
+    assert_eq!((goes(&hand, fx(0)), hand.wire(0).0), (vec![], 0));
+    // And nothing of the graph is left.
+    assert_eq!(goes(&hand, OSC), [FILTER_1, FILTER_2]);
+    assert!(!hand.there("Take the whole graph out"));
+}
+
 type Left = Vec<&'static applause_session::ParamInfo>;
 
 /// Take out of `left` all that are to be seen now.
@@ -619,6 +654,8 @@ fn every_knob_can_be_got_at() {
         // is in it; and what pushes what is in those.
         .filter(|i| !(p::ROUTES..rack::unit(0)).contains(&i.id))
         .filter(|i| !(cell(0, 0)..=way(2, 6)).contains(&i.id))
+        // The graph is drawn: see the test of it.
+        .filter(|i| !graph::SHAPE.ids().contains(&i.id))
         .collect();
     let modules = Module::NAMES;
     for n in 0..3 {

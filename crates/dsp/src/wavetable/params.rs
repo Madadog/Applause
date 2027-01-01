@@ -398,9 +398,11 @@ pub const fn macro_at(n: usize) -> u32 {
 pub const ROUTES: u32 = 1000;
 pub const MORE: u32 = 1100;
 pub const SLOTS: usize = 32;
+/// The graph inside a note: see [`super::graph`].
+pub const GRAPH: u32 = 1400;
 
 /// One past the highest number there is.
-pub const COUNT: usize = 1400;
+pub const COUNT: usize = (GRAPH + crate::parts::graph::KNOBS) as usize;
 
 pub const PLAYS: [&str; 3] = ["Poly", "Mono", "Legato"];
 pub const QUALITIES: [&str; 3] = ["Eco", "Good", "Best"];
@@ -490,6 +492,7 @@ fn made() -> Vec<ParamInfo> {
     add("Macros", (0..MACROS).map(one).collect());
     out.extend(board::board().params());
     out.extend(rack::params());
+    out.extend(super::graph::SHAPE.params());
     out
 }
 

@@ -10,7 +10,7 @@
 //! oscillators ask for, and after it as many as that, or two once a note stands
 //! anywhere but in the middle.
 
-use super::super::boxes::{self, Said};
+use crate::parts::boxes::{self, Said};
 use super::super::graph::{fx_of, Kind, AMP, BOXES, FILTER, FX, OUT, WIRES};
 use super::super::N_VOICES;
 use super::*;

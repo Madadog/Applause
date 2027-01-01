@@ -7,6 +7,7 @@
 //! sample, so its first tick is a short one. What changes one that is sounding
 //! already waits for the next.
 
+use super::graph::{self, Plan as Around};
 use super::kernel::{Common, Note, State};
 use super::params::{index, LFOS, MACROS, OPS, SLOTS, UNISON};
 use super::plan::{each, Plan};
@@ -106,6 +107,10 @@ pub struct Set {
     pub apart: [f32; UNISON],
     pub loud: [[f32; UNISON]; 2],
     pub glide: f32,
+    /// The graph inside a note; the knobs of its effects, and how loud its wires are.
+    pub graph: Around,
+    pub fx: [[f32; 4]; graph::FX],
+    pub levels: [f32; graph::WIRES],
 }
 
 /// What all the notes share at this moment.
@@ -129,7 +134,7 @@ pub enum Life {
     #[default]
     Over,
     Sounding,
-    /// Its operators are done and its filter rings.
+    /// Its operators are done and its filter rings, or its graph.
     Ringing,
     /// Its place was needed for another.
     Cut,
@@ -140,6 +145,9 @@ const CUT: f32 = 0.004;
 /// How long a filter may ring by itself, and how long it takes to be stopped.
 const RING: f32 = 1.0;
 const STOP: f32 = 0.05;
+/// And how long its graph may: longer than the slowest resonator takes to be a
+/// thousandth of what it was.
+const LONG: f32 = 20.0;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Voice {
@@ -183,6 +191,10 @@ pub struct Voice {
     /// How much of it is left once it is on its way out, and how long its
     /// filter has rung by itself.
     left: f32,
+    /// The same at both ends of a tick.
+    pub(super) fading: [f32; 2],
+    /// How much of a turn the note goes round in a sample.
+    pub(super) pace: f32,
     rung: f32,
 
     pub(super) channel: [Channel; 2],
@@ -257,6 +269,7 @@ impl Voice {
             version: set.version.wrapping_sub(1),
             moved: set.phase,
             left: 1.0,
+            fading: [1.0; 2],
             ..Self::default()
         };
         self.others.speed = [1.0; 8];
@@ -348,6 +361,7 @@ impl Voice {
             self.others.strike(&set.others);
             (self.turns, self.since) = ([0.0; LFOS], 0.0);
             (self.life, self.left, self.rung) = (Life::Sounding, 1.0, 0.0);
+            self.fading = [1.0; 2];
         } else {
             self.scale(set);
         }
@@ -497,7 +511,8 @@ impl Voice {
         }
         self.by_slots = slots;
 
-        self.go_out(seconds);
+        self.go_out(seconds, if set.graph.used { LONG } else { RING });
+        self.fading = [self.fading[1], self.left];
         let (nothing, one) = (E::all(0.0), E::all(1.0));
 
         // The pitches.
@@ -509,6 +524,7 @@ impl Voice {
         };
         let tone = self.tone + self.tune_now + hands.bend + vibrato * first;
         let tone = tone + self.by.0[dest::PITCH];
+        self.pace = exp2::<f32>((tone - 69.0) * (1.0 / 12.0)) * set.a4;
         let semis = E::of(&set.tune)
             + E::of(&set.follows) * E::all(tone)
             + self.by.ops::<E>(dest::op(dest::OP_PITCH, 0));
@@ -624,6 +640,11 @@ impl Voice {
         }
     }
 
+    /// How far the first knob and the mix of each effect in its graph are moved.
+    pub(super) fn for_graph(&self) -> [[f32; 2]; graph::FX] {
+        std::array::from_fn(|n| [dest::FX, dest::FX_MIX].map(|first| self.by.0[first + n]))
+    }
+
     /// How far the first LFO moves the pitch, in semitones.
     fn vibrato(&self, set: &Set, wheel: f32) -> f32 {
         set.vibrato[0] + set.vibrato[1] * wheel + 2.0 * self.by.0[dest::VIBRATO]
@@ -650,12 +671,12 @@ impl Voice {
     }
 
     /// Whatever is on its way out goes on going.
-    fn go_out(&mut self, seconds: f32) {
+    fn go_out(&mut self, seconds: f32, longest: f32) {
         match self.life {
             Life::Cut => self.left -= seconds / CUT,
             Life::Ringing => {
                 self.rung += seconds;
-                if self.rung > RING {
+                if self.rung > longest {
                     self.left -= seconds / STOP;
                 }
             }
@@ -690,6 +711,7 @@ impl Voice {
                     self.held = false;
                     self.life = match set.filter {
                         Some(_) => Life::Ringing,
+                        None if set.graph.used && set.graph.rings() => Life::Ringing,
                         None => Life::Over,
                     };
                 }

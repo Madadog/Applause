@@ -38,6 +38,7 @@ use egui::{
 use self::cords::Cords;
 use super::controls::NAME;
 use super::desk::{Desk, Unit};
+use super::note_graph;
 use super::signal::{Heard, Live};
 use super::spectra;
 use crate::intent::{Intent, Preset};
@@ -221,9 +222,10 @@ pub fn show(
         if state.graph {
             let high = 170.0 + GAP + patch::STRIP;
             let whole = row(ui, high);
-            patch::canvas(desk, ui, whole, state, &cords);
+            let poly = patch::Poly(&cords);
+            note_graph::canvas(desk, ui, whole, &mut state.chosen, &poly);
             let [chosen, moves] = split(row(ui, 188.0), [396.0, 0.0]);
-            patch::chosen(desk, ui, chosen, state, &cords);
+            note_graph::chosen(desk, ui, chosen, &mut state.chosen, &poly);
             movers(desk, ui, moves, state, now, &cords);
         } else {
             let [one, two, loud] = split(row(ui, 170.0), [298.0, 298.0, 0.0]);

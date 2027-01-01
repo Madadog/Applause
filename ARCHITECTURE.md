@@ -541,11 +541,14 @@ do nothing. `arp.rs` only says which key is to be struck or let go of and when;
 the synth plays that as it would a hand's, and cuts a tick short where a step
 falls, so an arpeggio is the same however the song is cut into blocks.
 
-`graph.rs` is how the boxes inside a note are wired. The wires and effects are
-ordinary parameters, so presets, undo and automation need nothing of their own;
-`Plan` turns them into an order to work in, and `Sketch` is how a face changes
-them. `boxes.rs` is the effects and `voice/patched.rs` plays a voice by the
-plan. With no graph none of it runs.
+`parts/graph.rs` is how the boxes inside a note are wired, for the PolySynth, the FM and
+the wavetable synth: a `Shape` says which boxes an instrument has. The wires and effects
+are ordinary parameters, so presets, undo and automation need nothing of their own;
+`Plan` turns them into an order to work in, and `Sketch` is how a face changes them
+(`studio/src/faces/note_graph.rs` draws it for all three). `parts/boxes.rs` is the
+effects. `synth/voice/patched.rs` plays a PolySynth voice by the plan; the other two hand
+what their voices make, eight at a time, to `parts/patch.rs`. With no graph none of it
+runs. The numbers of the boxes are saved in projects, so a `Shape` never changes.
 
 ## The chip synth
 

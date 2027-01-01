@@ -64,7 +64,7 @@ fn the_instruments_with_notes_in_them() {
         shoot(named("synth"), &mut rig);
 
         // And the graph inside a note of it.
-        let mut drawn = Sketch::default();
+        let mut drawn = Sketch::empty(&graph::SHAPE);
         drawn.insert_before(graph::AMP, graph::Kind::Fold);
         drawn.insert_before(graph::OUT, graph::Kind::Comb);
         drawn.also(graph::OSC_2, graph::AMP);

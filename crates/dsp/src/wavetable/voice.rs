@@ -12,6 +12,7 @@
 
 use super::copies;
 use super::filters::{Ask, Channel, Kind};
+use super::graph::{self, Plan};
 use super::kernel::{Common, Notes, Part, Strands, MAKERS, NOISE, SUB};
 use super::lfo::{Curve, Wave};
 use super::params::{Module, COPIES, ENVS, FILTERS, LFOS, MACROS, OSCS, PUSHED, PUSHERS, SLOTS, X};
@@ -137,6 +138,10 @@ pub struct Set {
     pub routes: Routes<SLOTS>,
     pub macros: [f32; MACROS],
     pub glide: f32,
+    /// The graph inside a note; the knobs of its effects, and how loud its wires are.
+    pub graph: Plan,
+    pub fx: [[f32; 4]; graph::FX],
+    pub levels: [f32; graph::WIRES],
 }
 
 /// How an oscillator's copies are, before a note does anything about it.
@@ -208,6 +213,8 @@ pub enum Life {
     #[default]
     Over,
     Sounding,
+    /// It is over, but for what is after the amplifier in its graph.
+    Ringing,
     /// Its place was needed for another.
     Cut,
 }
@@ -269,6 +276,10 @@ pub struct Voice {
     moved: [f32; OSCS],
     /// How much of it is left once it is on its way out.
     left: f32,
+    /// The same at both ends of a tick.
+    pub(super) fading: [f32; 2],
+    /// How much of a turn the note goes round in a sample.
+    pub(super) pace: f32,
     /// What each oscillator was when its strands were last seen to.
     pub(super) was: [(Module, usize); OSCS],
 
@@ -349,6 +360,7 @@ impl Voice {
             version: set.version.wrapping_sub(1),
             moved: set.phase,
             left: 1.0,
+            fading: [1.0; 2],
             channels: self.channels,
             was: self.was,
             ..Self::default()
@@ -466,7 +478,7 @@ impl Voice {
             self.scale(set);
             self.env.strike(&set.shapes);
             self.begin_lfos(set);
-            (self.life, self.left) = (Life::Sounding, 1.0);
+            (self.life, self.left, self.fading) = (Life::Sounding, 1.0, [1.0; 2]);
         }
     }
 
@@ -607,10 +619,12 @@ impl Voice {
         self.by_slots = slots;
         if self.life == Life::Cut {
             self.left = (self.left - seconds / CUT).max(0.0);
+            self.fading = [self.fading[1], self.left];
         }
 
         let vibrato = set.vibrato[0] + set.vibrato[1] * wheel + 2.0 * self.by.0[dest::VIBRATO];
         let mut tone = self.tone + self.tune_now + hands.bend + self.by.0[dest::PITCH];
+        self.pace = turns_at(tone, set);
         if vibrato > 0.0 {
             self.vibrato = (self.vibrato + set.vibrato_rate * seconds).fract();
             tone -= vibrato * sin_pi(2.0 * self.vibrato - 1.0);
@@ -789,12 +803,24 @@ impl Voice {
         &self.by.0[dest::EFFECTS..][..rack::MOVED.len()]
     }
 
-    /// Whether there is anything left to hear.
-    pub fn look(&mut self) {
+    /// And how far the first knob and the mix of each effect in its graph.
+    pub(super) fn for_graph(&self) -> [[f32; 2]; graph::FX] {
+        std::array::from_fn(|n| [dest::FX, dest::FX_MIX].map(|first| self.by.0[first + n]))
+    }
+
+    /// Whether there is anything left to hear. `quiet` is whether nothing has come out
+    /// of its graph for a while.
+    pub fn look(&mut self, set: &Set, quiet: impl FnOnce() -> bool) {
+        let rings = set.graph.used && set.graph.rings();
+        if rings && self.life == Life::Sounding && self.env.done(0) {
+            (self.life, self.held) = (Life::Ringing, false);
+            return;
+        }
         let over = match self.life {
             Life::Over => return,
             Life::Cut => self.left <= 0.0,
             Life::Sounding => self.env.done(0),
+            Life::Ringing => !rings || quiet(),
         };
         if over {
             (self.life, self.held) = (Life::Over, false);

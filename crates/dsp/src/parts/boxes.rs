@@ -16,32 +16,32 @@
 //! off, for half a sample's delay and no second sample rate. Who wants less still
 //! has the whole synth oversampled ([`crate::oversampled`]).
 
-use super::fast::{exp2, sin_pi, tan};
+use crate::synth::fast::{exp2, sin_pi, tan};
 use super::graph::{self, Kind};
-use super::osc::{Block, Ramp, TICK};
+use crate::synth::osc::{Block, Ramp, TICK};
 
 /// What a box is to do with sixteen samples.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Said {
-    pub(super) kind: Kind,
+pub(crate) struct Said {
+    pub(crate) kind: Kind,
     /// Its first knob, before and now; and what moves it as fast as a sound does,
     /// if anything.
-    pub(super) main: [f32; 2],
-    pub(super) push: Option<Block>,
+    pub(crate) main: [f32; 2],
+    pub(crate) push: Option<Block>,
     /// The second and the third, before and now; and the mix at every sample.
-    pub(super) was: [f32; 2],
-    pub(super) now: [f32; 2],
-    pub(super) mix: Block,
+    pub(crate) was: [f32; 2],
+    pub(crate) now: [f32; 2],
+    pub(crate) mix: Block,
     /// Turns the note makes in a sample, before and now.
-    pub(super) pace: [f32; 2],
-    pub(super) rate: f32,
+    pub(crate) pace: [f32; 2],
+    pub(crate) rate: f32,
     /// The first sample there is.
-    pub(super) at: usize,
+    pub(crate) at: usize,
 }
 
 /// What a box remembers of one channel: whatever its kind needs, by place.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Kept {
+pub(crate) struct Kept {
     s: [f32; 10],
     /// Of a resonator: where it writes, and how much of its line it has written.
     /// Of the others, `full` is whether it has begun.
@@ -51,7 +51,7 @@ pub(super) struct Kept {
 
 /// How long a resonator's line is for the lowest note there is, in samples: a
 /// power of two.
-pub(super) fn line(rate: f32) -> usize {
+pub(crate) fn line(rate: f32) -> usize {
     ((rate / 20.0) as usize + 8).next_power_of_two()
 }
 
@@ -135,7 +135,7 @@ impl Said {
 }
 
 /// `x` through the box. `line` is its channel's own.
-pub(super) fn run(said: &Said, x: &mut Block, kept: &mut Kept, line: &mut [f32]) {
+pub(crate) fn run(said: &Said, x: &mut Block, kept: &mut Kept, line: &mut [f32]) {
     let dry = *x;
     match said.kind {
         Kind::None => return,

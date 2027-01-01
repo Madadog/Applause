@@ -1,10 +1,11 @@
-//! **The wavetable synthesiser's window**: four pages, and along the bottom of
+//! **The wavetable synthesiser's window**: five pages, and along the bottom of
 //! every one of them whatever can move something else.
 //!
 //! | page | |
 //! |---|---|
 //! | *Sound* | the three oscillators ([`osc`], drawn by [`stack`]); what shapes them ([`shape`]) beside what moves by itself ([`moves`]); and how it is played ([`play`]) |
 //! | *Modulation* | what moves what, as a list ([`routes`]) |
+//! | *Graph* | what goes into what inside each note, and effects on every note by itself ([`graph`]) |
 //! | *Effects* | the eight at the end, in their order ([`effects`]) |
 //! | *Tables* | where a table is drawn, frame by frame ([`editor`]) |
 //!
@@ -22,6 +23,7 @@
 mod drawing;
 mod editor;
 mod effects;
+mod graph;
 mod kept;
 mod moves;
 mod osc;
@@ -42,7 +44,7 @@ use super::desk::Desk;
 use super::scope::Scope;
 use super::signal::{Heard, Live};
 use super::wires::Wires;
-use super::{places, spectra, wires, Head};
+use super::{note_graph, places, spectra, wires, Head};
 use crate::intent::{Intent, Preset};
 use crate::theme;
 
@@ -75,13 +77,15 @@ pub enum Page {
     #[default]
     Sound,
     Modulation,
+    Graph,
     Effects,
     Tables,
 }
 
-const PAGES: [(Page, &str); 4] = [
+const PAGES: [(Page, &str); 5] = [
     (Page::Sound, "Sound"),
     (Page::Modulation, "Modulation"),
+    (Page::Graph, "Graph"),
     (Page::Effects, "Effects"),
     (Page::Tables, "Tables"),
 ];
@@ -95,6 +99,8 @@ pub struct State {
     /// Which tab is open of what shapes the sound, and of what moves by itself.
     shape: usize,
     mover: usize,
+    /// Which box of the graph was clicked last.
+    chosen: u8,
     /// By what a line is ruled, and whether it is drawn in steps.
     grid: usize,
     steps: bool,
@@ -224,32 +230,43 @@ pub fn show(
         .map(<[f32]>::to_vec);
     let now = now.as_deref();
     let own = state.kept.read(desk);
-    let wires = wired(desk, now, state.lit);
+    let mut wires = wired(desk, now, state.lit);
+    note_graph::names(&mut wires, board(), &graph::plan(desk));
     let wide = WIDTH - 16.0;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(places::GAP, places::GAP);
-        // The window is as high whichever page is open: on the others every chip
-        // is at the bottom, in two rows of their own.
+        // The window is as high whichever page is open: on the others the
+        // chips are at the bottom, in rows of their own.
         let first = state.page == Page::Sound;
-        let high = match first {
-            true => PAGE,
-            false => PAGE - 2.0 * wires::CHIPS,
+        // What has a tab on the page has no chip under it.
+        let all = 1..board().sources.len();
+        let all: Vec<usize> = match state.page {
+            Page::Graph => all.filter(|s| !moves::MADE.contains(s)).collect(),
+            _ => all.collect(),
         };
+        let rows = match state.page {
+            Page::Sound => 0,
+            Page::Graph => 1,
+            _ => 2,
+        };
+        let high = PAGE - rows as f32 * wires::CHIPS;
         let (page, _) = ui.allocate_exact_size(vec2(wide, high), Sense::hover());
         match state.page {
             Page::Sound => sound(desk, ui, page, live, now, &own, state, heard, &wires),
             Page::Modulation => routes::show(desk, ui, page, &wires),
+            Page::Graph => within(desk, ui, page, now, &own, state, &wires),
             Page::Effects => effects::show(desk, ui, page, &wires),
             Page::Tables => editor::show(desk, ui, page, now, &own, state),
         }
         state.lit = match first {
             true => wires.strip_beside(desk, ui, wide, (&HANDS, 54.0), 2..=2),
             false => {
-                let all: Vec<usize> = (1..board().sources.len()).collect();
-                let (above, below) = all.split_at(all.len() / 2);
-                let row = Rect::from_min_size(ui.cursor().min, vec2(wide, wires::CHIP));
-                wires.chips(desk, ui, row, above);
-                ui.add_space(wires::CHIPS);
+                let (above, below) = all.split_at(all.len() * (rows - 1) / rows);
+                if !above.is_empty() {
+                    let row = Rect::from_min_size(ui.cursor().min, vec2(wide, wires::CHIP));
+                    wires.chips(desk, ui, row, above);
+                    ui.add_space(wires::CHIPS);
+                }
                 wires.strip_within(desk, ui, wide, below, 2..=2)
             }
         };
@@ -286,6 +303,26 @@ fn sound(
     shape::show(desk, ui, left, live, now, state, wires);
     moves::show(desk, ui, right, now, own, state, wires);
     play::show(desk, ui, row(PLAYED), live, now, state, heard, wires);
+}
+
+/// The graph: the picture, and under it the box that was clicked beside what moves
+/// by itself.
+fn within(
+    desk: &mut Desk<'_, '_>,
+    ui: &mut Ui,
+    page: Rect,
+    now: Option<&[f32]>,
+    own: &Own,
+    state: &mut State,
+    wires: &Wires<'_>,
+) {
+    let low = page.with_min_y(page.max.y - SHAPED);
+    let high = page.with_max_y(low.min.y - places::GAP);
+    let table = graph::Table(wires);
+    note_graph::canvas(desk, ui, high, &mut state.chosen, &table);
+    let [left, right] = places::split(low, [396.0, 0.0]);
+    note_graph::chosen(desk, ui, left, &mut state.chosen, &table);
+    moves::show(desk, ui, right, now, own, state, wires);
 }
 
 /// The slots, and where everything that is in one is now.

@@ -19,18 +19,24 @@
 //! | [`pace`] | how fast an LFO goes: freely, with the song, or with the note |
 //! | [`whole`] | rounding down, without a call |
 //! | [`stretch`] | a recording longer or shorter at the pitch it has, and where in it something is struck |
+//! | [`graph`] | what goes into what inside a note, and the effects there can be in it |
+//! | [`boxes`] | those effects |
+//! | [`patch`] | the same run, for eight notes at a time |
 //! | [`routes`] | what moves what: a list of sources, a list of things to move, and slots |
 
 pub mod bank;
+pub(crate) mod boxes;
 pub mod care;
 pub mod circuit;
 pub mod curve;
 pub mod down;
 pub mod env;
+pub mod graph;
 pub mod joins;
 pub mod jumps;
 pub mod line;
 pub mod pace;
+pub(crate) mod patch;
 pub mod read;
 pub mod routes;
 pub mod stretch;

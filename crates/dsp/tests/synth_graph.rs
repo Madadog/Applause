@@ -4,7 +4,7 @@
 use applause_dsp_shared as _;
 
 use applause_dsp::synth::graph::{
-    fx, Kind, Sketch, AMP, BOXES, FILTER, FX, NOISE, OSC_1, OSC_2, OUT, WIRES,
+    fx, sketch, Kind, Sketch, AMP, BOXES, FILTER, FX, NOISE, OSC_1, OSC_2, OUT, WIRES,
 };
 use applause_dsp::synth::matrix::{Dest, Source};
 use applause_dsp::synth::param;
@@ -21,7 +21,7 @@ fn synth(knobs: &[(u32, f32)], draw: impl FnOnce(&mut Sketch)) -> PolySynth {
     }
     let now = s.params();
     let at = |id: u32| now.iter().find(|p| p.id == id).unwrap().value;
-    let mut sketch = Sketch::read(at);
+    let mut sketch = sketch(at);
     draw(&mut sketch);
     for (id, v) in sketch.changes() {
         s.set_param(id, v);

@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use super::super::board::{board, dest, source};
 use super::super::filters::Kind;
+use super::super::graph::{self, Sketch};
 use super::super::lfo::{Drawn, Point};
 use super::super::own::formula::Formula;
 use super::super::own::{Between, Own, Table, Wave, LONG};
@@ -244,6 +245,29 @@ impl Sound {
     pub fn phaser(&mut self, hz: f32, depth: f32, mix: f32) -> &mut Self {
         let unit = self.unit(rack::at::PHASER).knob(2, hz);
         unit.knob(3, depth).knob(5, mix);
+        self
+    }
+
+    /// The graph inside each note, drawn: after everything that says what goes where
+    /// without it.
+    pub fn graph(&mut self, draw: impl FnOnce(&mut Sketch)) -> &mut Self {
+        let at = |id: u32| {
+            let set = self.sets.iter().find(|s| s.0 == id);
+            let rest = || params::all().iter().find(|p| p.id == id);
+            set.map_or_else(|| rest().map_or(0.0, |p| p.default), |s| s.1)
+        };
+        let mut sketch = graph::sketch(at);
+        draw(&mut sketch);
+        for (id, v) in sketch.changes() {
+            self.set(id, v);
+        }
+        self
+    }
+    /// The three knobs of its effect `n`, from 1, and its mix.
+    pub fn fx(&mut self, n: usize, knobs: [f32; 4]) -> &mut Self {
+        for (k, v) in knobs.into_iter().enumerate() {
+            self.set(graph::SHAPE.fx_knob(n - 1, k), v);
+        }
         self
     }
 

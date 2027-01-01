@@ -75,7 +75,7 @@ impl Ramp {
     }
 
     #[inline]
-    pub(super) fn at(self, k: usize) -> f32 {
+    pub(crate) fn at(self, k: usize) -> f32 {
         self.from + self.by * ALONG[k]
     }
 

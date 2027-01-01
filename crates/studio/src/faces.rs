@@ -15,6 +15,7 @@
 //! | [`controls`] | the knob, the switch, the choice and the labelled section |
 //! | [`grid`] | steps and levels drawn with the mouse: a wave, an LFO, a sequence |
 //! | [`shelf`], [`ways`], [`people`] | what the strings and the winds both have: which instrument it is, how it is played, and who sits where |
+//! | [`note_graph`] | the graph inside a note: its boxes and its wires, whichever synthesiser it is of |
 //! | [`plot`] | what a picture stands on: a dark well, a grid, a frequency axis with a keyboard |
 //! | [`signal`] | what is heard and what is told, kept for as long as it is drawn |
 //! | one file a processor | [`eq`], … |
@@ -55,6 +56,7 @@ pub mod limiter;
 pub mod machinery;
 pub mod modular;
 pub mod multiband;
+pub mod note_graph;
 pub mod organ;
 pub mod people;
 pub mod places;

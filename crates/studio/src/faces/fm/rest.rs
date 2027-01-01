@@ -34,7 +34,7 @@ const KINDS: [&str; 7] = {
 const FIRST: f32 = 2.0;
 
 /// What comes out has this much of the row.
-const OUTPUT: f32 = 258.0;
+pub const OUTPUT: f32 = 258.0;
 
 #[allow(clippy::too_many_arguments)]
 pub fn show(
@@ -439,7 +439,7 @@ fn playing(desk: &mut Desk<'_, '_>, ui: &mut Ui, whole: Rect, inner: Rect, wires
 
 /// What came out, and what is for the hand that plays it.
 #[allow(clippy::too_many_arguments)]
-fn out(
+pub fn out(
     desk: &mut Desk<'_, '_>,
     ui: &mut Ui,
     rect: Rect,

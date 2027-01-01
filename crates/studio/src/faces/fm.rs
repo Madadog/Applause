@@ -6,11 +6,13 @@
 //! | left | who pushes whom: as a table ([`matrix`]), or as eight dots with arrows between them ([`map`]) |
 //! | right | the operator that is picked: its wave, its envelope, its tuning ([`operator`]) |
 //! | under them | the filter, the LFOs, the free envelope and how it is played, a page each; and what comes out ([`rest`]) |
+//! | *Graph* | instead of all that, what goes into what inside each note, and effects on every note by itself ([`graph`]) |
 //! | along the bottom | everything that can move something else ([`super::wires`]) |
 //!
 //! There are four hundred knobs, and a hundred of them are always here. An
 //! operator is picked by its number wherever that is written.
 
+mod graph;
 mod map;
 mod matrix;
 mod operator;
@@ -30,7 +32,7 @@ use super::desk::Desk;
 use super::scope::Scope;
 use super::signal::{Heard, Live};
 use super::wires::Wires;
-use super::{spectra, Head};
+use super::{note_graph, spectra, Head};
 use crate::intent::{Intent, Preset};
 use crate::theme;
 
@@ -53,6 +55,9 @@ pub struct State {
     pub op: usize,
     /// Whether the matrix is drawn as dots and arrows.
     pub map: bool,
+    /// Whether the graph is shown, and which of its boxes was clicked last.
+    pub graph: bool,
+    chosen: u8,
     /// Which of [`rest::PAGES`] is open.
     pub page: usize,
     /// Whether what comes out is drawn as a spectrum.
@@ -72,6 +77,13 @@ fn head(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut super::State) {
     let state = &mut state.fm;
     let now = super::presets::current(desk.instance);
     state.sound = now.or(state.sound);
+    ui.add_space(6.0);
+    let id = desk.id_of("graph");
+    let page = desk.press(ui, id, "Graph", "Graph page", state.graph);
+    if page.clicked() {
+        state.graph = !state.graph;
+    }
+    page.on_hover_text("What goes into what inside each note, and effects on every note by itself");
     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.add_space(2.0);
@@ -132,7 +144,8 @@ pub fn show(
         .filter(|r| r.len() == told::COUNT && r[told::VOICES] > 0.0)
         .map(<[f32]>::to_vec);
     let now = now.as_deref();
-    let wires = wired(desk, now, state.lit);
+    let mut wires = wired(desk, now, state.lit);
+    note_graph::names(&mut wires, board(), &graph::plan(desk));
 
     let wide = WIDTH - 16.0;
     let row = |ui: &mut Ui, height: f32| {
@@ -142,6 +155,13 @@ pub fn show(
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(GAP, GAP);
         let first = row(ui, 306.0);
+        if state.graph {
+            let second = row(ui, 156.0);
+            within(desk, ui, [first, second], live, now, state, heard, &wires);
+            let chips = chips(state.op);
+            state.lit = wires.strip(desk, ui, wide, &chips, 2);
+            return;
+        }
         let [left, right] = split(first, [330.0, 0.0]);
         whom(desk, ui, left, now, state, &wires);
         operator::show(desk, ui, right, now, state, &wires);
@@ -150,6 +170,32 @@ pub fn show(
         let chips = chips(state.op);
         state.lit = wires.strip(desk, ui, wide, &chips, 2);
     });
+}
+
+/// The graph: the picture, and under it the box that was clicked beside what comes
+/// out.
+#[allow(clippy::too_many_arguments)]
+fn within(
+    desk: &mut Desk<'_, '_>,
+    ui: &mut Ui,
+    [first, second]: [Rect; 2],
+    live: &Live,
+    now: Option<&[f32]>,
+    state: &mut State,
+    heard: &Heard,
+    wires: &Wires<'_>,
+) {
+    let matrix = graph::Matrix(wires);
+    let before = state.chosen;
+    note_graph::canvas(desk, ui, first, &mut state.chosen, &matrix);
+    let [left, right] = split(second, [second.width() - rest::OUTPUT - GAP, 0.0]);
+    note_graph::chosen(desk, ui, left, &mut state.chosen, &matrix);
+    // The operator that is picked is the same on both pages, for its envelope to be
+    // among the chips.
+    if let Some(n) = graph::operator(state.chosen).filter(|_| state.chosen != before) {
+        state.op = n;
+    }
+    rest::out(desk, ui, right, live, now, state, heard, wires);
 }
 
 /// The slots, the knobs that are wires of their own, and where everything is.
