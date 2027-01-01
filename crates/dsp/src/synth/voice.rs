@@ -11,13 +11,16 @@
 //! a note that is sounding already (a key let go, a wheel) waits for the next,
 //! a third of a millisecond at most.
 
+mod patched;
 mod quick;
 mod round;
 
+pub(super) use self::patched::{Rack, Racks};
 pub(super) use self::quick::Quicks;
 use super::env::{Env, Shape, Stage};
 use super::fast::{chance, exp2, sin_pi, Four};
 use super::filter::{self, Channel, Kind, Lanes, Tuned, ABREAST};
+use super::graph;
 use super::matrix::{Dest, Route, Source};
 use super::osc::{Block, Form, Phases, Ramp, TICK, TRIANGLE};
 use super::{SLOTS, UNISON};
@@ -108,6 +111,11 @@ pub(super) struct Set {
     pub(super) glide: f32,
     /// How far from the middle notes stand.
     pub(super) strewn: f32,
+    /// What goes into what, and the knobs of the effects there are in it.
+    pub(super) graph: graph::Plan,
+    pub(super) fx: [[f32; 4]; graph::FX],
+    /// How loud each of its wires is.
+    pub(super) wires: [f32; graph::WIRES],
 }
 
 /// What all the voices share at this moment.
@@ -121,6 +129,8 @@ pub(super) struct Hands {
     /// this sixteen.
     pub(super) turns: [f64; 2],
     pub(super) quicks: Quicks,
+    /// How loud each wire of the graph is.
+    pub(super) wires: [Ramp; graph::WIRES],
 }
 
 impl Set {
@@ -266,6 +276,10 @@ pub(super) struct Voice {
     /// and how far it goes in a sample. It goes on as it was going and swings
     /// back to nothing.
     tail: [[f32; 2]; 2],
+    /// How far something moves each effect's first knob, and its mix.
+    moved: [[f32; 2]; graph::FX],
+    /// Whether what is after the amplifier in the graph still sounds, or could.
+    pub(super) ringing: bool,
 }
 
 /// Where note `n` stands: far from the last one and from the one before, and
@@ -302,7 +316,7 @@ impl Voice {
 
     /// Whether there is anything in it to hear.
     pub(super) fn going(&self) -> bool {
-        self.sounding() || self.tail != [[0.0; 2]; 2]
+        self.sounding() || self.ringing || self.tail != [[0.0; 2]; 2]
     }
 
     pub(super) fn release(&mut self) {
@@ -323,6 +337,7 @@ impl Voice {
         from: Option<f32>,
         seed: u32,
         at: usize,
+        rack: Rack<'_>,
     ) {
         let cut = match self.live {
             true => self.out.map(|out| {
@@ -366,7 +381,10 @@ impl Voice {
             *n = (chance(seed.wrapping_add(k as u32 * 977)) * 2_000_000_000.0) as i32 as u32 | 1;
         }
         *self = new;
-        tick(std::slice::from_mut(self), set, hands, at);
+        if set.graph.used {
+            rack.kept[0].forget();
+        }
+        tick(std::slice::from_mut(self), rack, set, hands, at);
     }
 
     /// Go to another key without beginning again, or beginning only the
@@ -519,6 +537,10 @@ impl Voice {
             by[to as usize] += hands.quicks.slowly(to, &self.quick.mean);
         }
         let by = |d: Dest| by[d as usize];
+        if set.graph.used {
+            let of = |n: usize| [by(Dest::FX[n]), by(Dest::MIX[n])];
+            self.moved = std::array::from_fn(of);
+        }
 
         // A player's tuning: a little off to begin with, and wandering.
         let (mut off, mut open) = (0.0, 0.0);
@@ -612,26 +634,36 @@ impl Voice {
     /// Work out the samples from `at` to the end of the sixteen, as far as the
     /// filter.
     fn begin(&mut self, set: &Set, hands: &Hands, at: usize) {
+        self.ringing = false;
         self.live = self.going();
         if std::mem::take(&mut self.sides) == 1 && set.wide {
-            // The other side begins from where the middle was.
-            self.channel[1] = self.channel[0];
-            (self.top[1], self.under[1]) = (self.top[0], self.under[0]);
+            self.widen();
         }
         if self.sounding() {
-            self.was = match std::mem::take(&mut self.fresh) {
-                true => self.aim(set, hands, 0.0),
-                false => self.now,
-            };
-            self.now = self.aim(set, hands, (TICK - at) as f32 / set.rate);
+            self.go_on(set, hands, at);
             let quick = set.quick || hands.quicks.any() || self.was.ahead != [0.0; 2];
             match (quick, set.wide) {
                 (false, true) => self.render::<2>(set, at),
                 (false, false) => self.render::<1>(set, at),
-                (true, true) => self.render_quick::<2>(set, hands, at),
-                (true, false) => self.render_quick::<1>(set, hands, at),
+                (true, true) => self.render_quick::<2>(set, hands, at, None),
+                (true, false) => self.render_quick::<1>(set, hands, at, None),
             }
         }
+    }
+
+    /// The other side begins from where the middle was.
+    fn widen(&mut self) {
+        self.channel[1] = self.channel[0];
+        (self.top[1], self.under[1]) = (self.top[0], self.under[0]);
+    }
+
+    /// Where everything is to be at the end of the sixteen.
+    fn go_on(&mut self, set: &Set, hands: &Hands, at: usize) {
+        self.was = match std::mem::take(&mut self.fresh) {
+            true => self.aim(set, hands, 0.0),
+            false => self.now,
+        };
+        self.now = self.aim(set, hands, (TICK - at) as f32 / set.rate);
     }
 
     /// And from there on.
@@ -656,6 +688,11 @@ impl Voice {
                 }
             }
         }
+        self.swing_back(at);
+    }
+
+    /// What is left of a note this one cut off.
+    fn swing_back(&mut self, at: usize) {
         if self.tail != [[0.0; 2]; 2] {
             for (out, [x, by]) in self.out.iter_mut().zip(&mut self.tail) {
                 for o in &mut out[at..] {
@@ -868,7 +905,10 @@ impl Voice {
 
 /// Work out the samples of all of `voices` from `at` to the end of the sixteen:
 /// each as far as the filter, through it four channels at a time, and out.
-pub(super) fn tick(voices: &mut [Voice], set: &Set, hands: &Hands, at: usize) {
+pub(super) fn tick(voices: &mut [Voice], rack: Rack<'_>, set: &Set, hands: &Hands, at: usize) {
+    if set.graph.used {
+        return patched::tick(voices, rack, set, hands, at);
+    }
     for v in voices.iter_mut().filter(|v| v.live || v.going()) {
         v.begin(set, hands, at);
     }
@@ -1007,7 +1047,8 @@ pub(super) fn pieces(
         v.render::<1>(std::hint::black_box(set), 0)
     });
     time("finishing", &mut || v.finish(0));
+    let mut racks = Racks::default();
     time("a whole voice", &mut || {
-        tick(std::slice::from_mut(v), set, hands, 0)
+        tick(std::slice::from_mut(v), racks.of(0), set, hands, 0)
     });
 }

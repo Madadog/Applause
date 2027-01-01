@@ -20,6 +20,7 @@ use egui::{
 
 use super::super::controls::{angle, arc, dial, small, VALUE};
 use super::super::desk::{Desk, Unit};
+use super::patch;
 use crate::{a11y, theme};
 
 /// What is made in here: a tab each, over what it is set with.
@@ -430,8 +431,11 @@ fn say(to: Dest, by: f32) -> String {
 fn targets(desk: &mut Desk<'_, '_>, ui: &mut Ui, from: Source, cords: &Cords) {
     ui.spacing_mut().item_spacing.y = 0.0;
     for to in Dest::ALL {
+        let Some(name) = patch::called(desk, to) else {
+            continue;
+        };
         let had = cords.on(to).any(|c| c.slot.is_some() && c.from == from);
-        if ui.selectable_label(had, to.name()).clicked() {
+        if ui.selectable_label(had, name).clicked() {
             connect(desk, from, to, cords);
             ui.close();
         }
@@ -568,7 +572,8 @@ pub fn strip(desk: &mut Desk<'_, '_>, ui: &mut Ui, wide: f32, cords: &Cords) -> 
     let mut tags = Vec::new();
     for c in &cords.all {
         let Some(n) = c.slot else { continue };
-        let text = format!("{} → {}", short(c.from), c.to.name());
+        let to = patch::called(desk, c.to).unwrap_or_else(|| c.to.name().into());
+        let text = format!("{} → {to}", short(c.from));
         let text = lay(ui, text, theme::text());
         // Room for the longest there is, so that nothing moves as it is turned.
         let size = 12.0 + text.size().x + 8.0 + 46.0 + 16.0;

@@ -398,11 +398,12 @@ fn every_knob_is_on_the_one_page() {
         (p::NOISE, 0.5),
         (p::PLAY, 3.0),
     ]);
-    // The slots are the tags, the line the waves are on is their picture, and what
+    // The graph has a page of its own. The slots are the tags, the line the waves are on is their picture, and what
     // is picked by its name has its own name before it.
     let infos = rig.h.state().session.params(ID).to_vec();
     let names = infos.iter().map(|i| i.name.clone());
     let mut missing: Vec<String> = names
+        .filter(|n| !n.starts_with("effect ") && !n.starts_with("wire "))
         .filter(|n| !n.starts_with("mod ") && !n.ends_with("morph") && n != "wave")
         .collect();
     let tabs = [
@@ -428,4 +429,101 @@ fn every_knob_is_on_the_one_page() {
     let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
     let face = applause_studio::faces::place(&rig.h.ctx, ID).unwrap();
     assert!(face.height() < screen.height() - 170.0, "{face:?}");
+}
+
+// -- the graph --
+
+use applause_session::synth::graph::{fx, Kind, Plan, Sketch, AMP, FILTER, NOISE, OSC_1, OSC_2, OUT};
+
+impl Rig {
+    /// The graph as the project has it.
+    fn plan(&self) -> Plan {
+        let rest = Sketch::default();
+        Plan::read(|id| self.set(id).map_or_else(|| rest.at(id), |v| v as f32))
+    }
+
+    fn goes(&self, from: u8) -> Vec<u8> {
+        let plan = self.plan();
+        let all = plan.feeds().iter().filter(|f| f.from == from);
+        all.map(|f| f.to).collect()
+    }
+
+    fn pick(&mut self, button: &str, row: &str) {
+        self.click(self.at(button));
+        self.h.get_by_label(row).click();
+        self.h.run_steps(30);
+    }
+}
+
+#[test]
+fn the_first_page_has_the_simple_ways_round() {
+    let mut rig = Rig::new();
+    rig.click(rig.at("Oscillator 2 past the filter"));
+    assert_eq!(rig.goes(OSC_2), [AMP]);
+    rig.pick("Effect after the amp", "Resonator");
+    assert_eq!(rig.plan().kinds[0], Kind::Comb);
+    assert_eq!((rig.goes(AMP), rig.goes(fx(0))), (vec![fx(0)], vec![OUT]));
+    rig.pick("Effect before the filter", "Folder");
+    assert_eq!((rig.goes(OSC_1), rig.goes(NOISE)), (vec![fx(1)], vec![fx(1)]));
+    // What went past goes past still, and back to where the others go.
+    assert_eq!(rig.goes(OSC_2), [AMP]);
+    rig.click(rig.at("Oscillator 2 past the filter"));
+    assert_eq!(rig.goes(OSC_2), [fx(1)]);
+    rig.pick("Effect after the filter", "Drive");
+    assert_eq!(rig.goes(FILTER), [fx(2)]);
+    // Another in its place, and then none of them: nothing is left.
+    rig.pick("Effect after the filter", "Phaser");
+    assert_eq!(rig.plan().kinds[2], Kind::Phaser);
+    for spot in ["before the filter", "after the filter", "after the amp"] {
+        rig.pick(&format!("Effect {spot}"), "Take it out");
+    }
+    assert!(!rig.plan().used);
+    assert_eq!(rig.plan().kinds, [Kind::None; 6]);
+    rig.undo();
+    assert_eq!(rig.plan().kinds[0], Kind::Comb, "one thing to undo");
+}
+
+#[test]
+fn wires_are_drawn_from_box_to_box() {
+    let mut rig = Rig::new();
+    rig.click(rig.at("Graph page"));
+    rig.pick("Filter to Amp", "Folder");
+    assert_eq!((rig.goes(FILTER), rig.goes(fx(0))), (vec![fx(0)], vec![AMP]));
+    // A new wire goes there as well; one that is pulled goes there instead.
+    rig.drag(rig.rect("Wire from Oscillator 1").center(), rig.at("Folder box"));
+    let mut both = rig.goes(OSC_1);
+    both.sort_unstable();
+    assert_eq!(both, [FILTER, fx(0)]);
+    rig.drag(rig.at("Noise to Filter"), rig.at("Amp box"));
+    assert_eq!(rig.goes(NOISE), [AMP]);
+    // Nothing goes round.
+    rig.drag(rig.at("Wire from Folder"), rig.at("Filter box"));
+    assert_eq!(rig.goes(fx(0)), [AMP]);
+
+    // Something moves it, and is gone with it.
+    rig.click(rig.at("Folder box"));
+    rig.drag(rig.at("LFO 2"), rig.at("effect 1 knob 1"));
+    assert_eq!((rig.cord(0).0, rig.cord(0).1), (Source::Lfo2, Dest::Fx1));
+    rig.click(rig.at("Take it out"));
+    assert_eq!(rig.goes(FILTER), [AMP]);
+    assert_eq!(rig.cord(0).0, Source::Off);
+
+    rig.click(rig.at("Take the whole graph out"));
+    assert!(!rig.plan().used);
+    rig.undo();
+    assert_eq!(rig.goes(NOISE), [AMP]);
+}
+
+/// How loud a wire is, beside the box it comes from.
+#[test]
+fn the_box_that_is_clicked_says_where_it_goes() {
+    let mut rig = Rig::new();
+    rig.click(rig.at("Graph page"));
+    rig.click(rig.at("Oscillator 1 box"));
+    rig.pick("Send Oscillator 1 to another as well", "Amp");
+    let level = rig.at("wire 2 level");
+    rig.drag(level, level + vec2(0.0, 40.0));
+    assert!(rig.set(p::wire_level(1)).unwrap() < 0.9);
+    rig.click(rig.at("Take out the wire to Amp"));
+    assert_eq!(rig.goes(OSC_1), [FILTER]);
 }

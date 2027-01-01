@@ -6,6 +6,7 @@ mod rig;
 use applause_studio_shared as _;
 
 use applause_model::plugin::BuiltinId;
+use applause_session::synth::graph::{self, Sketch};
 use applause_session::synth::matrix::{Dest, Source};
 use applause_session::synth::param as p;
 use applause_studio::theme::Theme;
@@ -61,6 +62,21 @@ fn the_instruments_with_notes_in_them() {
         rig.h.state_mut().faces.state(id).synth.tab = 1;
         rig.play(2.6);
         shoot(named("synth"), &mut rig);
+
+        // And the graph inside a note of it.
+        let mut drawn = Sketch::default();
+        drawn.insert_before(graph::AMP, graph::Kind::Fold);
+        drawn.insert_before(graph::OUT, graph::Kind::Comb);
+        drawn.also(graph::OSC_2, graph::AMP);
+        drawn.send(graph::SUB, graph::AMP);
+        let mut with = sets.clone();
+        with.extend(drawn.changes());
+        with.extend(cord(4, Source::FreeEnv, Dest::Fx1, 0.4));
+        let mut rig = Rig::playing(CHORDS, BuiltinId::PolySynth, &with, theme);
+        let id = rig.processor;
+        rig.h.state_mut().faces.state(id).synth.graph = true;
+        rig.play(2.6);
+        shoot(named("synth-graph"), &mut rig);
 
         // A struck kit, its snare hit off the middle and one drum muted.
         use applause_session::drums::{param, Slot};

@@ -2,6 +2,8 @@
 //! far. Everything else in the synth has one knob for one thing, and this is
 //! for the rest, so it is short on purpose.
 
+use super::graph::FX;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Source {
     #[default]
@@ -121,10 +123,42 @@ pub enum Dest {
     /// Of the first oscillator and of the second: its pitch stays where it is.
     Phase,
     Phase2,
+    /// The first knob of each effect in the graph ([`super::graph`]), and how
+    /// much of it there is.
+    Fx1,
+    Fx2,
+    Fx3,
+    Fx4,
+    Fx5,
+    Fx6,
+    Mix1,
+    Mix2,
+    Mix3,
+    Mix4,
+    Mix5,
+    Mix6,
 }
 
 impl Dest {
-    pub const COUNT: usize = 23;
+    /// The first knob of every effect, and the mix of each.
+    pub const FX: [Self; FX] = [
+        Self::Fx1,
+        Self::Fx2,
+        Self::Fx3,
+        Self::Fx4,
+        Self::Fx5,
+        Self::Fx6,
+    ];
+    pub const MIX: [Self; FX] = [
+        Self::Mix1,
+        Self::Mix2,
+        Self::Mix3,
+        Self::Mix4,
+        Self::Mix5,
+        Self::Mix6,
+    ];
+
+    pub const COUNT: usize = 35;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Pitch,
         Self::Pitch2,
@@ -149,6 +183,18 @@ impl Dest {
         Self::FilterFm,
         Self::Phase,
         Self::Phase2,
+        Self::Fx1,
+        Self::Fx2,
+        Self::Fx3,
+        Self::Fx4,
+        Self::Fx5,
+        Self::Fx6,
+        Self::Mix1,
+        Self::Mix2,
+        Self::Mix3,
+        Self::Mix4,
+        Self::Mix5,
+        Self::Mix6,
     ];
     pub const NAMES: [&'static str; Self::COUNT] = [
         "Pitch",
@@ -174,6 +220,18 @@ impl Dest {
         "Filter FM",
         "Phase",
         "Osc 2 phase",
+        "Effect 1",
+        "Effect 2",
+        "Effect 3",
+        "Effect 4",
+        "Effect 5",
+        "Effect 6",
+        "Effect 1 mix",
+        "Effect 2 mix",
+        "Effect 3 mix",
+        "Effect 4 mix",
+        "Effect 5 mix",
+        "Effect 6 mix",
     ];
 
     pub fn at(v: f32) -> Self {
