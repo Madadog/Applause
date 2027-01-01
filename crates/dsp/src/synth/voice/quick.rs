@@ -17,8 +17,10 @@
 //! Something that is new in a slot, or that is taken out of one, comes and goes
 //! within sixteen samples, so nothing jumps.
 
+use super::super::graph;
 use super::super::osc::{Forms, Sway, FASTEST};
 use super::super::wave::TURN;
+use super::patched::Apart;
 use super::round::{Cross, Lead, Maker, Reach, Round as GoesRound};
 use super::*;
 
@@ -45,8 +47,8 @@ fn pusher(from: Source) -> Option<usize> {
     })
 }
 
-const fn bit(to: Dest) -> u32 {
-    1 << to as u32
+const fn bit(to: Dest) -> u64 {
+    1 << to as u64
 }
 
 /// The slots that push, on their way from where they were.
@@ -61,7 +63,7 @@ pub(in crate::synth) struct Quicks {
     /// [`bit`]; and who pushes, by place.
     wires: [Wire; SLOTS],
     used: usize,
-    to: u32,
+    to: u64,
     from: u32,
 }
 
@@ -76,10 +78,12 @@ struct Stage {
 impl Quicks {
     /// Sixteen samples further, to what the slots say.
     pub(in crate::synth) fn go_on(&mut self, set: &Set) {
-        if !self.any && !set.quick && !self.lately {
+        // Notes that have a graph are worked out here whatever pushes.
+        let wanted = set.quick || set.graph.used;
+        if !self.any && !wanted && !self.lately {
             return;
         }
-        self.lately = set.quick;
+        self.lately = wanted;
         self.any = false;
         (self.used, self.to, self.from) = (0, 0, 0);
         for ((at, was), to) in self.all.iter_mut().zip(&set.quicks) {
@@ -204,7 +208,7 @@ impl Kept {
 #[derive(Clone, Copy, Debug, Default)]
 struct Wire {
     from: usize,
-    to: u32,
+    to: u64,
     by: Ramp,
 }
 
@@ -213,7 +217,7 @@ struct Wires<'a> {
     all: &'a Quicks,
     /// The two knobs of the first LFO.
     knobs: [Wire; 2],
-    to: u32,
+    to: u64,
     from: u32,
     made: [Block; MADE],
 }
@@ -221,7 +225,7 @@ struct Wires<'a> {
 impl Wires<'_> {
     /// Those that go to `to`.
     #[inline]
-    fn those(&self, to: u32) -> impl Iterator<Item = &Wire> {
+    fn those(&self, to: u64) -> impl Iterator<Item = &Wire> {
         let all = self.all.wires[..self.all.used].iter().chain(&self.knobs);
         all.filter(move |w| w.to == to)
     }
@@ -403,8 +407,16 @@ impl Voice {
         wires
     }
 
-    /// [`Voice::render`], with what pushes.
-    pub(super) fn render_quick<const N: usize>(&mut self, set: &Set, hands: &Hands, at: usize) {
+    /// [`Voice::render`], with what pushes. Where there is a graph, each of those
+    /// that make a sound is left by itself in `apart`, and none of it goes on to
+    /// the drive.
+    pub(super) fn render_quick<const N: usize>(
+        &mut self,
+        set: &Set,
+        hands: &Hands,
+        at: usize,
+        apart_to: Option<&mut Apart<'_>>,
+    ) {
         let (was, now) = (self.was, self.now);
         self.sides = N;
         let mut wires = self.wires(set, hands);
@@ -476,52 +488,100 @@ impl Voice {
             }
         }
 
-        let mut x = [[0.0f32; TICK]; N];
-        for n in 0..2 {
-            if heard(n) {
-                let level = moved(levels[n], &wires.on(LEVELS[n])).map(share);
-                for (x, sum) in x.iter_mut().zip(&sums[n]) {
-                    for k in 0..TICK {
-                        x[k] += sum[k] * level[k];
+        let drive = moved(way.ramp(|a| a.drive), &wires.on(Dest::Drive)).map(share);
+        if let Some(to) = apart_to {
+            to.heard = 0;
+            let mut keep = |of: u8, x: [Block; N]| {
+                to.heard |= 1 << of;
+                for (ch, mut x) in x.into_iter().enumerate() {
+                    x[..at].fill(0.0);
+                    if of != graph::NOISE {
+                        lift(&mut x, &mut to.top[of as usize][ch]);
+                    }
+                    to.sound[of as usize][ch] = x;
+                }
+            };
+            for n in 0..2 {
+                if heard(n) && (!levels[n].none() || pushed(LEVELS[n])) {
+                    let level = moved(levels[n], &wires.on(LEVELS[n])).map(share);
+                    let one = |sum: &Block| std::array::from_fn(|k| sum[k] * level[k]);
+                    keep([graph::OSC_1, graph::OSC_2][n], sums[n].each_ref().map(one));
+                }
+            }
+            if under {
+                let level = moved(sub, &wires.on(Dest::Sub)).map(share);
+                let w = &wires.made[SUB];
+                let one = std::array::from_fn(|k| as_loud(set) * w[k] * level[k]);
+                keep(graph::SUB, [one; N]);
+            }
+            if rings {
+                let ring = moved(ring, &wires.on(Dest::Ring)).map(share);
+                let [a, b] = &sums;
+                keep(
+                    graph::RING,
+                    std::array::from_fn(|ch| {
+                        std::array::from_fn(|k| a[ch][k] * b[ch][k] * ring[k])
+                    }),
+                );
+            }
+            if hisses {
+                let level = moved(noise, &wires.on(Dest::Noise)).map(share);
+                let w = &wires.made[NOISE];
+                keep(
+                    graph::NOISE,
+                    [std::array::from_fn(|k| w[k] * level[k]); N],
+                );
+            }
+            to.drive = drive;
+            for n in 0..graph::FX {
+                to.push[n] = [wires.on(Dest::FX[n]), wires.on(Dest::MIX[n])];
+            }
+        } else {
+            let mut x = [[0.0f32; TICK]; N];
+            for n in 0..2 {
+                if heard(n) {
+                    let level = moved(levels[n], &wires.on(LEVELS[n])).map(share);
+                    for (x, sum) in x.iter_mut().zip(&sums[n]) {
+                        for k in 0..TICK {
+                            x[k] += sum[k] * level[k];
+                        }
                     }
                 }
             }
-        }
-        if rings {
-            let ring = moved(ring, &wires.on(Dest::Ring)).map(share);
-            for (ch, x) in x.iter_mut().enumerate() {
-                for k in 0..TICK {
-                    x[k] += sums[0][ch][k] * sums[1][ch][k] * ring[k];
+            if rings {
+                let ring = moved(ring, &wires.on(Dest::Ring)).map(share);
+                for (ch, x) in x.iter_mut().enumerate() {
+                    for k in 0..TICK {
+                        x[k] += sums[0][ch][k] * sums[1][ch][k] * ring[k];
+                    }
                 }
             }
-        }
-        if under {
-            let level = moved(sub, &wires.on(Dest::Sub)).map(share);
-            let w = &wires.made[SUB];
-            for x in &mut x {
-                for k in 0..TICK {
-                    x[k] += as_loud(set) * w[k] * level[k];
+            if under {
+                let level = moved(sub, &wires.on(Dest::Sub)).map(share);
+                let w = &wires.made[SUB];
+                for x in &mut x {
+                    for k in 0..TICK {
+                        x[k] += as_loud(set) * w[k] * level[k];
+                    }
                 }
             }
-        }
-        for (x, top) in x.iter_mut().zip(&mut self.top) {
-            x[..at].fill(0.0);
-            lift(x, top);
-        }
-        if hisses {
-            let level = moved(noise, &wires.on(Dest::Noise)).map(share);
-            let w = &wires.made[NOISE];
-            for x in &mut x {
-                for k in at..TICK {
-                    x[k] += w[k] * level[k];
+            for (x, top) in x.iter_mut().zip(&mut self.top) {
+                x[..at].fill(0.0);
+                lift(x, top);
+            }
+            if hisses {
+                let level = moved(noise, &wires.on(Dest::Noise)).map(share);
+                let w = &wires.made[NOISE];
+                for x in &mut x {
+                    for k in at..TICK {
+                        x[k] += w[k] * level[k];
+                    }
                 }
             }
-        }
-
-        let drive = moved(way.ramp(|a| a.drive), &wires.on(Dest::Drive)).map(share);
-        for ((x, ch), out) in x.iter_mut().zip(&mut self.channel).zip(&mut self.out) {
-            ch.drive(x, &drive);
-            *out = *x;
+            for ((x, ch), out) in x.iter_mut().zip(&mut self.channel).zip(&mut self.out) {
+                ch.drive(x, &drive);
+                *out = *x;
+            }
         }
         self.sweep(&way, &wires, sweeps.then_some(moves));
         if pushed(Dest::Detune) || pushed(Dest::Detune2) {

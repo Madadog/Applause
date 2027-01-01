@@ -10,6 +10,8 @@
 //! | [`env`] | an envelope, straight or bent |
 //! | [`matrix`] | what can move what |
 //! | [`voice`] | one note: all of those together, sixteen samples at a time |
+//! | [`graph`] | what goes into what inside a note, and the effects there can be in it |
+//! | [`boxes`] | those effects |
 //! | [`arp`] | the keys that are down, one after another |
 //! | [`ensemble`] | the chorus |
 //! | [`presets`] | the sounds that come with it |
@@ -36,10 +38,12 @@
 pub mod arp;
 #[cfg(test)]
 mod bench;
+mod boxes;
 pub(crate) mod ensemble;
 pub mod env;
 pub(crate) mod fast;
 pub mod filter;
+pub mod graph;
 pub mod matrix;
 pub(crate) mod osc;
 pub use self::osc::drawn;
@@ -62,7 +66,7 @@ use self::env::Stage;
 use self::matrix::{Dest, Route, Source};
 use self::osc::{Ramp, TICK};
 use self::plain::Plain;
-use self::voice::{Hands, Lfo, Set, Voice};
+use self::voice::{Hands, Lfo, Racks, Set, Voice};
 use crate::effects::common::{lands_as_it_did, Glide, Pace};
 use crate::effects::lfo::{round_beats, Round, Shape};
 use crate::parts::pace::{ratio, NOTE, QUICK, SONG};
@@ -138,6 +142,8 @@ pub struct PolySynth {
     rich: bool,
     plain: Plain,
     voices: [Voice; N_VOICES],
+    /// What the voices keep for the graph.
+    racks: Racks,
     set: Set,
     /// A knob has moved since `set` was worked out.
     stale: bool,
@@ -205,6 +211,7 @@ impl PolySynth {
             rich: false,
             plain: Plain::new(),
             voices: [Voice::default(); N_VOICES],
+            racks: Racks::default(),
             set: set(&knobs, 48_000.0, 120.0),
             stale: true,
             bend: Bend::NONE,
@@ -498,12 +505,13 @@ impl PolySynth {
             }
         }
         let most = self.most();
-        // One with nothing to do; or the one let go of longest ago; or the
-        // oldest.
+        // One with nothing to do; or one that only rings on; or the one let go of
+        // longest ago; or the oldest.
         let worth = |v: &Voice| match v.amp.stage {
-            Stage::Idle => (0, v.age),
-            Stage::Release => (1, v.age),
-            _ => (2, v.age),
+            Stage::Idle if !v.ringing => (0, v.age),
+            Stage::Idle => (1, v.age),
+            Stage::Release => (2, v.age),
+            _ => (3, v.age),
         };
         let voices = self.voices[..most].iter().enumerate();
         let slot = voices.min_by_key(|(_, v)| worth(v)).map_or(0, |(k, _)| k);
@@ -516,7 +524,10 @@ impl PolySynth {
         let v = &mut self.voices[slot];
         v.age = self.clock;
         let (set, hands) = (&self.set, &self.hands);
-        v.start(set, hands, pitch, velocity, from, self.count, self.at);
+        let rack = self.racks.of(slot);
+        v.start(
+            set, hands, pitch, velocity, from, self.count, self.at, rack,
+        );
         (self.newest, self.last_tone) = (slot, Some(pitch.into()));
     }
 
@@ -612,7 +623,9 @@ impl PolySynth {
             self.hands.turns[n] = round.next(frame + TICK, since, beats, l.rate, self.rate);
         }
         self.hands.quicks.go_on(&self.set);
-        voice::tick(&mut self.voices, &self.set, &self.hands, 0);
+        self.hands.wires = self.racks.go_on(&self.set);
+        let racks = self.racks.all();
+        voice::tick(&mut self.voices, racks, &self.set, &self.hands, 0);
         let sounding = self.voices.iter().any(|v| v.live);
         self.swayed = self.ensemble.tick(self.at(param::CHORUS), sounding);
         let level = self.at(param::LEVEL) * HEADROOM;
@@ -985,6 +998,9 @@ fn set(knobs: &[Glide; param::COUNT], rate: f32, tempo: f64) -> Set {
             1 | 2 => 0.0,
             _ => at(param::WIDTH),
         },
+        graph: graph::Plan::read(at),
+        wires: std::array::from_fn(|n| at(param::wire_level(n))),
+        fx: std::array::from_fn(|n| [0, 1, 2, 3].map(|k| at(param::fx_knob(n, k)))),
     }
 }
 
@@ -1018,6 +1034,7 @@ impl Plugin for PolySynth {
         (self.last_tone, self.newest) = (None, 0);
         (self.last, self.seam) = ([0.0; 2], [0.0; 2]);
         self.ensemble.prepare(self.rate);
+        self.racks.prepare(self.rate);
         self.loud = self.at(param::LEVEL) * HEADROOM;
         self.stale = true;
     }
