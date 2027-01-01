@@ -119,6 +119,10 @@ pub struct Remembered {
     /// Play notes on the selected track's instrument, rather than one of the
     /// preview's own.
     pub on_track: bool,
+    /// Put each sound that is clicked or stepped to in the selected clip's place. Off at
+    /// every start: it changes the song.
+    #[serde(skip)]
+    pub in_place: bool,
     /// Folders to have at hand.
     pub starred: Vec<PathBuf>,
     /// The library of loops.
@@ -144,6 +148,7 @@ impl Default for Remembered {
             fit_key: true,
             looped: true,
             on_track: false,
+            in_place: false,
             starred: Vec::new(),
             loops: Default::default(),
         }
@@ -173,6 +178,20 @@ impl Remembered {
             _ if !self.fit => Fit::No,
             Some(scale) => Fit::Key(scale),
             None => Fit::Tempo,
+        }
+    }
+
+    /// What to do for `sound` to be heard: on its own, or in the song if it was `meant`, and
+    /// not only pointed at.
+    pub fn hear(&self, sound: Sound, meant: bool, track: Option<TrackId>, scale: Option<Scale>) -> Intent {
+        let file = match &sound {
+            Sound::Audio(path) if self.in_place && meant => Some(path.clone()),
+            _ => None,
+        };
+        let preview = self.preview(sound, track, scale);
+        match file {
+            Some(path) => Intent::InPlace(path, Box::new(preview)),
+            None => Intent::Preview(Some(preview)),
         }
     }
 
@@ -412,6 +431,7 @@ impl Shelves {
         let look = Look {
             view: place.view,
             autoplay: live.remembered.autoplay,
+            steps: live.remembered.in_place,
             now: live.now,
             empty,
             verbs: &verbs,
@@ -449,8 +469,8 @@ impl Shelves {
                     }
                 }
                 Asked::Play(sound) => {
-                    let preview = live.remembered.preview(sound, live.track, live.scale);
-                    out.push(Intent::Preview(Some(preview)));
+                    let meant = !self.gallery.by_hover();
+                    out.push(live.remembered.hear(sound, meant, live.track, live.scale));
                 }
                 Asked::Stop => out.push(Intent::Preview(None)),
             }
@@ -833,7 +853,7 @@ fn first(shelf: Shelf) -> &'static str {
 }
 
 /// A folder by its own name, or by its whole path for one that has none.
-fn called(dir: &Path) -> String {
+pub(crate) fn called(dir: &Path) -> String {
     dir.file_name().map_or_else(
         || dir.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
@@ -930,11 +950,12 @@ pub fn long(picture: Option<&Picture>) -> Option<String> {
 
 /// The strip along the bottom of every tab that can be heard: what is playing,
 /// and how things are played. A loop is always in time, and always goes round:
-/// `loops` says it is those that are listed.
+/// `loops` says it is those that are listed, and `sounds` that they can go in a clip's place.
 pub fn controls(
     ui: &mut Ui,
     remembered: &mut Remembered,
     loops: bool,
+    sounds: bool,
     now: Option<&Previewing>,
     out: &mut Vec<Intent>,
 ) {
@@ -979,6 +1000,13 @@ pub fn controls(
         let label = egui::Label::new(RichText::new(text.clone()).small().color(colour));
         ui.add(label.truncate()).on_hover_text(text);
     });
+    if sounds {
+        ui.checkbox(&mut remembered.in_place, "In the selected clip's place").on_hover_text(
+            "Put each sound you click, or step to with the arrow keys, where the selected audio \
+             clip has its own, to hear it in the song. However many you try, one undo takes it \
+             back",
+        );
+    }
     ui.horizontal(|ui| {
         ui.checkbox(&mut remembered.autoplay, "Autoplay")
             .on_hover_text("Play whatever the pointer rests on");

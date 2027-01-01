@@ -153,6 +153,8 @@ per_project! {
         lanes: crate::auto::State,
         /// The track last selected, for a verb asked for with none.
         last_track: Option<TrackId>,
+        /// The sounds being tried in a clip's place.
+        in_place: Option<crate::app::in_place::InPlace>,
         /// The tracks whose notes the roll draws behind the one it edits, and
         /// those notes as they were last worked out.
         behind: crate::app::BehindNotes,

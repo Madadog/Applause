@@ -212,6 +212,10 @@ pub enum Intent {
         picking: applause_edit::action::Picking,
     },
 
+    /// Put the sound in this file where the selected audio clips have theirs, and hear it
+    /// this way if the song is not playing.
+    InPlace(std::path::PathBuf, Box<applause_session::Preview>),
+
     /// Let something that is not in the song be heard, instead of whatever else
     /// was — or, with `None`, stop. See [`applause_session::preview`].
     Preview(Option<applause_session::Preview>),

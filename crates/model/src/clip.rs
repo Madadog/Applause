@@ -389,6 +389,14 @@ pub enum ClipCommand {
         link: Option<LinkId>,
     },
 
+    /// Have another recording where this one is. Where in it the clip begins, how long the
+    /// clip is, and what was marked in the old recording are left as they are.
+    #[cmd(title = "Put Another Recording in a Clip")]
+    SetAudioSource {
+        track: TrackId,
+        clip: ClipId,
+        source: AudioSource,
+    },
     /// Change the read offset into the source material, in samples.
     SetAudioOffset {
         track: TrackId,
@@ -512,6 +520,11 @@ pub enum ClipEvent {
         link: Option<LinkId>,
     },
 
+    AudioSourceChanged {
+        track: TrackId,
+        clip: ClipId,
+        source: AudioSource,
+    },
     AudioOffsetChanged {
         track: TrackId,
         clip: ClipId,
@@ -690,6 +703,13 @@ impl Document {
                 vec![E::LinkChanged { track, clip, link }.into()]
             }
 
+            C::SetAudioSource { track, clip, source } => {
+                match self.track_mut(track).and_then(|t| t.audio_clip_mut(clip)) {
+                    Some(c) => c.source = source.clone(),
+                    None => return reject(format!("no such audio clip {clip} on track {track}")),
+                }
+                vec![E::AudioSourceChanged { track, clip, source }.into()]
+            }
             C::SetAudioOffset {
                 track,
                 clip,
@@ -895,6 +915,11 @@ impl Document {
                 let t = self.track_mut(*track);
                 if let Some(c) = t.and_then(|t| t.clips.find_mut(|c| c.id == *clip)) {
                     c.link = *link;
+                }
+            }
+            E::AudioSourceChanged { track, clip, source } => {
+                if let Some(c) = self.track_mut(*track).and_then(|t| t.audio_clip_mut(*clip)) {
+                    c.source = source.clone();
                 }
             }
             E::AudioOffsetChanged {
@@ -1209,7 +1234,7 @@ pub(crate) fn diff_audio_clips(
             .audio_clips
             .iter()
             .zip(&nt.audio_clips)
-            .all(|(a, b)| a.id == b.id && a.source == b.source && a.comp == b.comp)
+            .all(|(a, b)| a.id == b.id && a.comp == b.comp)
         && takes_match;
 
     if shape_matches {
@@ -1264,6 +1289,10 @@ fn diff_audio_clip_in_place(
             }
             .into(),
         );
+    }
+    if wc.source != nc.source {
+        let source = nc.source.clone();
+        emit(events, work, ClipEvent::AudioSourceChanged { track, clip, source }.into());
     }
     if wc.offset_samples != nc.offset_samples {
         emit(

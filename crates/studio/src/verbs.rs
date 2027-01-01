@@ -68,6 +68,7 @@ verbs! {
     // The sidebar, turned to one of its browsers.
     "view.browse-projects" => "Browse Projects",
     "view.browse-samples"  => "Browse Samples",
+    "clip.sounds-like-this" => "Find Sounds Like This Clip",
     "view.browse-midi"     => "Browse MIDI Snippets",
     "view.browse-loops"    => "Browse Loops",
     "view.browse-files"    => "Browse Files",

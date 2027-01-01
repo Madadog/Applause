@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use applause_midi::smf::{SmfNote, SmfSong, SmfTrack};
+use applause_model::clip::{AudioClip, ClipCommand};
 use applause_model::ids::{ProcessorId, TrackId};
 use applause_model::prefs::{Scale, ScaleKind};
 use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
@@ -445,4 +446,62 @@ fn a_sample_loop_is_dropped_as_it_was_heard() {
     assert_eq!(s.document().tracks.len(), 1);
     let (_, own) = s.import_audio_at(TrackId(1), &hit, MusicalTime::ZERO, Fit::Tempo).unwrap();
     assert!(own.is_none() && s.document().tracks[1].audio_clips[0].stretch == 1.0);
+}
+
+#[test]
+fn one_recording_after_another_goes_in_a_clips_place() {
+    let dir = scratch();
+    let at = |name: &str| dir.path().join(name);
+    let (long, short) = (tone(&at("long.wav"), RATE, 1.0, 0.5), tone(&at("short.wav"), RATE, 0.25, 0.5));
+    let path = clicks(&at("Loop 100bpm.wav"));
+    let mut s = session();
+    s.import_audio_at(TrackId(1), &long, MusicalTime::BEAT, Fit::No).unwrap();
+    let track = s.document().tracks[1].id;
+    s.import_audio_at(track, &short, MusicalTime::BEAT * 6, Fit::No).unwrap();
+    let clips = |s: &Session| s.document().track(track).unwrap().audio_clips.clone();
+    let first = clips(&s)[0].id;
+    let gain = ClipCommand::SetAudioMix {
+        track,
+        clip: first,
+        gain_db: -3.0,
+        fade_in: MusicalTime::BEAT / 2,
+        fade_out: MusicalTime::BEAT,
+    };
+    s.edit(gain);
+    let was = vec![(track, clips(&s)[0].clone())];
+    let steps = s.history().depth().0;
+    let put = |s: &mut Session, was: &[(TrackId, AudioClip)], path: &Path, more: bool| {
+        let (cmds, _) = s.in_place_of(was, path, Fit::Tempo).unwrap();
+        match more {
+            true => s.edit_all_continuing(cmds),
+            false => s.edit_all(cmds),
+        };
+        clips(s)[0].clone()
+    };
+    // A short one: as long as that is, with the level it had and fades that go into it.
+    let c = put(&mut s, &was, &short, false);
+    assert_eq!((c.start, c.len, c.gain_db), (MusicalTime::BEAT, MusicalTime::BEAT / 2, -3.0));
+    assert!(c.fade_in + c.fade_out <= c.len);
+    // A loop is brought to the song, and stops at the next clip, five beats on.
+    let c = put(&mut s, &was, &path, true);
+    assert!((c.stretch - 100.0 / 120.0).abs() < 1e-9);
+    assert_eq!(c.len, MusicalTime::BEAT * 5);
+    // The loop's speed is not the next one's.
+    let now = vec![(track, c)];
+    assert_eq!(put(&mut s, &now, &long, true).stretch, 1.0);
+    // Back to what it was before, and all of it is one step.
+    let c = put(&mut s, &was, &long, true);
+    assert_eq!(c, was[0].1);
+    assert_eq!(s.history().depth().0, steps + 1);
+    put(&mut s, &was, &short, true);
+    s.undo();
+    assert_eq!(clips(&s)[0], was[0].1);
+    // One that was cut short stays so, and a speed set by hand stays.
+    let len = MusicalTime::BEAT / 4;
+    s.edit(ClipCommand::Resize { track, clip: first, len });
+    s.edit(ClipCommand::SetAudioWarp { track, clip: first, stretch: 2.0, pitch_semitones: -2.0 });
+    let was = vec![(track, clips(&s)[0].clone())];
+    let c = put(&mut s, &was, &short, false);
+    assert_eq!((c.len, c.stretch, c.pitch_semitones), (len, 2.0, -2.0));
+    assert!(s.in_place_of(&was, &at("none.wav"), Fit::No).is_err());
 }

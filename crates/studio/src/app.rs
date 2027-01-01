@@ -23,6 +23,7 @@
 
 mod delay;
 mod in_hand;
+mod in_place;
 mod left;
 mod listening;
 mod looper;
@@ -377,6 +378,8 @@ pub struct App {
     pub routing: bool,
     /// Whether the Locations window is open — see [`crate::locations`].
     pub locations: bool,
+    /// The sounds being tried in a clip's place.
+    in_place: Option<in_place::InPlace>,
     /// The Export window — see [`crate::export`].
     pub export: crate::export::Window,
     /// A lane being drawn from a sound — see [`crate::sound_lane`].
@@ -596,6 +599,7 @@ impl App {
             renaming: crate::rename::Renaming::default(),
             routing: false,
             locations: false,
+            in_place: None,
             export: Default::default(),
             sound_lane: Default::default(),
             visualiser: Default::default(),
@@ -1521,6 +1525,10 @@ impl App {
                 Intent::LoadSound(processor, Some(path)) => {
                     let load = Request::LoadSound { processor, path };
                     self.driver.apply(&mut self.session, Outcome::request(load))
+                }
+                Intent::InPlace(path, preview) => {
+                    self.try_in_place(&path, *preview);
+                    continue;
                 }
                 Intent::Preview(preview) => {
                     self.hear(preview);
@@ -4396,6 +4404,7 @@ impl App {
                     self.session.stop_preview();
                 }
             }
+            "clip.sounds-like-this" => self.sounds_like_clip(),
             "view.browser-view" => {
                 let browsers = &mut self.settings.browsers;
                 let view = match self.sidebar.tab.shelf() {

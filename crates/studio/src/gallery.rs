@@ -150,6 +150,8 @@ pub struct Look<'a> {
     pub view: View,
     /// Play what the pointer rests on, and what the arrows reach.
     pub autoplay: bool,
+    /// Play what the arrow keys come to, whatever Autoplay says.
+    pub steps: bool,
     /// What is being heard, from [`applause_session::Session::previewing`].
     pub now: Option<&'a Previewing>,
     /// What to say if there is nothing in it.
@@ -211,6 +213,11 @@ impl Gallery {
     /// Go to the top of the list.
     pub fn top(&mut self) {
         self.to_top = true;
+    }
+
+    /// Whether what is heard is so only because the pointer rests on it.
+    pub fn by_hover(&self) -> bool {
+        self.by_hover.is_some()
     }
 
     /// What the pointer was resting on in the last frame.
@@ -385,7 +392,7 @@ impl Gallery {
                 continue;
             }
             (self.at, self.reveal) = (Some(to), true);
-            if look.autoplay {
+            if look.autoplay || look.steps {
                 self.by_hover = None;
                 match cell(to).sound {
                     Some(s) => out.push(Asked::Play(s)),

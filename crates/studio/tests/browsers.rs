@@ -690,3 +690,66 @@ fn sounds_can_be_in_order_of_tempo_of_key_and_of_how_like_one_they_are() {
     r.until("playing", |r| matches!(r.now(), Some((_, Stage::Playing))));
     assert_eq!(r.h.state().session.previewing().unwrap().was.unwrap().moved, 0);
 }
+
+#[test]
+fn sounds_are_tried_in_a_clips_place_and_are_one_undo() {
+    use applause_model::clip::AudioSource;
+    let mut r = Rig::new(Tab::Samples);
+    let track = r.h.state().session.document().tracks[1].id;
+    let clip = |r: &Rig| r.h.state().session.document().track(track).unwrap().audio_clips[0].clone();
+    let file = |r: &Rig| match clip(r).source {
+        AudioSource::File(path) => path.file_name().unwrap().to_string_lossy().into_owned(),
+        AudioSource::Take(_) => String::new(),
+    };
+    let (was, id) = (clip(&r), clip(&r).id);
+    let steps = |r: &Rig| r.h.state().session.history().depth().0;
+    r.h.state_mut().settings.browsers.samples.deep = Some(true);
+    r.until("all listed", |r| r.h.state().sidebar.shelves.shown().len() == 3);
+    r.h.run_steps(3);
+    r.h.get_by_label("In the selected clip's place").click();
+    r.h.run_steps(2);
+    assert!(r.h.state().settings.browsers.in_place);
+
+    // With no clip selected it is only heard.
+    r.h.state_mut().driver.edit.selection = applause_edit::Selection::new();
+    let alpha = r.row("Alpha.wav");
+    r.click(alpha);
+    assert_eq!(r.playing(), Some(r.at("samples/Alpha.wav")));
+    assert_eq!(clip(&r), was);
+    r.click(alpha);
+
+    // In the song while that plays, and not beside it.
+    r.h.state_mut().driver.edit.selection.select_clip(track, id);
+    r.h.state_mut().dispatch(vec![applause_studio::Intent::act("transport.play")]);
+    let before = steps(&r);
+    r.click(alpha);
+    assert_eq!((file(&r).as_str(), r.playing()), ("Alpha.wav", None));
+    r.key(Key::ArrowDown);
+    r.h.run_steps(2);
+    assert_eq!(file(&r), "Beta.wav");
+    r.key(Key::ArrowDown);
+    r.h.run_steps(2);
+    assert_eq!(file(&r), "Gamma.wav");
+    assert_eq!(steps(&r), before + 1);
+    // Pointing at one changes nothing, with Autoplay on as well.
+    r.h.state_mut().settings.browsers.autoplay = true;
+    r.h.hover_at(alpha);
+    r.until("heard", |r| r.playing().is_some());
+    assert_eq!(file(&r), "Gamma.wav");
+    r.h.state_mut().dispatch(vec![applause_studio::Intent::act("edit.undo")]);
+    r.h.run_steps(2);
+    assert_eq!(clip(&r), was);
+    assert_eq!(steps(&r), before);
+
+    // From the clip itself: the browser opens at what sounds like it.
+    r.h.hover_at(pos2(900.0, 500.0));
+    r.click(alpha);
+    r.h.state_mut().sidebar.open = false;
+    r.h.state_mut().settings.browsers.in_place = false;
+    r.h.state_mut().dispatch(vec![applause_studio::Intent::act("clip.sounds-like-this")]);
+    r.until("alike", |r| r.h.state().sidebar.shelves.shown().len() == 3 && !r.h.state().sidebar.shelves.is_busy());
+    r.h.run_steps(3);
+    assert!(r.h.state().settings.browsers.in_place);
+    assert_eq!(r.h.state().sidebar.shelves.shown()[0], "Alpha");
+    r.h.get_by_label("Like Alpha.wav  ×");
+}

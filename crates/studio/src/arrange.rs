@@ -1530,6 +1530,7 @@ impl<'a> Arrange<'a> {
                             crate::choices::of_clip(ui, c, (self.doc.resampling, self.keep_pitch))
                         };
                         resampled = its.and_then(of);
+                        row(ui, "Find Sounds Like This", "clip.sounds-like-this");
                         row(ui, "Turn into a Sampler", "clip.to-sampler");
                     }
                     ui.separator();

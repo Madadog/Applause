@@ -225,6 +225,9 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 C::Resized { track, .. } | C::AudioOffsetChanged { track, .. } => {
                     (kind(5, "clip", "trimmed"), track)
                 }
+                C::AudioSourceChanged { track, .. } => {
+                    (kind(3, "clip", "given another recording"), track)
+                }
                 C::MutedChanged { track, muted, .. } => {
                     let done = if *muted { "muted" } else { "unmuted" };
                     (kind(5, "clip", done), track)

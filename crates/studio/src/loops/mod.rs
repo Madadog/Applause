@@ -316,6 +316,7 @@ impl Loops {
         let look = Look {
             view: m.view,
             autoplay: remembered.autoplay,
+            steps: false,
             now,
             empty: match (m.shown, m.only_starred) {
                 (_, true) => "nothing starred here: the star is at the end of a row",

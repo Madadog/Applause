@@ -1269,6 +1269,12 @@ mod tests {
                 made: None,
             }
             .into(),
+            ClipCommand::SetAudioSource {
+                track: TrackId(2),
+                clip: ClipId(20),
+                source: AudioSource::File("audio/other.wav".into()),
+            }
+            .into(),
             ClipCommand::SetAudioOffset {
                 track: TrackId(2),
                 clip: ClipId(20),

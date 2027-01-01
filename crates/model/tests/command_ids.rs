@@ -113,6 +113,7 @@ fn clip_ids() {
         "clip.set-name",
         "clip.set-recipe",
             "clip.set-link",
+        "clip.set-audio-source",
         "clip.set-audio-offset",
         "clip.set-audio-mix",
         "clip.set-audio-warp",

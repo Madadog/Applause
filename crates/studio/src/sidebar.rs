@@ -397,6 +397,13 @@ impl Sidebar {
         self.gallery.reset();
     }
 
+    /// Show the sounds that are most like this one, in the Samples tab.
+    pub fn look_like(&mut self, which: applause_session::thumbs::Which, name: String) {
+        self.search.clear();
+        self.shelves.show_like(which, name);
+        self.shelves.gallery.keys = true;
+    }
+
     /// Show `tab`.
     pub fn turn_to(&mut self, tab: Tab) {
         if self.tab != tab {
@@ -504,7 +511,8 @@ impl Sidebar {
             .resizable(false)
             .show(ui, |ui| {
                 let loops = self.tab == Tab::Loops;
-                shelves::controls(ui, live.remembered, loops, live.now, &mut out);
+                let sounds = matches!(self.tab, Tab::Samples | Tab::Files);
+                shelves::controls(ui, live.remembered, loops, sounds, live.now, &mut out);
             });
         match (self.tab.shelf(), live.home.take()) {
             _ if self.tab == Tab::Loops => {
@@ -671,6 +679,7 @@ impl Sidebar {
         let look = Look {
             view: live.remembered.files.view,
             autoplay: live.remembered.autoplay,
+            steps: live.remembered.in_place,
             now: live.now,
             empty: match (self.shelves.stars.of(&dir), &self.wrong) {
                 (_, Some(why)) => why,
@@ -711,8 +720,8 @@ impl Sidebar {
                     }
                 }
                 Asked::Play(sound) => {
-                    let preview = live.remembered.preview(sound, live.track, live.scale);
-                    out.push(Intent::Preview(Some(preview)));
+                    let meant = !self.gallery.by_hover();
+                    out.push(live.remembered.hear(sound, meant, live.track, live.scale));
                 }
                 Asked::Stop => out.push(Intent::Preview(None)),
             }

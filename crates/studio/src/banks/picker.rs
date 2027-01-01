@@ -136,7 +136,7 @@ impl Picker {
         egui::Panel::bottom("what of a SoundFont, foot")
             .resizable(false)
             .show(ui, |ui| {
-                shelves::controls(ui, live.remembered, false, live.now, out);
+                shelves::controls(ui, live.remembered, false, false, live.now, out);
                 answer = self.buttons(ui);
             });
         egui::Panel::left("what of a SoundFont, groups")
@@ -235,6 +235,7 @@ impl Picker {
         let look = Look {
             view: View::Rows,
             autoplay: live.remembered.autoplay,
+            steps: false,
             now: live.now,
             empty: "nothing matches",
             verbs: &|_| &[],

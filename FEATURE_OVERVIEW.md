@@ -4776,6 +4776,17 @@ an audio strip's **in** button, the Audio Device dialog.
     what sounds most like it first: the other kicks for a kick, the other shakers for a
     shaker, whatever they are called. The blue label above the list says what it is like; a
     click on that brings the list back. The search goes on working within it.
+  - **In the selected clip's place** — the switch above Autoplay, here and on the Files tab. With an audio clip
+    selected, the sound you click, or step to with the arrow keys, is put where the clip has its
+    own, and heard there in the song while that plays: one kick after another under the loop.
+    The clip stays where it is with its level and fades; it is as long as the new sound, or as
+    short as it was if it was cut short, and never runs into the next clip. A loop is brought to
+    the song's tempo and key as it is when dropped. However many are tried, one undo takes it
+    back. Several clips selected all get it. The switch is off at every start.
+  - **Find Sounds Like This** — right-click an audio clip (**[Menu]** Clip ▸ Recording,
+    `clip.sounds-like-this`): the browser opens at the sounds most like the clip's, with that
+    switch on. It looks in the folder the clip's file is in, unless the folder shown holds it
+    already. A recording made in this session has to be saved first.
   - A tempo is found as for the loops below. A key is the one in the name (`Am`, `F#min`,
     `Bb major`), or else what is heard; drums and noise have none.
   - Sounds are listened to in the background, up to their first minute, only once an order

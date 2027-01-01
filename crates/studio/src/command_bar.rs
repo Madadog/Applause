@@ -678,6 +678,7 @@ pub const MENUS: &[Menu] = &[
                 "clip.paste-at-bar",
                 "loop.",
                 "clip.toggle-lanes-follow",
+                "clip.sounds-like-this",
                 "clip.to-sampler",
                 "clip.set-gain-selected",
                 "clip.normalise-selected",
@@ -741,6 +742,7 @@ pub const MENUS: &[Menu] = &[
                 "clip.set-stretch-algo-selected",
             ]),
             Group::ids(&["clip.toggle-reverse-selected", "clip.set-offset-selected"]),
+            Group::ids(&["clip.sounds-like-this"]),
             // How it is read when its length or pitch is not its own.
             Group::ids(&["clip.resample-"]),
         ],

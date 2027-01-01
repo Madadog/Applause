@@ -52,6 +52,7 @@ mod filing;
 mod glue;
 mod growing;
 mod handover;
+mod in_place;
 mod hearing;
 mod levels;
 mod lights;
