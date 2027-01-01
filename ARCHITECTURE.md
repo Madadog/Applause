@@ -650,7 +650,7 @@ the levels of its harmonics, never as the sound.
   ready off the audio thread (half-rate copies, loop seams, reversed copies), keeps
   what is unchanged between two maps, and leaves it in an `Inbox`; `kernel` is the
   windowed-sinc tables, one for each semitone up to an octave; `voice` and `synth`
-  play; `board` says what the eight rows of its matrix are to `wires.rs`. Nothing is
+  play; `laid` is how a recording goes by at a speed that is not its pitch's; `board` says what the eight rows of its matrix are to `wires.rs`. Nothing is
   freed on the audio thread: the desk holds everything a voice may
   still be playing and lets go of it when it is the last that does.
 - Recordings are given to the sampler at their own rate

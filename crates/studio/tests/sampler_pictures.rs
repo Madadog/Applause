@@ -154,6 +154,8 @@ fn the_sampler_with_notes_in_it() {
         (p::ENV_CUTOFF, 1.5),
         (p::ATTACK, 0.02),
         (p::RELEASE, 0.6),
+        (p::LENGTH, 2.0),
+        (p::RECORDED, 96.0),
     ];
     let mut rig = Rig::playing(CHORDS, BuiltinId::Sampler, &sets, Theme::Dark);
     let session = &mut rig.h.state_mut().session;

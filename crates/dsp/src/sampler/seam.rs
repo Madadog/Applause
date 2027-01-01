@@ -145,6 +145,28 @@ impl Seam {
         (both, (at - self.begins as f64) / (1u64 << n) as f64)
     }
 
+    /// `at` as it is in the loop: back from past its end, and on from before its
+    /// beginning if that has been `gone` past.
+    pub fn unrolled(&self, at: f64, gone: bool) -> f64 {
+        let (start, long) = ((self.to - self.long) as f64, self.long as f64);
+        match at >= self.to as f64 || (gone && at < start) {
+            true => start + (at - start).rem_euclid(long),
+            false => at,
+        }
+    }
+
+    /// Where the one sample `at` is: in the recording, whose sides are given, or here.
+    pub fn sample<'s>(&'s self, at: i64, gone: bool, of: [&'s [f32]; 2]) -> ([&'s [f32]; 2], i64) {
+        let at = self.unrolled(at as f64, gone) as i64;
+        match at >= self.from {
+            true => {
+                let [l, r] = &self.levels[0];
+                ([l, if self.stereo { r } else { &[] }], at - self.begins)
+            }
+            false => (of, at),
+        }
+    }
+
     /// Where `at` is in the recording: for a picture of it.
     pub fn place(&self, at: f64) -> f64 {
         let start = (self.to - self.long) as f64;

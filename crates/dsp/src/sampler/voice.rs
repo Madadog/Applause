@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use super::env::Env;
 use super::filter::{Filter, Kind as FilterKind, Set};
+use super::laid::{self, Joined, Laid, Pace};
 use super::kernel::{self, path, Care, Itself, Kernels, Way, SPAN, STEPS};
 use super::map::{Looped, Shape};
 use super::matrix::{Dest, Matrix, Source};
@@ -63,6 +64,9 @@ pub struct Setup {
     /// Whether what a note plays, before and after its filter, moves something
     /// that cannot follow every sample of it.
     heard: [bool; 2],
+    /// How many times as fast as it was recorded it goes along, and how long it is read
+    /// in one go, if that is not a matter of its pitch.
+    time: Option<(f32, f32)>,
 }
 
 /// One of the LFOs.
@@ -134,6 +138,12 @@ impl Setup {
             lfos,
             lfos_used,
             plugged,
+            time: match values.pick(p::LENGTH) {
+                0 => None,
+                1 => Some(1.0),
+                _ => Some(tempo / values.get(p::RECORDED)),
+            }
+            .map(|by| (by * values.get(p::SPEED), values.get(p::GRAIN))),
         }
     }
 }
@@ -182,6 +192,9 @@ enum Round {
 #[derive(Clone, Copy, Debug, Default)]
 struct Aim {
     step: f64,
+    /// How far along a sample takes it, which is as far as that if its pitch says how
+    /// fast it goes.
+    along: f64,
     gain: [f32; 2],
     set: Set,
     /// What the last two come from, for what is pushed on its way there.
@@ -220,6 +233,9 @@ pub struct Voice {
     share: f32,
     chance: f32,
     at: f64,
+    laid: Laid,
+    /// Whether it has been round its loop.
+    been: bool,
     round: Round,
     /// How far from its key it still is, and how much of that a second goes.
     glide: f32,
@@ -282,6 +298,8 @@ impl Voice {
             share: 0.0,
             chance: 0.0,
             at: 0.0,
+            laid: Laid::NONE,
+            been: false,
             round: Round::No,
             glide: 0.0,
             glide_by: 0.0,
@@ -527,7 +545,7 @@ impl Voice {
 
     /// How far past where it is cut there is something to fade over.
     fn beyond(&self, r: &Ready) -> f64 {
-        let more = STEP as f64 * self.aim.step;
+        let more = STEP as f64 * self.aim.along;
         match (r.stop as f64) + more < r.levels.frames() as f64 {
             true => more,
             false => 0.0,
@@ -637,6 +655,15 @@ impl Voice {
             );
         }
         let step = self.speed.1;
+        let along = match now.setup.time {
+            Some((by, _)) => {
+                let by = by * exp2(to(Dest::Speed));
+                // One that plays to its end whatever the keys do has to get there.
+                let least = if zone.whole || zone.on_release { 0.05 } else { 0.0 };
+                own * f64::from(by.max(least))
+            }
+            None => step,
+        };
 
         let touch = ready.group.touch.unwrap_or(values.get(p::TOUCH));
         let hit = 1.0 - touch * (1.0 - self.velocity * self.velocity);
@@ -645,7 +672,7 @@ impl Voice {
         if louder != 0.0 {
             gain *= exp2(louder);
         }
-        gain *= self.rise.0 * self.fall.0 * self.tail(ready, self.at, step);
+        gain *= self.rise.0 * self.fall.0 * self.tail(ready, self.at, along.max(1e-4));
         let pan = (zone.pan + to(Dest::Pan)).clamp(-1.0, 1.0);
 
         let (set, cutoff, resonance) = match self.kind {
@@ -669,6 +696,7 @@ impl Voice {
         };
         Aim {
             step,
+            along,
             gain: [gain * (1.0 - pan.max(0.0)), gain * (1.0 + pan.min(0.0))],
             set,
             loud: Loud { gain, pan },
@@ -741,15 +769,19 @@ impl Voice {
             return self.work_pushed(now, ready);
         }
         let from = self.aim;
+        self.time(now);
         self.pass(now, ready);
         // The step is where it is going; the place it is worked out at is the
         // end of these sixteen, which the fade at the end of a sound needs.
         let before = self.at;
-        self.at += from.step * STEP as f64;
+        self.at += from.along * STEP as f64;
         let mut to = self.aim(now, ready);
         self.at = before;
 
-        let mut x = self.read(now, ready, from.step, to.step);
+        let mut x = match self.laid.is_on() {
+            true => self.read_laid(now, ready, &from, &to),
+            false => self.read(now, ready, from.step, to.step),
+        };
         if self.kind != FilterKind::Off {
             self.filter.run(self.kind, from.set, to.set, &mut x);
         }
@@ -766,10 +798,11 @@ impl Voice {
     fn work_pushed(&mut self, now: &Now, ready: &Ready) {
         let from = self.aim;
         let known = self.followed == self.age;
+        self.time(now);
         let (turns, depth) = (self.turns, [0, 1].map(|n| self.depth(now, n)));
         self.pass(now, ready);
         let before = self.at;
-        self.at += from.step * STEP as f64 * self.hurry;
+        self.at += from.along * STEP as f64 * self.hurry;
         let mut to = self.aim(now, ready);
         self.at = before;
         self.wires.go(&now.setup.plugged, self.vibrato, known);
@@ -786,6 +819,7 @@ impl Voice {
 
         self.hurry = 1.0;
         let mut x = match self.wires.moves(Push::Pitch) {
+            _ if self.laid.is_on() => self.read_laid(now, ready, &from, &to),
             true => self.read_pushed(now, ready, &lines, from.step, to.step),
             false => self.read(now, ready, from.step, to.step),
         };
@@ -856,6 +890,70 @@ impl Voice {
         // is a sum of other numbers in a copy.
         self.gone(way_long(from, to), seam, down);
         sides(&out, sound.stereo)
+    }
+
+    /// Have its pitch say how fast it goes along, or not.
+    fn time(&mut self, now: &Now) {
+        if self.laid.is_on() != now.setup.time.is_some() {
+            let later = now.setup.time.map_or(0.0, |(_, grain)| grain * self.chance.abs());
+            let at = self.at + self.laid.turn(now.setup.time.is_some(), later);
+            self.at = at.max(0.0);
+        }
+    }
+
+    /// The same where how fast it goes along is not a matter of its pitch.
+    #[inline(never)]
+    fn read_laid(&mut self, now: &Now, ready: &Ready, from: &Aim, to: &Aim) -> [[f32; STEP]; 2] {
+        let round = self.round != Round::No && ready.seam.is_some();
+        let (at, gone) = (self.at, self.been);
+        let own = match ready.rate > 0.0 {
+            true => ready.rate,
+            false => now.rate,
+        };
+        let pace = Pace {
+            along: from.along,
+            pitch: 0.5 * (from.step + to.step),
+            own,
+            rate: now.rate,
+            grain: now.setup.time.map_or(0.1, |(_, grain)| grain),
+        };
+        let of = |from: i64, every: usize, out: &mut [f32]| {
+            laid::heard(ready, round, gone, at.round() as i64 + from, every, out);
+        };
+        let stop = (!round).then_some(ready.stop as f64 - at);
+        let Joined { heads, gains } = self.laid.join(&pace, &of, stop);
+
+        let (down, kernel) = choose(now, ready, from.step.max(to.step));
+        let one = (1u64 << down) as f64;
+        let mut x = [[0.0f32; STEP]; 2];
+        for (head, [a, b]) in heads.into_iter().zip(gains) {
+            if a == 0.0 && b == 0.0 {
+                continue;
+            }
+            let seam = ready.seam.as_deref().filter(|_| round);
+            let at = at + head;
+            let at = seam.map_or(at, |s| s.unrolled(at, gone));
+            let seam = seam.filter(|s| s.is_near(at, down));
+            let (sound, at) = from_where(ready, seam, at, down);
+            let mut way = Way {
+                at,
+                step: from.step / one,
+                more: (to.step - from.step) / STEP as f64 / one,
+            };
+            let mut out = [[0.0f32; SPAN]; 2];
+            kernel::read(kernel, sound, &mut way, STEP, &mut out, path(now.wide));
+            let by = (b - a) / STEP as f32;
+            for (x, y) in x.iter_mut().zip(sides(&out, sound.stereo)) {
+                for ((x, y), i) in x.iter_mut().zip(y).zip(ALONG) {
+                    *x += y * (a + by * i);
+                }
+            }
+        }
+        let before = self.at;
+        let seam = ready.seam.as_deref().filter(|_| round);
+        self.gone(from.along * STEP as f64, seam, down);
+        self.been |= self.at < before;
+        x
     }
 
     /// The same with something quick that pushes how fast it goes.

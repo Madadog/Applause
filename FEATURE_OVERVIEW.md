@@ -3799,6 +3799,20 @@ lane with points is in charge for the whole song, not only under its clips.
     24 dB filter in each adds half to two thirds. A note with something in it that is moved
     at the speed of sound takes up to a fifth more, and one that moves its own
     pitch up to twice as much.
+  - Length — **[GUI]** the line at the bottom of the *Sound* page. *Goes with the
+    pitch* is as a tape would have it, and how every project made before this
+    plays. *Kept*: a recording lasts as long on every key, and its loop goes round
+    as often. *In time with the song*: it lasts as many beats as it did, and
+    follows the song's tempo as that changes. *speed* has it go by slower or
+    faster whatever its pitch, down to standing still on one moment, and can be
+    automated and moved by an envelope, an LFO or the wheel (*Speed* in the list of
+    what moves what). Hits are heard once and on time. *pieces* is how long the
+    stretches are that it is laid out of: short for drums, long for what has low
+    notes or many at once. 32 notes take 6 % of a core so, and 3 % without.
+    The tempo it was recorded at is heard in it the first time *In time with the
+    song* is pressed, by *Listen* afterwards, or **[Menu]** Follow the Song's
+    Tempo in the Sampler (`plugin.tempo-in-sampler`); a name with a tempo in it ("120 bpm")
+    decides between that, twice and half of it.
   - Sounds — **[GUI]** 20 in the list at the top, of eight little recordings that
     are worked out when the program starts (glass, choir, strings, mallet, pluck,
     bass, a kit and a beat): there are no files. Over your own recordings a sound
@@ -4909,8 +4923,10 @@ start again, with what was autosaved.
 - The sampler reads whole recordings into memory: there is no playing from the
   disk, and an instrument of more than 256 million samples (about 45 minutes of
   stereo at 48 kHz) is refused.
-- The sampler cannot stretch time: a slice or a loop at another tempo is shorter
-  or longer only by its pitch.
+- A sampler that keeps a recording's length, or goes with the song, takes one
+  tempo for the whole of a recording, and the same one for all it has in it.
+  Listening for it hears the first recording only. One laid out at half its speed
+  or less is heard to be so where many notes sound at once in it.
 - Of an SFZ, what is moved by a controller, equalisers, effects, LFOs and key
   switches past the default are not done, and are said.
 - An instrument out of a SoundFont is as loud in the sampler as in the SoundFont

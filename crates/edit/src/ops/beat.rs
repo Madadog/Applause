@@ -37,7 +37,22 @@ pub fn listened_to(all: &Together) -> Vec<Placed> {
 /// Twice as fast or half as fast is as true of a beat. What the clip's name says decides,
 /// or else what is nearest to `near`, if anything.
 fn times(clip: &AudioClip, bpm: f64, near: Option<f64>) -> f64 {
-    let said = said_tempo(&name_of(clip));
+    as_many(&name_of(clip), bpm, near)
+}
+
+/// The tempo of a loop called `name`, of which this beat was heard: what the name says it
+/// is where nothing was, and otherwise what is heard, twice or half as fast if that is
+/// what the name says or else nearer to the `song`'s.
+pub fn of_a_loop(beat: Option<&Beat>, name: &str, song: f64) -> Option<f64> {
+    match beat {
+        Some(beat) => Some(beat.bpm * as_many(name, beat.bpm, Some(song))),
+        None => said_tempo(name),
+    }
+}
+
+/// How many times as fast as `bpm` a recording of that name goes.
+fn as_many(name: &str, bpm: f64, near: Option<f64>) -> f64 {
+    let said = said_tempo(name);
     let all = [1.0, 2.0, 0.5];
     let named = |said: f64| all.into_iter().find(|t| (bpm * t / said - 1.0).abs() < 0.03);
     let far = |t: &f64, near: f64| (bpm * t / near).log2().abs();

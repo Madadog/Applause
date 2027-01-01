@@ -10,11 +10,11 @@ use applause_model::command::Category;
 use applause_model::document::{Command, Document};
 use applause_model::ids::{ClipId, TrackId};
 use applause_model::note::NoteCommand;
-use applause_model::plugin::{BuiltinId, PluginInstance, PluginRef};
+use applause_model::plugin::{BuiltinId, PluginCommand, PluginInstance, PluginRef, PluginSlot};
 use applause_model::track::TrackKind;
 use applause_session::sampler::made;
 use applause_session::sampler::map::{Map, Zone};
-use applause_session::sampler::params::param;
+use applause_session::sampler::params::{param, LENGTHS};
 use applause_session::samples::{Place, ENDINGS};
 use applause_time::MusicalTime;
 
@@ -89,6 +89,16 @@ pub fn install(r: &mut Registry) {
         )
         .when(|c| sampler(c).is_some_and(|i| slices(i).is_some())),
         Action::new(
+            "plugin.tempo-in-sampler",
+            "Follow the Song's Tempo in the Sampler",
+            p,
+            |c| match c.track().filter(|_| has_its_own(c)) {
+                Some(track) => Outcome::request(Request::SamplerInTime { track }),
+                None => Outcome::refused("there is no recording in a sampler on this track"),
+            },
+        )
+        .when(has_its_own),
+        Action::new(
             "clip.to-sampler",
             "Turn This Clip into a Sampler",
             Category::Clip,
@@ -108,6 +118,24 @@ fn sampler<'a>(c: &'a Ctx<'a>) -> Option<&'a PluginInstance> {
     let track = c.track().and_then(|t| c.doc.track(t))?;
     let instrument = track.instrument.as_ref();
     instrument.filter(|i| i.plugin == PluginRef::Builtin(BuiltinId::Sampler))
+}
+
+/// Whether the sampler on the selected track has a recording that is not built in.
+fn has_its_own(c: &Ctx) -> bool {
+    let state = sampler(c).and_then(|i| i.state.as_deref());
+    state.and_then(Map::from_bytes).is_some_and(|m| !m.zones.is_empty())
+}
+
+/// What has the sampler on `track` play in time with the song, its recording being one at
+/// `bpm`, if that is known.
+pub fn in_time(track: TrackId, bpm: Option<f64>) -> Vec<Command> {
+    let with = LENGTHS.len() as f64 - 1.0;
+    let set = |param, value| {
+        let slot = PluginSlot::Instrument;
+        PluginCommand::SetParam { track, slot, param, value }.into()
+    };
+    let bpm = bpm.map(|bpm| set(param::RECORDED, bpm));
+    bpm.into_iter().chain([set(param::LENGTH, with)]).collect()
 }
 
 fn sample(c: &mut Ctx, place: Place) -> Outcome {

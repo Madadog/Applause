@@ -3,7 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use applause_dsp::sampler::map::Zone;
+use applause_dsp::beat::{self, Beat};
+use applause_dsp::sampler::map::{Map, Zone};
 use applause_dsp::sampler::names::About;
 use applause_model::clip::{AudioClip, AudioSource};
 use applause_model::document::{Command, Event};
@@ -15,6 +16,9 @@ use super::{package, Session};
 use crate::samples::{self, Place};
 
 const SAMPLER: PluginRef = PluginRef::Builtin(BuiltinId::Sampler);
+
+/// What is said of a recording that is not there.
+const UNREAD: &str = "its recording could not be read";
 
 impl Session {
     /// Put what is at `paths` into the sampler on `track`, which gets one if it
@@ -105,13 +109,44 @@ impl Session {
         Ok((self.edit_all(cmds), id))
     }
 
+    /// The beat of the recording that the sampler on `track` plays, heard at its own
+    /// speed, and what that recording is called. Of several it is the first, and of one
+    /// that is cut into pieces it is all of them together. `None` where no steady beat is
+    /// heard.
+    pub fn beat_of_sampler(&mut self, track: TrackId) -> Result<(Option<Beat>, String), String> {
+        let track = self.history.document().track(track);
+        let sampler = (track.and_then(|t| t.instrument.as_ref())).filter(|i| i.plugin == SAMPLER);
+        let sampler = sampler.ok_or("there is no sampler on this track")?;
+        let map = sampler.state.as_deref().and_then(Map::from_bytes);
+        let map = map.filter(|m| !m.zones.is_empty());
+        let map = map.ok_or("the sampler has no recording of yours in it")?;
+        let n = usize::from(map.zones[0].sound);
+        let (info, source) = (map.sounds.get(n)).zip(sampler.sounds.get(n)).ok_or(UNREAD)?;
+        let sound = self.sources.get(source).ok_or(UNREAD)?;
+        let here = f64::from(self.cfg.sample_rate);
+        // The map counts in the recording's own samples, and this is at the session's rate.
+        let place = |at: u64| at as f64 * here / f64::from(info.rate.max(1));
+        let all = map.zones.iter().filter(|z| usize::from(z.sound) == n);
+        let (from, to) = all.fold((u64::MAX, 0), |(from, to), z| {
+            (from.min(z.start), to.max(z.stops(info.frames)))
+        });
+        let to = (place(to) as usize).min(sound.frames());
+        let from = (place(from) as usize).min(to);
+        let to = to.min(from + (beat::LONGEST * here) as usize);
+        let sides = sound.channels();
+        let mono: Vec<f32> = (from..to)
+            .map(|k| (0..sides).map(|c| sound.channel(c)[k]).sum())
+            .collect();
+        Ok((beat::beat(&mono, here as f32), info.name.clone()))
+    }
+
     /// What is known of the recording a clip plays, and which stretch of it that
     /// is, in the recording's own samples.
     fn about_clip(&mut self, clip: &AudioClip) -> Result<(About, Zone), String> {
         let sound = self
             .sources
             .get(&clip.source)
-            .ok_or("its recording could not be read")?;
+            .ok_or(UNREAD)?;
         let here = self.cfg.sample_rate as u32;
         let mut about = match &clip.source {
             AudioSource::File(path) => samples::about(path, false)?,

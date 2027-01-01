@@ -1352,6 +1352,19 @@ impl Driver {
                 done.status = Some("A sampler of it is on a track of its own".into());
                 events
             }
+            R::SamplerInTime { track } => {
+                let (beat, name) = session.beat_of_sampler(track)?;
+                let song = session.document().tempo.bpm_at_tick(applause_time::MusicalTime::ZERO);
+                let bpm = crate::ops::beat::of_a_loop(beat.as_ref(), &name, song);
+                done.status = Some(match bpm {
+                    Some(bpm) => {
+                        let bpm = crate::action::tidy((bpm * 100.0).round() / 100.0);
+                        format!("It was recorded at {bpm} BPM, and plays in time with the song now")
+                    }
+                    None => "No steady beat was heard in it: set the tempo it was recorded at".into(),
+                });
+                session.edit_all(crate::actions::sampler::in_time(track, bpm))
+            }
 
             // Not a gap either: resolved here, opened there. See
             // [`Done::open_gui`].

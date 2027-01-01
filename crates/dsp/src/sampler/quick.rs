@@ -115,7 +115,7 @@ fn push(to: Dest) -> Option<(Push, f32)> {
         Dest::Resonance => Some((Push::Resonance, 1.0)),
         Dest::Volume => Some((Push::Volume, 1.0)),
         Dest::Pan => Some((Push::Pan, 1.0)),
-        Dest::Vibrato | Dest::Start | Dest::Lfo1 | Dest::Lfo2 => None,
+        Dest::Vibrato | Dest::Start | Dest::Lfo1 | Dest::Lfo2 | Dest::Speed => None,
     }
 }
 

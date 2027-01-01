@@ -39,6 +39,14 @@ pub mod param {
     /// What a key struck twice does to the first.
     pub const AGAIN: u32 = 15;
 
+    /// Whether how fast a recording goes by is a matter of how high it is played.
+    pub const LENGTH: u32 = 16;
+    /// If it is not, how fast, and what tempo it was recorded at.
+    pub const SPEED: u32 = 17;
+    pub const RECORDED: u32 = 18;
+    /// How long it is read in one go.
+    pub const GRAIN: u32 = 19;
+
     pub const FILTER: u32 = 32;
     pub const CUTOFF: u32 = 33;
     pub const RESONANCE: u32 = 34;
@@ -105,6 +113,8 @@ pub struct Spec {
 }
 
 const PLAYS: &[&str] = &["Poly", "Mono", "Legato"];
+/// What `LENGTH` can be.
+pub const LENGTHS: &[&str] = &["Goes with the pitch", "Kept", "In time with the song"];
 const AGAINS: &[&str] = &["Both sound", "Stops the first"];
 
 /// The shortest time a knob says. All of them mean "none" by it, so that a
@@ -173,6 +183,11 @@ fn specs() -> Vec<Spec> {
     put(p::PLAY, "play", s, pick(0.0), Pick(PLAYS));
     put(p::VOICES, "voices", s, (1.0, 64.0, 64.0), Whole);
     put(p::AGAIN, "same key again", s, pick(0.0), Pick(AGAINS));
+    let s = "Time";
+    put(p::LENGTH, "length", s, pick(0.0), Pick(LENGTHS));
+    put(p::SPEED, "speed", s, (0.0, 4.0, 1.0), Line);
+    put(p::RECORDED, "recorded at", s, (20.0, 400.0, 120.0), Line);
+    put(p::GRAIN, "grain", s, (0.02, 0.25, 0.07), Log);
     let s = "Filter";
     put(p::FILTER, "filter", s, pick(0.0), Pick(&FilterKind::NAMES));
     put(p::CUTOFF, "cutoff", s, (20.0, 20_000.0, 2_000.0), Log);

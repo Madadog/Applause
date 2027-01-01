@@ -528,6 +528,11 @@ pub enum Request {
         track: TrackId,
         clip: applause_model::ids::ClipId,
     },
+    /// Have the sampler on this track play in time with the song, from the tempo that is
+    /// heard in its recording.
+    SamplerInTime {
+        track: TrackId,
+    },
 
     /// Change a saved setting — the metronome, the count-in, the monitor
     /// section, the grid. A request rather than a command because preferences

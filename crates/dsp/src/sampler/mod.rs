@@ -26,6 +26,7 @@ mod bytes;
 pub mod env;
 pub mod filter;
 pub mod kernel;
+mod laid;
 pub mod levels;
 pub mod made;
 pub mod map;

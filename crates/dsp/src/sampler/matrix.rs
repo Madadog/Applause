@@ -72,10 +72,12 @@ pub enum Dest {
     Pan,
     Lfo1,
     Lfo2,
+    /// How fast it goes along, where that is not its pitch.
+    Speed,
 }
 
 impl Dest {
-    pub const COUNT: usize = 10;
+    pub const COUNT: usize = 11;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Pitch,
         Self::Fine,
@@ -87,6 +89,7 @@ impl Dest {
         Self::Pan,
         Self::Lfo1,
         Self::Lfo2,
+        Self::Speed,
     ];
     pub const NAMES: [&'static str; Self::COUNT] = [
         "Pitch",
@@ -99,11 +102,12 @@ impl Dest {
         "Pan",
         "LFO 1 rate",
         "LFO 2 rate",
+        "Speed",
     ];
 
     /// How far a whole amount moves each, in its own measure: semitones, a
     /// share of the recording, octaves, decibels, octaves of loudness, a side.
-    pub const REACH: [f32; Self::COUNT] = [24.0, 1.0, 1.0, 1.0, 6.0, 30.0, 4.0, 1.0, 4.0, 4.0];
+    pub const REACH: [f32; Self::COUNT] = [24.0, 1.0, 1.0, 1.0, 6.0, 30.0, 4.0, 1.0, 4.0, 4.0, 2.0];
 }
 
 /// The slots that do anything.
