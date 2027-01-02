@@ -108,6 +108,8 @@ pub fn palette(
     ctx: &Ctx,
     keymap: &Keymap,
     switches: Switches,
+    // What the answer that is there now would do, if that is known.
+    would: Option<&str>,
 ) -> Outcome {
     if !palette.is_open() {
         return Outcome::Idle;
@@ -128,6 +130,10 @@ pub fn palette(
     let mut out = Outcome::Idle;
     let screen = ui.ctx().viewport_rect();
 
+    // What is about to happen to the clips is to be seen on them.
+    let clear = matches!(palette.mode, Mode::Prompting { action, .. } if action == crate::quiet::VERB);
+    let top = if clear { screen.max.y - 150.0 } else { screen.min.y + 80.0 };
+
     let id = egui::Id::new("palette");
     let layer = egui::LayerId::new(egui::Order::Middle, id);
     let was_there = ui.ctx().memory(|m| m.areas().visible_last_frame(&layer));
@@ -139,7 +145,7 @@ pub fn palette(
         // would collapse the window to three rows of the list.)
         .min_width(WIDTH)
         .max_width(WIDTH)
-        .fixed_pos([screen.center().x - WIDTH * 0.5, screen.min.y + 80.0])
+        .fixed_pos([screen.center().x - WIDTH * 0.5, top])
         .show(ui.ctx(), |ui| match palette.mode.clone() {
             Mode::Prompting { action, prompt } => {
                 ui.label(RichText::new(prompt.label).color(theme::text_dim()));
@@ -161,6 +167,12 @@ pub fn palette(
                 };
                 if let Some(name) = named {
                     palette.input = name.into();
+                }
+                if action == crate::quiet::VERB {
+                    crate::quiet::level(ui, &mut palette.input);
+                }
+                if let Some(would) = would {
+                    ui.label(RichText::new(would).color(theme::text_dim()));
                 }
                 if named.is_some() || ui.input(|i| i.key_pressed(Key::Enter)) {
                     // Through `accept`, not by parsing here: the empty-means-

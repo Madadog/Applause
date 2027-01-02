@@ -287,6 +287,8 @@ pub struct App {
     pub volume_lines: bool,
     /// Whether the mixer panel is showing along the bottom.
     pub mixer: bool,
+    /// What would be cut out of the selected clips, while that is asked.
+    pub(crate) quiet: crate::quiet::Quiet,
     /// Whether the tempo lane is drawn under the ruler.
     pub tempo_lane: bool,
     /// Whether the song's sections have a lane under the ruler.
@@ -577,6 +579,7 @@ impl App {
             timing: false,
             volume_lines: false,
             mixer: true,
+            quiet: Default::default(),
             tempo_lane: true,
             sections_lane: true,
             harmony: Default::default(),
@@ -6322,8 +6325,9 @@ impl App {
         let mut palette = std::mem::take(&mut self.palette);
         let own = self.own_switches();
         let switches = command_bar::Switches { own: &own };
+        let would = self.quiet.would.take();
         let step = self.with_ctx(|reg, keys, ctx| {
-            command_bar::palette(ui, &mut palette, reg, ctx, keys, switches)
+            command_bar::palette(ui, &mut palette, reg, ctx, keys, switches, would.as_deref())
         });
         self.palette = palette;
         match step {
@@ -6722,6 +6726,7 @@ impl App {
         let tools = self.settings.roll_tools;
         self.clock = ui.input(|i| i.time);
         crate::auto::set_now(ui.ctx(), self.session.transient().playhead);
+        self.ask_quiet();
         self.lanes.follow = self.session.prefs().lanes_follow;
         self.driver.edit.keep_pitch = self.settings.keep_pitch;
         self.lanes.can_paste =

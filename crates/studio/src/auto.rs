@@ -224,6 +224,8 @@ pub struct State {
     pub sought: Option<LaneId>,
     /// A track likewise: one that was picked in the mixer.
     pub sought_track: Option<TrackId>,
+    /// What would be cut out of the clips at the level that is being typed.
+    pub quiet: Vec<(TrackId, applause_time::MusicalTime, applause_time::MusicalTime)>,
     /// The search box for something to automate, if it is open.
     pub picker: Option<Picker>,
     /// Whether the project's automation follows its clips, told by the app

@@ -99,10 +99,10 @@ const EVEN: f64 = 120.0;
 
 /// Zoom limits, in points per beat.
 ///
-/// The floor is "a five-minute song fits in a laptop window" (600 beats across
-/// ~1200 points); the ceiling is "one tick is about a point", past which
+/// The floor is "an hour at any tempo fits in a small window": a concert, a long session at
+/// the microphone; the ceiling is "one tick is about a point", past which
 /// there is nothing left to see and the numbers start being awkward.
-pub const MIN_PX_PER_BEAT: f32 = 2.0;
+pub const MIN_PX_PER_BEAT: f32 = 0.05;
 pub const MAX_PX_PER_BEAT: f32 = PPQN as f32;
 
 /// The row height a new session opens at.

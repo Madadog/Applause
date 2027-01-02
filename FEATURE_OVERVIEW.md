@@ -796,7 +796,9 @@ Limits:
     - **Clear Volume Lines** (`clip.clear-levels`) takes them away. Each is one undo step.
   - **Cut Out Silence…** (`clip.cut-silence-selected`): the clip is cut into the
     parts louder than the level typed (−45 dB unless told otherwise), each left
-    where it was with a little room before and after.
+    where it was with a little room before and after. While it asks, what would go is dark on
+    the clips and a line says how many clips are left; the slider, or Up and Down by a decibel,
+    moves the level. What is left is selected, for Even Out Loudness or for its pitch.
 - Recording an audio or MIDI take — **[GUI]** arm + record; the take folds into
   the project on stop. Record can be switched on and off as the song plays, and
   a track can be armed after it is on. The take is on the timeline **from the
@@ -882,7 +884,7 @@ Limits:
   **Fit** for the whole song.
 - Zoom to the selected stretch of time, or clips — **Z** in the arrangement, and
   **Shift+Z** for the whole song; also **[Menu]** View.
-- Time zoom — **[GUI]** ctrl+wheel or a pinch, about the pointer, or **+** and
+- Time zoom — **[GUI]** from one tick to hours, ctrl+wheel or a pinch, about the pointer, or **+** and
   **−** in the arrangement; with bar 1
   on screen and the pointer in the canvas's left quarter, bar 1 stays glued
   to the left edge instead. The same in the piano roll.

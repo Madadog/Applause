@@ -12,10 +12,13 @@ use egui_kittest::{kittest::Queryable, Harness};
 
 /// A recording of so many beats at 120, without a beat to be heard in it.
 fn wav(dir: &Path, name: &str, beats: usize) -> PathBuf {
+    wav_of(dir, name, (0..beats * 24_000).map(|i| ((i as f32 * 0.05).sin() * 9_000.0) as i16))
+}
+
+fn wav_of(dir: &Path, name: &str, sound: impl Iterator<Item = i16>) -> PathBuf {
     let path = dir.join(name);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let sine = |i: usize| ((i as f32 * 0.05).sin() * 9_000.0) as i16;
-    let data: Vec<u8> = (0..beats * 24_000).map(sine).flat_map(i16::to_le_bytes).collect();
+    let data: Vec<u8> = sound.flat_map(i16::to_le_bytes).collect();
     let word = |n: usize| (n as u32).to_le_bytes();
     let mut b = [&b"RIFF"[..], &word(36 + data.len()), b"WAVEfmt ", &word(16)].concat();
     b.extend([1, 0, 1, 0]); // PCM, mono
@@ -248,4 +251,44 @@ fn many_stems_are_found_again_from_the_mixer() {
     h.state_mut().driver.edit.selection = sel;
     h.run_steps(20);
     h.get_by_label("Strip 29 Snare");
+}
+
+/// What would be cut out of a clip is seen before it is, and follows the level.
+#[test]
+fn silence_is_shown_before_it_is_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let on = |i: usize| if i / 48_000 % 2 == 0 { 15_000.0 } else { 150.0 };
+    let sound = (0..48_000 * 6).map(|i| (on(i) * (i as f32 * 0.05).sin()) as i16);
+    let path = wav_of(dir.path(), "Voice.wav", sound);
+    let mut h = empty();
+    h.state_mut().open_files(vec![path]);
+    h.run_steps(5);
+    let (track, clip) = {
+        let t = h.state().session.document().tracks.iter().last().unwrap();
+        (t.id, t.audio_clips.iter().next().unwrap().id)
+    };
+    let mut sel = applause_edit::Selection::new();
+    sel.select_clip(track, clip);
+    h.state_mut().driver.edit.selection = sel;
+    let act = applause_studio::intent::Intent::act("clip.cut-silence-selected");
+    h.state_mut().dispatch(vec![act]);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("3 clips are left").is_some());
+    assert_eq!(h.state().lanes.quiet.len(), 3);
+    // A level under the noise finds none.
+    h.event(Event::Text("-60".into()));
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("never under that").is_some());
+    assert!(h.state().lanes.quiet.is_empty());
+    for _ in 0..16 {
+        h.key_press(egui::Key::ArrowUp);
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+    assert_eq!(h.state().lanes.quiet.len(), 3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.state().lanes.quiet.is_empty());
+    assert_eq!(h.state().session.document().track(track).unwrap().audio_clips.len(), 3);
+    assert_eq!(h.state().driver.edit.selection.clips().len(), 3);
 }

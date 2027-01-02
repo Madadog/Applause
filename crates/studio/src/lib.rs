@@ -195,6 +195,7 @@ pub mod presets;
 pub mod punch;
 #[cfg(not(target_os = "emscripten"))]
 pub mod qa;
+pub mod quiet;
 pub mod rack;
 pub mod raster;
 pub mod recent;

@@ -25,7 +25,7 @@ use applause_model::track::Track;
 use applause_model::Command;
 use applause_time::MusicalTime;
 
-use super::cut_out::{pieces, Span};
+use super::cut_out::pieces;
 use super::exporting::Heard;
 use super::Session;
 
@@ -59,17 +59,35 @@ fn db(level: f32) -> f32 {
     20.0 * level.max(1e-9).log10()
 }
 
-/// Where `sound` is under `floor` for long enough to be cut, in samples, with
-/// what is to be kept round the sounds taken off.
-fn silences(sound: &[Vec<f32>], floor: f32, rate: f64) -> Vec<(usize, usize)> {
-    let frames = sound.first().map_or(0, Vec::len);
+/// How loud a clip is from one moment to the next, which is all there is to know for what
+/// would be cut out of it at any level.
+#[derive(Clone, Debug)]
+pub struct Loudness {
+    from: MusicalTime,
+    to: MusicalTime,
+    begins: u64,
+    /// The highest peak of every [`LOOK`].
+    peaks: Vec<f32>,
+    frames: usize,
+}
+
+/// The highest peak of `sound` in every [`LOOK`].
+fn peaks(sound: &[Vec<f32>], rate: f64) -> Vec<f32> {
     let look = ((LOOK * rate) as usize).max(1);
-    let loud = |at: usize| {
+    let frames = sound.first().map_or(0, Vec::len);
+    let peak = |at: usize| {
         let to = (at + look).min(frames);
-        sound
-            .iter()
-            .any(|side| side[at..to].iter().any(|s| s.abs() >= floor))
+        let all = sound.iter().flat_map(|side| &side[at..to]);
+        all.fold(0.0, |m: f32, s| m.max(s.abs()))
     };
+    (0..frames).step_by(look).map(peak).collect()
+}
+
+/// Where a sound of these peaks is under `floor` for long enough to be cut, in samples, with
+/// what is to be kept round the sounds taken off.
+fn silences(peaks: &[f32], frames: usize, floor: f32, rate: f64) -> Vec<(usize, usize)> {
+    let look = ((LOOK * rate) as usize).max(1);
+    let loud = |at: usize| peaks[at / look] >= floor;
     let mut out = Vec::new();
     let mut quiet_from = Some(0);
     let mut close = |from: usize, to: usize| {
@@ -663,6 +681,37 @@ impl Session {
         }
     }
 
+    /// How loud a clip is all along, for [`quiet_in`](Self::quiet_in).
+    pub fn loudness_of(&mut self, track: TrackId, clip: ClipId) -> Result<Loudness, String> {
+        let c = self.audio_clip((track, clip)).ok_or("there is no such clip")?;
+        let sound = self.heard_alone(track, &c)?;
+        let rate = f64::from(self.cfg.sample_rate);
+        Ok(Loudness {
+            from: c.start,
+            to: c.start + c.len,
+            begins: self.samples(c.start),
+            peaks: peaks(&sound, rate),
+            frames: sound.first().map_or(0, Vec::len),
+        })
+    }
+
+    /// Where a clip stays under `below` dB for so long that
+    /// [`without_silence`](Self::without_silence) cuts it out.
+    pub fn quiet_in(&self, clip: &Loudness, below: f32) -> Vec<(MusicalTime, MusicalTime)> {
+        let rate = self.cfg.sample_rate;
+        let tempo = &self.history.document().tempo;
+        let at = |s: usize| tempo.samples_to_ticks(clip.begins + s as u64, rate as u32);
+        let floor = 10f32.powf(below / 20.0);
+        let all = silences(&clip.peaks, clip.frames, floor, rate.into());
+        let all = all.into_iter().map(|(a, b)| (at(a), at(b).min(clip.to)));
+        all.filter(|(a, b)| a < b).collect()
+    }
+
+    /// How many clips are left of one with `quiet` cut out of it: none if that is all of it.
+    pub fn left_of(&self, clip: &Loudness, quiet: &[(MusicalTime, MusicalTime)]) -> usize {
+        pieces((clip.from, clip.to), quiet).map_or(1, |left| left.len())
+    }
+
     /// What cuts out of these clips the stretches in which they stay under
     /// `below` dB, and how many pieces are left of them. What is left is where
     /// it was.
@@ -671,21 +720,14 @@ impl Session {
         clips: &[(TrackId, ClipId)],
         below: f32,
     ) -> Result<(Vec<Command>, usize), String> {
-        let floor = 10f32.powf(below / 20.0);
-        let rate = f64::from(self.cfg.sample_rate);
         let mut cmds = Vec::new();
         let (mut pieces_left, mut all_quiet) = (0, true);
         for &(track, id) in clips {
             let Some(c) = self.audio_clip((track, id)) else {
                 continue;
             };
-            let sound = self.heard_alone(track, &c)?;
-            let begins = self.samples(c.start);
-            let tempo = &self.history.document().tempo;
-            let at = |s: usize| tempo.samples_to_ticks(begins + s as u64, rate as u32);
-            let quiet: Vec<Span> = (silences(&sound, floor, rate).into_iter())
-                .map(|(a, b)| (at(a), at(b)))
-                .collect();
+            let heard = self.loudness_of(track, id)?;
+            let quiet = self.quiet_in(&heard, below);
             let Some(left) = pieces((c.start, c.start + c.len), &quiet) else {
                 (pieces_left, all_quiet) = (pieces_left + 1, false);
                 continue;
@@ -725,7 +767,7 @@ mod tests {
         sound[500..1000].fill(0.5);
         sound[1100..1200].fill(0.5);
         sound[2000..2600].fill(-0.5);
-        let cut = silences(&[sound], 0.1, rate);
+        let cut = silences(&peaks(&[sound], rate), 3000, 0.1, rate);
         assert_eq!(cut, [(0, 480), (1320, 1980), (2720, 3000)]);
     }
 }

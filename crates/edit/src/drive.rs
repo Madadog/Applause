@@ -40,6 +40,7 @@
 //! lanes to stop driving.
 
 use crate::many;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use applause_model::tuning::{Keys, Scale, Tuning, TuningCommand};
@@ -47,7 +48,8 @@ use applause_model::automation::AutomationCommand;
 use applause_model::clip::AudioSource;
 use applause_model::document::{Command, Event};
 use applause_model::drums::MapRef;
-use applause_model::ids::{LaneId, ProcessorId, TrackId};
+use applause_model::ids::{ClipId, LaneId, ProcessorId, TrackId};
+use applause_model::track::Track;
 use applause_model::transport::{TransientCommand, TransportCommand};
 use applause_music::drums::DrumMap;
 use applause_session::{banks, samples::Place, Session};
@@ -1222,7 +1224,22 @@ impl Driver {
             R::CutSilence { clips, below } => {
                 let (cmds, left) = session.without_silence(&clips, below)?;
                 done.status = Some(format!("Cut out the silence: {} left", many(left, "clip")));
-                session.edit_all(cmds)
+                let had = |s: &Session| -> BTreeSet<ClipId> {
+                    let on = |t: &&Track| clips.iter().any(|(of, _)| *of == t.id);
+                    let tracks = s.document().tracks.iter().filter(on);
+                    tracks.flat_map(|t| t.audio_clips.iter().map(|c| c.id)).collect()
+                };
+                let before = had(session);
+                let events = session.edit_all(cmds);
+                // What is left is what the next thing is for: to be made alike, or tuned.
+                let made: Vec<_> = had(session).difference(&before).copied().collect();
+                for &(track, _) in &clips {
+                    let t = session.document().track(track).into_iter();
+                    for c in t.flat_map(|t| t.audio_clips.iter()).filter(|c| made.contains(&c.id)) {
+                        self.edit.selection.add_clip(track, c.id);
+                    }
+                }
+                events
             }
             R::Tighten { clips, grid } => {
                 use crate::ops::tighten;

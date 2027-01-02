@@ -588,6 +588,7 @@ impl<'a> Arrange<'a> {
         self.show_drawing(drawing.as_ref());
 
         self.paint_canvas(ui, canvas, &vis, &rows, &lines, live, placing, going);
+        self.paint_quiet(ui, canvas, &rows);
         let over = self.over(ui, canvas, &rows).filter(|_| !theirs);
         out.extend(self.stretch_marks(ui, canvas, &rows, &vis, over, placing, going));
         out.extend(self.lanes(ui, canvas, &rows, &vis));
@@ -3079,6 +3080,22 @@ impl<'a> Arrange<'a> {
                 r,
                 1 + t.takes.iter().filter(|o| o.comp == Some(comp)).count(),
             );
+        }
+    }
+
+    /// What is about to be cut out of clips, darkened: what stays light is what is left.
+    fn paint_quiet(&self, ui: &Ui, canvas: Rect, rows: &Rows) {
+        let p = ui.painter_at(canvas);
+        for b in rows.bands().iter().filter(|b| matches!(b.row, Row::Track(_))) {
+            let id = self.strip(b.row).id;
+            let (top, foot) = body_span(b.top, b.h);
+            let body = Rect::from_x_y_ranges(canvas.x_range(), canvas.min.y + top..=canvas.min.y + foot);
+            for (_, from, to) in self.lanes.quiet.iter().filter(|(t, ..)| *t == id) {
+                let r = self.clip_rect(canvas, body, *from, *to - *from);
+                if r.intersects(canvas) {
+                    p.rect_filled(r, 0.0, theme::void().gamma_multiply(0.75));
+                }
+            }
         }
     }
 

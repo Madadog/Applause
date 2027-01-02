@@ -57,7 +57,7 @@ mod hearing;
 mod key;
 pub mod lasting;
 pub mod stems;
-mod levels;
+pub mod levels;
 mod lights;
 mod loop_moves;
 mod looping;

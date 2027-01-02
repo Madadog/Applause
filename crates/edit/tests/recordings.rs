@@ -154,6 +154,15 @@ fn silence_is_cut_out_and_what_is_left_is_heard_as_it_was() {
     let clips = desk.clips();
     assert_eq!(clips.len(), 2);
     assert!(clips[0].start < BEAT && clips[0].start > BEAT * 9 / 10);
+    // Both are selected, for what is to be done with them next.
+    assert!(clips.iter().all(|c| desk.d.edit.selection.clips().contains(c.id)));
+    // And what was said beforehand is what was done.
+    desk.run("edit.undo", None).unwrap();
+    let (track, clip) = (desk.s.document().tracks.iter().last().unwrap().id, desk.clips()[0].id);
+    let heard = desk.s.loudness_of(track, clip).unwrap();
+    let quiet = desk.s.quiet_in(&heard, -45.0);
+    assert_eq!((desk.s.left_of(&heard, &quiet), quiet[0].1, quiet[1].1), (2, clips[0].start, clips[1].start));
+    desk.run("edit.redo", None).unwrap();
     let after = desk.heard(5);
     let far = |a: f32, b: f32| (a - b).abs();
     let worst = before
