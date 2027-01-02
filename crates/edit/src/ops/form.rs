@@ -545,6 +545,39 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_of_three_bars_of_seven_that_slows_down_does_so_every_time() {
+        use applause_model::tempo::TempoCommand;
+        let (mut d, mut ids) = band(&["Drums", "Bass"]);
+        d.apply(TempoCommand::SetTimeSignature { at: MusicalTime::ZERO, numer: 7, denom: 8 });
+        let bar = d.tempo.next_bar(MusicalTime::ZERO);
+        let slow = bar * 4;
+        d.apply(TempoCommand::SetSegment { at: slow, bpm: 90.0 });
+        d.apply(TempoCommand::SetSegment { at: bar * 5, bpm: 120.0 });
+        d.apply(TransportCommand::SetLoop { start: bar * 2, end: bar * 5 });
+        let plays = vec![Plays::Yes; 2];
+        let part = |bars| Part { name: "A".into(), bars, end: End::Fill, plays: plays.clone() };
+        let parts = [part(8), part(3)];
+        let (drums, before) = (d.tracks[0].id, d.clone());
+        let span = stretch(&d, None).unwrap();
+        assert_eq!(span, (bar * 2, bar * 5));
+        for c in build(&before, span, &parts, &[drums], &mut ids, |_| 0) {
+            d.apply(c);
+        }
+        let starts: Vec<_> = d.markers.iter().map(|m| m.at.0 / bar.0).collect();
+        assert_eq!(starts, [2, 10]);
+        // The third bar of each round is the slow one; the last round of the first
+        // part has only two bars.
+        for (i, slow) in [false, false, true, false, false, true, false, false, false, false, true]
+            .into_iter()
+            .enumerate()
+        {
+            let bpm = d.tempo.bpm_at_tick(bar * (2 + i as i64));
+            assert_eq!(bpm, if slow { 90.0 } else { 120.0 }, "bar {i}");
+        }
+        assert_eq!(d.tempo.time_sig_at_tick(bar * 12), (7, 8));
+    }
+
+    #[test]
     fn without_a_whole_kit_they_stop_in_place_of_a_fill() {
         let (mut d, mut ids) = band(&["Kick", "Bass"]);
         let plays = vec![Plays::Yes; 2];
