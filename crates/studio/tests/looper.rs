@@ -498,3 +498,37 @@ fn a_loop_is_named_in_its_menu_in_one_step() {
     rig.app().session.undo();
     assert_eq!(rig.loops(KEYS)[0].name, None);
 }
+
+#[test]
+fn a_foot_switch_can_be_taught_any_action_and_to_go_to_a_section() {
+    use applause_model::ids::MarkerId;
+    use applause_model::marker::MarkerCommand;
+    let mut rig = Rig::new();
+    for (id, name, at) in [(901, "Verse", 0), (902, "Chorus", 8)] {
+        let (id, at) = (MarkerId(id), MusicalTime::BEAT * at);
+        rig.app().session.edit(MarkerCommand::Add { id, at, name: name.into() });
+    }
+    let teach = |does| Intent::Looper(Ask::Teach(Some(does)));
+    let stay = Does::Action("section.stay".into());
+    rig.app().dispatch(vec![teach(stay)]);
+    rig.quiet(0.05);
+    assert!(rig.h.state().learn_prompt().unwrap().contains("Stay in This Section"));
+    rig.midi([0xB0, 64, 127]);
+    rig.quiet(0.05);
+    rig.app().dispatch(vec![teach(Does::Section(1))]);
+    rig.midi([0xB0, 65, 127]);
+    rig.quiet(0.05);
+    assert!(rig.h.state().status.contains("section 2, Chorus"), "{}", rig.h.state().status);
+
+    rig.act("transport.play-stop");
+    rig.quiet(0.1);
+    rig.midi([0xB0, 64, 0]);
+    rig.midi([0xB0, 64, 127]);
+    rig.quiet(0.05);
+    assert!(rig.h.state().session.going().is_some_and(|g| g.stays));
+    rig.midi([0xB0, 65, 0]);
+    rig.midi([0xB0, 65, 127]);
+    rig.quiet(0.05);
+    let to = rig.h.state().session.going().and_then(|g| g.to);
+    assert_eq!(to, Some(MusicalTime::BEAT * 8));
+}

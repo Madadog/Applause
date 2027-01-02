@@ -27,6 +27,7 @@ use applause_time::MusicalTime;
 use crate::clicks::Twice as _;
 use crate::hold::{self, COPY, FREE};
 use crate::intent::Intent;
+use crate::looper::Does;
 use crate::offer;
 use crate::theme;
 use crate::view::View;
@@ -46,6 +47,8 @@ pub struct SectionsLane<'a> {
     pub view: &'a View,
     pub snap: Snap,
     pub playhead: MusicalTime,
+    /// Where the song goes on from next, if it has been told.
+    pub told: Option<applause_session::Going>,
     /// What recordings are counted in.
     pub rate: u32,
 }
@@ -119,7 +122,38 @@ impl SectionsLane<'_> {
         if rect.x_range().contains(x) {
             p.line_segment([pos2(x, rect.min.y), pos2(x, rect.max.y)], Stroke::new(1.5, theme::playhead()));
         }
+        if let Some(told) = self.told {
+            self.show_told(&p, rect, &all, told);
+        }
         out
+    }
+
+    /// What the song goes on with: a frame round that section, and beside the playhead,
+    /// where whoever plays is looking, what it is and how long until then.
+    fn show_told(&self, p: &egui::Painter, rect: Rect, all: &[Section], told: applause_session::Going) {
+        let x_of = |t: MusicalTime| rect.min.x + self.view.x_of(t);
+        let to = told.to.and_then(|to| all.iter().find(|s| s.start == to));
+        if let Some(s) = to {
+            let block = Rect::from_x_y_ranges(x_of(s.start)..=x_of(s.end), rect.y_range());
+            let line = Stroke::new(2.0, theme::playhead());
+            p.rect_stroke(block.shrink2(vec2(0.5, 1.0)), 2.0, line, StrokeKind::Inside);
+        }
+        let left = (told.at - self.playhead).at_least_zero();
+        let bars = (left.0 as f64 / self.doc.tempo.ticks_per_bar(self.playhead).0 as f64 - 0.02).ceil().max(1.0);
+        let when = format!("in {}", applause_edit::many(bars as usize, "bar"));
+        let words = match to {
+            Some(_) if told.stays => "stays here".to_string(),
+            Some(s) => format!("{} {when}", said(s)),
+            None => format!("stops {when}"),
+        };
+        let ink = crate::faces::ink(theme::playhead());
+        let g = p.layout_no_wrap(words, FontId::proportional(10.5), ink);
+        let size = vec2(g.size().x + 8.0, rect.height() - 2.0);
+        let x = x_of(self.playhead).clamp(rect.min.x, rect.max.x);
+        let left = if x + size.x > rect.max.x { x - size.x } else { x };
+        let chip = Rect::from_min_size(pos2(left, rect.min.y + 1.0), size);
+        p.rect_filled(chip, 2.0, theme::playhead());
+        p.galley(pos2(left + 4.0, chip.center().y - g.size().y * 0.5), g, ink);
     }
 
     /// The lane where there is no section: a click goes there, and two put a
@@ -388,6 +422,7 @@ impl SectionsLane<'_> {
             }
         }
         let mut begin = None;
+        let mut also = Vec::new();
         resp.context_menu(|ui| {
             let mut row = |ui: &mut Ui, label: &str, id: &'static str| {
                 if offer::row(ui, label, id) {
@@ -409,6 +444,20 @@ impl SectionsLane<'_> {
                 row(ui, "Duplicate Section", "section.duplicate");
                 row(ui, "Make a Song of a Loop…", "section.make-song");
                 row(ui, "Another Key…", "section.change-key");
+                ui.menu_button("While the Song Plays", |ui| {
+                    row(ui, "Go On to This Section", "section.go-here");
+                    row(ui, "Stay in the Section That Plays", "section.stay");
+                    row(ui, "Stop After the Section That Plays", "section.stop-after");
+                    if offer::tick(ui, "Leave a Section at the Next Bar", "section.leave-at-bar") {
+                        also.push(Intent::act("section.leave-at-bar"));
+                    }
+                    if ui.button("Teach a Pad to Go Here…").on_hover_text(crate::looper::TEACH).clicked() {
+                        let all = sections::sections(self.doc);
+                        let which = all.iter().position(|s| s.marker == Some(marker));
+                        also.extend(which.map(|i| crate::looper::teach(Does::Section(i))));
+                        ui.close();
+                    }
+                });
                 row(ui, "Move Section Earlier", "section.move-earlier");
                 row(ui, "Move Section Later", "section.move-later");
                 row(ui, "Delete Section and Its Time", "section.delete");
@@ -423,6 +472,7 @@ impl SectionsLane<'_> {
             }
         });
         out.extend(begin.into_iter().flatten());
+        out.extend(also);
     }
 }
 

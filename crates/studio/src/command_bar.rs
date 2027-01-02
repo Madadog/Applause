@@ -1378,6 +1378,7 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&[
                 "audio.settings",
                 "audio.preferences",
+                "audio.shortcuts",
                 "audio.plugins",
                 "plugin.rescan",
                 "plugin.run-all-apart",

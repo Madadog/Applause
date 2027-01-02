@@ -246,6 +246,21 @@ typing a number into a prompt is [Menu] even though the result is drawn.
     nearest bar line (Alt: just there). On what comes before the first section, it asks for
     a name for that. A marker after the end of the song is a small flag.
   - A tempo on its way to the next goes on to whatever then follows it.
+  - **While the song plays** — **[GUI]** *While the Song Plays* in a section's menu, also in
+    Transport ▸ Sections and Markers, for whoever plays along with a finished song:
+    - *Go On to the Next Section* and *…the Section Before* (`section.go-next`,
+      `section.go-previous`; Page Down and Page Up, which is what a pedal that turns pages
+      presses), *…the Selected Section* and *…Section Number…* wait until the section that
+      plays has ended and go on with that one on the sample. Pressed twice it is the one
+      after the next. In a song that is stopped they only go there.
+    - *Stay in This Section* (`section.stay`) goes round it until it is told to go on.
+    - *Stop After This Section* (`section.stop-after`), with the playhead left where the next
+      one begins: for a stop between the songs of a set.
+    - *Leave a Section at the Next Bar* (`section.leave-at-bar`, kept with the song) for
+      sooner than its end.
+    - Beside the playhead in the lane it says what comes and in how many bars, and that
+      section has a frame. Moving or stopping the song by hand ends it. A loop the song is in
+      is left at its end.
   - **Make a Song of a Loop…** (`section.make-song`, in the same menu) — from some good
     bars to a whole song. The bars are the time selected, else the loop, else everything
     there is, out to whole bars. A window has the parts along the top and the tracks down
@@ -2201,6 +2216,11 @@ Track* make another.
   back a layer, Delete clear, arrows to move. *Teach a Pad…* on a slot or a
   scene, or a line of *Set Up*, gives it a note, a controller or a foot switch;
   that key then plays nothing else. Kept in the settings, for every project.
+  Any other action can be taught one as well: in the column beside its shortcut in
+  Settings ▸ *Shortcuts, Pads and Foot Switches…* (`audio.shortcuts`), which is that part of
+  the preferences by itself, and Play, Record and Return to Start by right-clicking them. A
+  section of the song has *Teach a Pad to Go Here…*: that pad is for the section so far along
+  in any song.
 - A note of no length in a loop — a tap recorded into a track, put in a slot —
   is played as the shortest note there is (a 1024th of a beat) every lap.
 - What is seen — **[GUI]** the waveform or notes of each loop with its layers in

@@ -58,6 +58,18 @@ pub const MAX_INPUTS: usize = 64;
 /// Control Change numbers, which is the whole of MIDI's.
 pub const CONTROLLERS: usize = 128;
 
+/// What the song does when it gets to a sample: see [`Control::Ahead`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ahead {
+    /// Which one it is, from 1, to be told by once it is done.
+    pub number: u64,
+    pub at: u64,
+    /// Where it goes on from, or nothing if it stops.
+    pub to: Option<u64>,
+    /// Whether it does so each time it gets there, and not only once.
+    pub stays: bool,
+}
+
 /// What a session sends a running engine.
 ///
 /// Deliberately small. See this module's docs for what does *not* belong here
@@ -77,6 +89,10 @@ pub enum Control {
     /// have arrived yet: a program after it that has another tempo there moves
     /// the transport, and one before it does not.
     LocateIn { to: u64, generation: u64 },
+    /// Go on from somewhere else, or stop, when the song gets to a place.
+    /// Another takes the place of this one, and so does none. Anything that
+    /// moves or stops the transport ends it.
+    Ahead(Option<Ahead>),
     /// Release every sounding voice, right now. The escape hatch for a hung
     /// note — which is otherwise unreachable, because the note-off that would
     /// have ended it is an event on a timeline nothing is consuming.
@@ -347,6 +363,8 @@ pub struct Shared {
 
     swaps: AtomicU64,
     generation: AtomicU64,
+    /// See [`Shared::went`].
+    went: AtomicU64,
     deferred: AtomicU64,
     faults: AtomicU64,
     capture_dropped: AtomicU64,
@@ -442,6 +460,7 @@ impl Shared {
             recording: AtomicBool::new(false),
             swaps: AtomicU64::new(0),
             generation: AtomicU64::new(0),
+            went: AtomicU64::new(0),
             deferred: AtomicU64::new(0),
             faults: AtomicU64::new(0),
             capture_dropped: AtomicU64::new(0),
@@ -814,6 +833,15 @@ impl Shared {
     /// was holding the engine.
     pub fn note_freewheel(&self) {
         self.freewheels.fetch_add(1, Relaxed);
+    }
+
+    /// The number of the last [`Ahead`] the song got to.
+    pub fn went(&self) -> u64 {
+        self.went.load(Acquire)
+    }
+
+    pub(crate) fn set_went(&self, number: u64) {
+        self.went.store(number, Release);
     }
 
     /// Publish transport position. Called by the engine, per block.

@@ -114,6 +114,7 @@ verbs! {
     // manager are windows about this machine.
     "audio.settings"      => "Audio Device…",
     "audio.preferences"   => "Preferences…",
+    "audio.shortcuts"     => "Shortcuts, Pads and Foot Switches…",
     "audio.plugins"       => "Plugin Manager…",
     // A list with dates and a search is a window, so it is this frontend's;
     // what comes out of it is an ordinary `project.open`.

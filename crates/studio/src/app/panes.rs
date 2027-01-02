@@ -466,6 +466,7 @@ impl App {
                     doc: self.session.document(),
                     sel: &self.driver.edit.selection,
                     transient: self.session.transient(),
+                    going: self.session.going(),
                     silenced: self.session.document().silenced_by_solo(),
                     snap: self.driver.edit.snap,
                     notes: self.driver.edit.notes,

@@ -221,6 +221,8 @@ pub struct Ctx<'a> {
     /// The saved settings: metronome, count-in, monitor, the grid. Read-only
     /// here; changing one is a [`Request::Prefs`].
     pub prefs: SessionPrefs,
+    /// Where the song goes on from next, if it has been told.
+    pub going: Option<applause_session::Going>,
     /// The value a prompt captured, if this action asked for one.
     pub value: Option<Value>,
     /// Ids for the things an action creates. `&mut` because minting is the one
@@ -251,6 +253,7 @@ impl<'a> Ctx<'a> {
             doc,
             transient: Transient::default(),
             prefs: SessionPrefs::default(),
+            going: None,
             value: None,
             ids,
             sample_rate: 48_000,
@@ -374,6 +377,10 @@ pub enum Request {
     Stop,
     TogglePlay,
     Locate(MusicalTime),
+    /// What the song does next, while it plays: see [`Session::go_on`].
+    ///
+    /// [`Session::go_on`]: applause_session::Session::go_on
+    GoOn(Option<applause_session::Going>),
     Record(bool),
     Panic,
 

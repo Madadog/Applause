@@ -41,6 +41,7 @@
 pub(crate) mod apart;
 pub(crate) mod afterwards;
 pub(crate) mod lost;
+mod ahead;
 mod aside;
 pub mod cores;
 mod cut_out;
@@ -71,6 +72,7 @@ mod sampling;
 mod song_preview;
 mod writing;
 
+pub use ahead::Going;
 pub use exporting::{Export, Exported, HowLoud, Measured, OneSound, Progress, CEILING};
 pub use growing::{Growing, Part};
 pub use hearing::{Listen, Overheard};
@@ -250,6 +252,7 @@ pub struct Session {
     takes_dir: PathBuf,
     /// Has what is on the disk at hand before it is played.
     reader: crate::on_disk::Reader,
+    onward: ahead::Onward,
     /// Where what is taken out of a SoundFont is unpacked, once this session is
     /// told ([`Session::adopt_machine`], [`Session::set_unpacked_dir`]).
     unpacked_dir: Option<PathBuf>,
@@ -439,6 +442,7 @@ impl Session {
             stamp,
             takes_dir: own_takes.clone(),
             reader: Default::default(),
+            onward: Default::default(),
             unpacked_dir: None,
             _own_takes: Arc::new(OwnFolder(own_takes)),
             auditioning: None,
@@ -1128,6 +1132,9 @@ impl Session {
             match ev {
                 // A pass that records starts with the count, if one is set.
                 TransientEvent::Rolling { playing, .. } => {
+                    if !*playing {
+                        self.forget_going();
+                    }
                     if *playing {
                         self.loops_join_song();
                         self.start_filing();
@@ -1139,6 +1146,7 @@ impl Session {
                     self.handle.control(control)
                 }
                 TransientEvent::Located { playhead } => {
+                    self.forget_going();
                     // The place is told by the newest tempo, so that has to be
                     // on its way.
                     self.catch_up();
@@ -2569,6 +2577,8 @@ impl Session {
         if !(self.transient.recording && self.transient.playing) && self.sources.tend_long(&self.takes_dir) {
             self.publish();
         }
+        self.tend_going();
+        self.reader.goes_to(self.goes_to());
         self.reader.follow(self.engine_playhead());
         self.tend_preview();
         self.tend_song_preview();
@@ -3416,6 +3426,9 @@ impl Session {
                 self.running = next;
                 self.running_forks = forks;
                 self.behind = false;
+                if self.onward_waits() {
+                    self.tell_going();
+                }
             }
             Err(_refused) => {
                 // The ring is full: the engine hasn't drained a block yet. The

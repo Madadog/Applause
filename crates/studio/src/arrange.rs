@@ -199,6 +199,8 @@ pub struct Arrange<'a> {
     pub recent: &'a [crate::settings::RecentProject],
     pub sel: &'a Selection,
     pub transient: &'a Transient,
+    /// Where the song goes on from next, if it has been told.
+    pub going: Option<applause_session::Going>,
     /// The tracks another one's solo is silencing.
     pub silenced: Vec<TrackId>,
     /// The timeline's grid. Alt lets go of it, whatever is dragged here, for as
@@ -700,6 +702,7 @@ impl<'a> Arrange<'a> {
                     view: self.view,
                     snap: self.snap,
                     playhead: self.transient.playhead,
+                    told: self.going,
                     rate: self.counted(),
                 }
                 .show(ui, parts, canvas, self.ids),

@@ -641,6 +641,8 @@ pub struct Engine {
     /// the listen bus, the loudness meter, input capture — are off, because
     /// none of them describe the mix.
     offline: bool,
+    /// What the song does when it gets to a place.
+    ahead: Option<crate::live::Ahead>,
     stats: Stats,
 
     /// What a client says should be sounding under its pointer, and what this
@@ -801,6 +803,7 @@ impl Engine {
             before: None,
             playing: false,
             offline: false,
+            ahead: None,
             stats: Stats::default(),
             pending_params: Vec::with_capacity(PENDING_PARAMS),
             audition: None,
@@ -921,11 +924,18 @@ impl Engine {
                 Control::Play(playing) => self.set_playing(playing),
                 Control::CountIn(count) if self.waits_for_loops() => self.held = Some(count),
                 Control::CountIn(count) => self.count_in(count),
+                Control::Ahead(ahead) => {
+                    // One sent again when it was done already is done.
+                    let done = self.shared.went();
+                    self.ahead = ahead.filter(|a| a.stays || a.number != done);
+                }
                 Control::Locate(to) => {
+                    self.ahead = None;
                     self.arrivals.forget();
                     self.seek(to)
                 }
                 Control::LocateIn { to, generation } => {
+                    self.ahead = None;
                     self.arrivals.forget();
                     self.placed_in = generation;
                     self.seek(to);
@@ -1076,6 +1086,7 @@ impl Engine {
         self.counting = None;
         self.looper.let_go();
         if self.playing && !playing {
+            self.ahead = None;
             self.close_all_takes();
             // Otherwise a note sounding when you press stop sounds forever: its
             // off is an event on the timeline the transport has stopped
@@ -1901,6 +1912,12 @@ impl Engine {
     /// end, or on the sample a count-in hands over to the transport.
     fn cap_chunk(&self, want: usize) -> usize {
         let n = self.cap_to_loop(want);
+        let n = match self.ahead {
+            Some(a) if self.playing && !self.offline && self.playhead < a.at => {
+                n.min((a.at - self.playhead) as usize)
+            }
+            _ => n,
+        };
         let n = self.cap_to_control(n);
         let n = match self.held_for() {
             Some(left) => n.min(left.max(1) as usize),
@@ -1954,6 +1971,29 @@ impl Engine {
         if c.elapsed >= c.count.len() {
             self.set_playing(true);
         }
+    }
+
+    /// Go on from where it was asked to, if the song just got to where it was
+    /// to do that. One that was asked for a moment too late is made up for: it
+    /// goes on from as far along as it would be by now.
+    fn go_ahead(&mut self) -> bool {
+        let here = self.playhead;
+        let Some(a) = self.ahead.filter(|a| self.playing && !self.offline && here >= a.at) else {
+            return false;
+        };
+        if !a.stays {
+            self.ahead = None;
+        }
+        match a.to.map(|to| to + (here - a.at)) {
+            Some(to) if to != here => {
+                self.jump(to, true);
+                self.flush_delays();
+            }
+            Some(_) => {}
+            None => self.set_playing(false),
+        }
+        self.shared.set_went(a.number);
+        true
     }
 
     /// Jump back to the loop start, if the block just landed on the end.
@@ -2228,7 +2268,9 @@ impl Engine {
         // *on* the loop end — a position the transport was never really at, and
         // one a follow-the-playhead view would draw for a frame as a stutter at
         // the far edge of the loop.
-        self.wrap_if_at_loop_end();
+        if !self.go_ahead() {
+            self.wrap_if_at_loop_end();
+        }
         // Input is per block and never replayed: a block the host gave no input
         // for records silence rather than the previous block again. This may
         // have been only the part of it up to where a loop came round.

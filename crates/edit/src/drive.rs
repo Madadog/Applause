@@ -343,6 +343,7 @@ impl Driver {
             let mut ctx = Ctx::new(&self.edit, &doc, &mut ids);
             ctx.transient = transient;
             ctx.prefs = prefs;
+            ctx.going = session.going();
             ctx.sample_rate = rate;
             ctx.entropy = self.entropy;
             ctx.from = self.copied_elsewhere(session);
@@ -896,6 +897,10 @@ impl Driver {
                 }
             }
             R::Locate(at) => transport(session, TransientCommand::Locate { at }),
+            R::GoOn(going) => {
+                session.go_on(going);
+                Vec::new()
+            }
             R::Record(recording) => {
                 transport(session, TransientCommand::SetRecording { recording })
             }

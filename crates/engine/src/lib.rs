@@ -147,7 +147,7 @@ pub use level::Level;
 pub use noted::read_noted;
 pub use lights::{Lights, KEYS, MAX_LIT};
 pub use live::{
-    Audition, With, Own, Tunes, Control, CountIn, Health, Meter, Reading, Shared, Trigger, CONTROLLERS, MAX_INPUTS,
+    Ahead, Audition, With, Own, Tunes, Control, CountIn, Health, Meter, Reading, Shared, Trigger, CONTROLLERS, MAX_INPUTS,
     MAX_METERS,
 };
 pub use probe::{Heard, ProbeBlock, ProbePoint, ProbeReader, Probed, MAX_PROBES};

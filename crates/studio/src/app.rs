@@ -1245,7 +1245,7 @@ impl App {
     /// ever arrive.
     pub fn learn_prompt(&self) -> Option<String> {
         if let Some(does) = &self.looper.teaching {
-            let what = crate::looper::called(does, self.session.document());
+            let what = crate::looper::called(does, self.session.document(), &self.driver.registry);
             return Some(match self.session.has_midi_input() {
                 true => format!("Press a key, a pad or a foot switch for {what} — Esc to cancel"),
                 false => format!(
@@ -4228,6 +4228,7 @@ impl App {
             doc: self.session.document(),
             transient: *self.session.transient(),
             prefs: self.session.prefs().clone(),
+            going: self.session.going(),
             value: None,
             ids: &mut ids,
             sample_rate: (self.session.document()).rate(self.session.config().sample_rate as u32),
@@ -4642,6 +4643,7 @@ impl App {
         if let Some(which) = asked.choose_folder {
             self.choose_folder(which);
         }
+        intents.extend(asked.teach.map(|t| Intent::Looper(crate::looper::Ask::Teach(t))));
         match asked.apart {
             Some(crate::apart::Choice::Every(_)) => {
                 intents.push(Intent::act("plugin.run-all-apart"));
@@ -4896,7 +4898,15 @@ impl App {
                 self.mixer |= self.mixer_detached;
             }
             "view.detach-piano" => self.roll_detached = !self.roll_detached,
-            "audio.preferences" => self.prefs_ui.open = !self.prefs_ui.open,
+            "audio.preferences" => {
+                self.prefs_ui.open = !self.prefs_ui.open || self.prefs_ui.only_shortcuts;
+                self.prefs_ui.only_shortcuts = false;
+            }
+            "audio.shortcuts" => {
+                self.prefs_ui.open = true;
+                self.prefs_ui.only_shortcuts = true;
+                self.prefs_ui.fresh = true;
+            }
             "project.recent" => self.recent.toggle(),
             "project.chord-sheet" => self.chart.open = !self.chart.open,
             "section.make-song" => {
@@ -7339,6 +7349,7 @@ impl App {
                 registry: &self.driver.registry,
                 apart: self.session.apart(),
                 keymap: &self.keymap,
+                teaching: self.looper.teaching.as_ref(),
             },
         );
         self.prefs_ui = prefs_ui;

@@ -97,6 +97,7 @@ fn arrange_over(
                 doc,
                 sel: &sel,
                 transient: &transient,
+                going: None,
                 silenced: Vec::new(),
                 snap: Snap::default(),
                 notes: Snap::default(),

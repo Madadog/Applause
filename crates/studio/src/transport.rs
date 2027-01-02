@@ -378,7 +378,11 @@ impl Bar<'_> {
                     at: MusicalTime::ZERO,
                 }));
             }
-            rewind.context_menu(|ui| on_stop(ui, self.prefs, &mut out));
+            rewind.context_menu(|ui| {
+                on_stop(ui, self.prefs, &mut out);
+                ui.separator();
+                out.extend(crate::looper::teach_row(ui, "Teach a Pad…", "transport.rewind"));
+            });
             let playing = self.transient.playing;
             let play = ui.button(if playing { "⏸" } else { "▶" });
             let tip = keyed(ui, "Play or stop", "transport.play-stop");
@@ -388,6 +392,8 @@ impl Bar<'_> {
                 if crate::offer::tick(ui, "Follow the Playhead", "view.toggle-follow") {
                     out.push(Intent::act("view.toggle-follow"));
                 }
+                ui.separator();
+                out.extend(crate::looper::teach_row(ui, "Teach a Pad…", "transport.play-stop"));
             });
             if play.on_hover_text(tip + "\nRight-click: what stop does").clicked() {
                 out.push(Intent::act("transport.play-stop"));
@@ -431,6 +437,8 @@ impl Bar<'_> {
                         out.push(Intent::act(verb));
                     }
                 }
+                ui.separator();
+                out.extend(crate::looper::teach_row(ui, "Teach a Pad…", "transport.record"));
             });
             let tip = keyed(ui, tip, "transport.record") + "\nRight-click: how";
             if rec.on_hover_text(tip).clicked() {

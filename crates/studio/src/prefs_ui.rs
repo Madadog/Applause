@@ -16,6 +16,7 @@ use applause_model::clip::Care;
 use applause_model::plugin::{BuiltinId, PluginRef};
 use applause_model::prefs::{OnStop, Passes, PrefsCommand, SessionPrefs};
 
+use crate::looper::Does;
 use crate::settings::{Folder, Settings, SCALE_RANGE};
 use crate::theme::{self, Theme};
 
@@ -23,6 +24,10 @@ use crate::theme::{self, Theme};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Prefs {
     pub open: bool,
+    /// It was opened for the shortcuts, which are at its end otherwise.
+    pub only_shortcuts: bool,
+    /// It was opened just now, so that what is typed is looked for.
+    pub fresh: bool,
     /// Filter for the shortcut list.
     filter: String,
     /// The action whose next keystroke will become its binding. A mode rather
@@ -52,6 +57,9 @@ pub struct Asked {
     /// Which plugins run in processes of their own. Kept by the session, in a
     /// file beside the settings.
     pub apart: Option<crate::apart::Choice>,
+    /// What the next thing pressed on a controller is to do, or that none is
+    /// waited for.
+    pub teach: Option<Option<Does>>,
 }
 
 /// Everything the window reads.
@@ -72,6 +80,8 @@ pub struct Live<'a> {
     pub apart: &'a applause_session::apart::Apart,
     /// The map actually in force — defaults plus the user's rows.
     pub keymap: &'a Keymap,
+    /// What is waiting for something to be pressed.
+    pub teaching: Option<&'a Does>,
 }
 
 /// What is chosen under the name of resampling.
@@ -102,7 +112,11 @@ impl Prefs {
         // window, so what the key means is decided before the row sees it.
         let was_capturing = self.is_capturing();
         let screen = ui.ctx().content_rect();
-        egui::Window::new("Preferences")
+        let title = match self.only_shortcuts {
+            true => "Shortcuts, Pads and Foot Switches",
+            false => "Preferences",
+        };
+        egui::Window::new(title)
             .open(&mut open)
             .resizable(true)
             .default_width(460.0)
@@ -118,94 +132,95 @@ impl Prefs {
                 let mut settings = live.settings.clone();
                 let before = settings.clone();
 
-                section(
-                    ui,
-                    "This machine",
-                    live.kept_in.unwrap_or("for this run only"),
-                );
-                self.scale(ui, &mut settings);
-                theme_picker(ui, &mut settings);
-                instrument(ui, &mut settings);
-                ui.checkbox(
-                    &mut settings.colour_new_tracks,
-                    "New tracks get a random colour",
-                )
-                .on_hover_text(
-                    "One the song has fewest of. A copy of a track keeps the \
-                     colour of the one it was copied from, either way",
-                );
-                ui.checkbox(
-                    &mut settings.plugin_columns,
-                    "Plugin editors show their parameters in columns",
-                )
-                .on_hover_text(
-                    "Side by side, scrolling sideways past four columns; \
-                     off, one long list",
-                );
-                ui.checkbox(
-                    &mut settings.keep_windows_above,
-                    "Keep plugin and popped-out windows above the main window",
-                )
-                .on_hover_text(
-                    "While Applause is the app you are using. Switching to another \
-                     app lets them go behind it as usual. Popped-out windows can only \
-                     be kept above on X11 (APPLAUSE_FORCE_X11=1); plugin windows can \
-                     be kept above on Wayland too",
-                );
-                ui.checkbox(
-                    &mut settings.window_keys,
-                    "A keyboard under each instrument",
-                )
-                .on_hover_text(
-                    "It lights with what the instrument is played, and plays it \
-                     when pressed: harder nearer the front of a key. A track of \
-                     drums has pads",
-                );
-                ui.checkbox(
-                    &mut settings.plugin_strip,
-                    "A strip over each plugin's own window",
-                )
-                .on_hover_text(
-                    "Its level, bypass and presets, and the keyboard of an \
-                     instrument. Not on a plugin that opens a window of its own",
-                );
-                ui.checkbox(&mut settings.open_in_tabs, "Open projects in a new tab")
-                    .on_hover_text(
-                        "New, Open and Open Recent keep the project you are working on, \
-                     in a tab beside the new one. Off, they replace it, asking first \
-                     if it has unsaved changes. An empty project you have not touched \
-                     is replaced either way",
+                if !self.only_shortcuts {
+                    section(
+                        ui,
+                        "This machine",
+                        live.kept_in.unwrap_or("for this run only"),
                     );
-                ui.checkbox(
-                    &mut settings.song_previews,
-                    "Save a few seconds of audio with each project",
-                )
-                .on_hover_text(
-                    "What the sidebar plays when you click a project: five seconds from \
-                     where it first makes a sound, made in the background after a save. \
-                     It adds about a megabyte to the file",
-                );
-                roll_fit(ui, &mut settings.roll_fit);
+                    self.scale(ui, &mut settings);
+                    theme_picker(ui, &mut settings);
+                    instrument(ui, &mut settings);
+                    ui.checkbox(
+                        &mut settings.colour_new_tracks,
+                        "New tracks get a random colour",
+                    )
+                    .on_hover_text(
+                        "One the song has fewest of. A copy of a track keeps the \
+                         colour of the one it was copied from, either way",
+                    );
+                    ui.checkbox(
+                        &mut settings.plugin_columns,
+                        "Plugin editors show their parameters in columns",
+                    )
+                    .on_hover_text(
+                        "Side by side, scrolling sideways past four columns; \
+                         off, one long list",
+                    );
+                    ui.checkbox(
+                        &mut settings.keep_windows_above,
+                        "Keep plugin and popped-out windows above the main window",
+                    )
+                    .on_hover_text(
+                        "While Applause is the app you are using. Switching to another \
+                         app lets them go behind it as usual. Popped-out windows can only \
+                         be kept above on X11 (APPLAUSE_FORCE_X11=1); plugin windows can \
+                         be kept above on Wayland too",
+                    );
+                    ui.checkbox(
+                        &mut settings.window_keys,
+                        "A keyboard under each instrument",
+                    )
+                    .on_hover_text(
+                        "It lights with what the instrument is played, and plays it \
+                         when pressed: harder nearer the front of a key. A track of \
+                         drums has pads",
+                    );
+                    ui.checkbox(
+                        &mut settings.plugin_strip,
+                        "A strip over each plugin's own window",
+                    )
+                    .on_hover_text(
+                        "Its level, bypass and presets, and the keyboard of an \
+                         instrument. Not on a plugin that opens a window of its own",
+                    );
+                    ui.checkbox(&mut settings.open_in_tabs, "Open projects in a new tab")
+                        .on_hover_text(
+                            "New, Open and Open Recent keep the project you are working on, \
+                         in a tab beside the new one. Off, they replace it, asking first \
+                         if it has unsaved changes. An empty project you have not touched \
+                         is replaced either way",
+                        );
+                    ui.checkbox(
+                        &mut settings.song_previews,
+                        "Save a few seconds of audio with each project",
+                    )
+                    .on_hover_text(
+                        "What the sidebar plays when you click a project: five seconds from \
+                         where it first makes a sound, made in the background after a save. \
+                         It adds about a megabyte to the file",
+                    );
+                    roll_fit(ui, &mut settings.roll_fit);
 
-                ui.add_space(8.0);
-                section(ui, "Plugins", "this machine");
-                asked.apart = crate::apart::preference(ui, live.apart);
+                    ui.add_space(8.0);
+                    section(ui, "Plugins", "this machine");
+                    asked.apart = crate::apart::preference(ui, live.apart);
 
-                ui.add_space(8.0);
-                section(ui, "Folders", "where a file browser starts");
-                folders(ui, &mut settings, &mut asked);
+                    ui.add_space(8.0);
+                    section(ui, "Folders", "where a file browser starts");
+                    folders(ui, &mut settings, &mut asked);
 
-                ui.add_space(8.0);
-                section(ui, "This project", "saved into the .applause package");
-                self.project(ui, &live, &mut asked);
-
-                ui.add_space(8.0);
+                    ui.add_space(8.0);
+                    section(ui, "This project", "saved into the .applause package");
+                    self.project(ui, &live, &mut asked);
+                    ui.add_space(8.0);
+                }
                 section(
                     ui,
-                    "Shortcuts",
-                    "click a row, then press the chord you want",
+                    "Shortcuts, pads and foot switches",
+                    "click a row, then press the key or the pad you want",
                 );
-                self.shortcuts(ui, &live, &mut settings);
+                asked.teach = self.shortcuts(ui, &live, &mut settings);
 
                 if settings != before {
                     asked.settings = Some(settings);
@@ -355,14 +370,21 @@ impl Prefs {
     /// `Keymap` resolves: among equals the last row wins, so the user's file
     /// overrides the defaults without having to restate or delete them, and a
     /// row naming a verb this build does not have survives the round trip.
-    fn shortcuts(&mut self, ui: &mut Ui, live: &Live<'_>, settings: &mut Settings) {
+    ///
+    /// Beside its key is the pad or foot switch each has been taught to.
+    fn shortcuts(&mut self, ui: &mut Ui, live: &Live<'_>, settings: &mut Settings) -> Option<Option<Does>> {
+        let mut teach = None;
+        let mut forget = None;
         ui.horizontal(|ui| {
             ui.label("filter");
-            ui.add(
+            let field = ui.add(
                 egui::TextEdit::singleline(&mut self.filter)
                     .hint_text("name or id")
                     .desired_width(200.0),
             );
+            if std::mem::take(&mut self.fresh) {
+                field.request_focus();
+            }
             if !self.filter.is_empty() && ui.small_button("×").clicked() {
                 self.filter.clear();
             }
@@ -405,12 +427,16 @@ impl Prefs {
 
         let needle = self.filter.to_lowercase();
         egui::ScrollArea::vertical()
-            .max_height(260.0)
+            .max_height(if self.only_shortcuts { 420.0 } else { 260.0 })
             .show(ui, |ui| {
                 egui::Grid::new("shortcuts")
-                    .num_columns(2)
+                    .num_columns(3)
                     .striped(true)
                     .show(ui, |ui| {
+                        for title in ["", "Key", "Pad or foot switch"] {
+                            ui.label(egui::RichText::new(title).color(crate::theme::text_dim()));
+                        }
+                        ui.end_row();
                         for a in live.registry.all() {
                             if !needle.is_empty()
                                 && !a.title.to_lowercase().contains(&needle)
@@ -439,17 +465,42 @@ impl Prefs {
                                     false => Some(a.id.to_string()),
                                 };
                             }
+                            pad(ui, a.id, live, settings, &mut teach, &mut forget);
                             ui.end_row();
                         }
                     });
             });
 
+        if let Some(does) = forget {
+            settings.loop_pads.retain(|p| p.does != does);
+        }
         if !settings.bindings.bindings.is_empty() && ui.button("Reset all shortcuts").clicked() {
             settings.bindings = Keymap::default();
             self.capturing = None;
             self.took = None;
         }
+        teach
     }
+}
+
+/// What has been taught to do an action, to press for another.
+fn pad(ui: &mut Ui, id: &str, live: &Live<'_>, settings: &Settings, teach: &mut Option<Option<Does>>, forget: &mut Option<Does>) {
+    let is = |d: &Does| matches!(d, Does::Action(of) if of == id);
+    let waits = live.teaching.is_some_and(is);
+    let has = settings.loop_pads.iter().find(|p| is(&p.does)).map(|p| p.press.to_string());
+    let label = match (waits, &has) {
+        (true, _) => "press it…".to_string(),
+        (_, Some(press)) => press.clone(),
+        _ => "—".into(),
+    };
+    ui.horizontal(|ui| {
+        if ui.selectable_label(waits, label).on_hover_text(crate::looper::TEACH).clicked() {
+            *teach = Some((!waits).then(|| Does::Action(id.to_string())));
+        }
+        if has.is_some() && ui.small_button("×").on_hover_text("Have it do nothing").clicked() {
+            *forget = Some(Does::Action(id.to_string()));
+        }
+    });
 }
 
 /// The chord pressed this frame, through the app's one translation from egui

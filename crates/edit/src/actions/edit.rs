@@ -575,6 +575,7 @@ fn paste(c: &mut Ctx) -> Outcome {
     let mut there = Ctx {
         doc: &doc,
         transient: c.transient.clone(),
+        going: c.going,
         prefs: c.prefs.clone(),
         value: c.value.clone(),
         ids: &mut *c.ids,

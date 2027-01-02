@@ -582,6 +582,9 @@ impl Keymap {
             KeyChord::with(Mods::CTRL, Left),
             "marker.go-to-previous",
         );
+        // What the pedals that turn pages press.
+        g(&mut m, KeyChord::named(PageDown), "section.go-next");
+        g(&mut m, KeyChord::named(PageUp), "section.go-previous");
 
         // Clips.
         g(&mut m, KeyChord::ch('b'), "clip.split-at-playhead");

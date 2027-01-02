@@ -106,6 +106,7 @@ pub(crate) struct Reader {
     plays: Vec<Heard>,
     rate: f64,
     again: Option<u64>,
+    goes_to: Option<u64>,
     /// Where the song was when there was a look last.
     looked: Option<u64>,
     thread: Option<std::sync::mpsc::Sender<Vec<Errand>>>,
@@ -127,6 +128,14 @@ impl Reader {
                 let (from, to) = (clip.reads(span.rel), clip.reads(span.rel + span.len));
                 self.plays.push(Heard { at: span.at, len: span.len, source: Arc::clone(&clip.source), from, to });
             }
+        }
+    }
+
+    /// It is known to go on from there next.
+    pub fn goes_to(&mut self, to: Option<u64>) {
+        if to != self.goes_to {
+            self.goes_to = to;
+            self.looked = None;
         }
     }
 
@@ -154,7 +163,7 @@ impl Reader {
 
     fn errands(&self, at: u64) -> Vec<Errand> {
         let long = |seconds: f64| (seconds * self.rate) as u64;
-        let again = self.again.map(|from| (from, from + long(AGAIN)));
+        let again = self.again.into_iter().chain(self.goes_to).map(|from| (from, from + long(AGAIN)));
         let mut errands = Vec::new();
         for (from, to) in std::iter::once((at, at + long(AHEAD))).chain(again) {
             for p in self.plays.iter().filter(|p| p.at < to && from < p.at + p.len) {

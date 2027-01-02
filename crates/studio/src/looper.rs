@@ -30,7 +30,7 @@ use std::collections::BTreeMap;
 use egui::{pos2, vec2, Align2, Color32, FontId, Rect, Response, Sense, Stroke, StrokeKind, Ui};
 use serde::{Deserialize, Serialize};
 
-use applause_edit::action::Edit;
+use applause_edit::action::{Edit, Registry};
 use applause_edit::focus::LOOPER;
 use applause_edit::snap::{label, Feel, SIZES};
 use applause_edit::{Focus, Selection};
@@ -71,6 +71,8 @@ pub enum Does {
     /// slot so far along, whatever the song.
     Slot(usize, usize),
     Scene(usize),
+    /// To the section of the song so far along, when the one that plays ends.
+    Section(usize),
     /// Any action there is, by its id.
     Action(String),
 }
@@ -145,6 +147,22 @@ pub enum Ask {
     Delay(crate::delay::Ask),
 }
 
+/// Ask for something to be pressed that does this from now on.
+pub fn teach(does: Does) -> Intent {
+    Intent::Looper(Ask::Teach(Some(does)))
+}
+
+pub const TEACH: &str = "Then press a key, a pad or a foot switch, and it will do this from now on";
+
+/// The row of a right-click menu that teaches a pad the thing it is on.
+pub fn teach_row(ui: &mut Ui, label: &str, verb: &str) -> Option<Intent> {
+    let clicked = ui.button(label).on_hover_text(TEACH).clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked.then(|| teach(Does::Action(verb.into())))
+}
+
 impl From<LoopAsk> for Intent {
     fn from(ask: LoopAsk) -> Self {
         Intent::Looper(Ask::Do(ask))
@@ -163,6 +181,7 @@ pub struct State {
 /// Everything the panel draws from.
 pub struct Live<'a> {
     pub doc: &'a Document,
+    pub registry: &'a Registry,
     pub sel: &'a Selection,
     /// The slot the cursor is on, and whether the panel has the keyboard.
     pub slot: usize,
@@ -465,7 +484,7 @@ impl Live<'_> {
 
     /// What a pad does, in words.
     fn called(&self, does: &Does) -> String {
-        called(does, self.doc)
+        called(does, self.doc, self.registry)
     }
 
     // --- the grid -------------------------------------------------------------
@@ -556,8 +575,7 @@ impl Live<'_> {
     /// The row in a menu that binds a pad to something, and the one that lets
     /// it go.
     fn teach(&self, ui: &mut Ui, does: Does, out: &mut Vec<Intent>) {
-        let tip = "Then press a key, a pad or a foot switch, and it will do this from now on";
-        if ui.button("Teach a Pad…").on_hover_text(tip).clicked() {
+        if ui.button("Teach a Pad…").on_hover_text(TEACH).clicked() {
             out.push(Intent::Looper(Ask::Teach(Some(does.clone()))));
             ui.close();
         }
@@ -839,7 +857,7 @@ fn boxed(ui: &mut Ui) {
 }
 
 /// What a pad does, in words.
-pub fn called(does: &Does, doc: &Document) -> String {
+pub fn called(does: &Does, doc: &Document, registry: &Registry) -> String {
     match does {
         Does::Slot(row, slot) => {
             let mut rows = doc.tracks.iter().filter(|t| t.kind != TrackKind::Bus);
@@ -849,9 +867,13 @@ pub fn called(does: &Does, doc: &Document) -> String {
             }
         }
         Does::Scene(slot) => format!("scene {}", slot + 1),
+        Does::Section(i) => match applause_edit::ops::sections::sections(doc).get(*i) {
+            Some(s) if !s.name.is_empty() => format!("section {}, {}", i + 1, s.name),
+            _ => format!("section {}", i + 1),
+        },
         Does::Action(id) => match TAUGHT.iter().find(|t| t.0 == id) {
             Some((_, title)) => title.to_string(),
-            None => id.clone(),
+            None => registry.get(id).map_or(id.clone(), |a| a.title.trim_end_matches('…').to_string()),
         },
     }
 }

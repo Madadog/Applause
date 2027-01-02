@@ -6,6 +6,8 @@
 use applause_model::command::Category;
 use applause_model::ids::{ClipId, TrackId};
 use applause_model::transport::TransportCommand;
+use applause_model::prefs::PrefsCommand;
+use applause_session::Going;
 use applause_time::MusicalTime;
 
 use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Request};
@@ -58,6 +60,61 @@ pub fn install(r: &mut Registry) {
             prompt: "Seconds between one song and the next",
             default: Some(|_| 2.0),
         }),
+        // While the song plays. These are about the section that plays and not
+        // about the marker that is selected, which nobody looks at on a stage.
+        Action::new("section.go-next", "Go On to the Next Section", m, |c| onward(c, 1))
+            .needs(|c| beside(c, 1).is_some(), "There is no section after this"),
+        Action::new("section.go-previous", "Go On to the Section Before", m, |c| onward(c, -1))
+            .needs(|c| beside(c, -1).is_some(), "There is no section before this"),
+        Action::new("section.go-here", "Go On to the Selected Section", m, |c| match chosen(c) {
+            Some((all, i)) => go_to(c, &all, i),
+            None => Outcome::refused("select the marker of a section first"),
+        })
+        .needs(|c| chosen(c).is_some(), "Select the marker of a section first"),
+        Action::new("section.go-to", "Go On to Section Number…", m, |c| {
+            let all = sections::sections(c.doc);
+            let Some(n) = c.number() else {
+                return Outcome::refused("no number given");
+            };
+            match (n as usize).checked_sub(1).filter(|i| *i < all.len()) {
+                Some(i) => go_to(c, &all, i),
+                None => Outcome::refused(format!("there are {} sections", all.len())),
+            }
+        })
+        .needs(there_are, "Put a marker where a section of the song begins first")
+        .asking(ActionParam::Number { prompt: "Which section, counted from 1", default: Some(|_| 1.0) }),
+        Action::new("section.stay", "Stay in This Section", m, |c| {
+            if stays(c) {
+                return Outcome::request(Request::GoOn(None)).saying("The song goes on when the section ends");
+            }
+            let Some((all, i)) = playing(c) else {
+                return Outcome::refused(NONE);
+            };
+            let going = Going { at: all[i].end, to: Some(all[i].start), stays: true };
+            Outcome::request(Request::GoOn(Some(going))).saying(format!("Round {} until told to go on", name(&all[i])))
+        })
+        .needs(rolling, "Play a song with sections in it first")
+        .switch(stays),
+        Action::new("section.stop-after", "Stop After This Section", m, |c| {
+            if stops(c) {
+                return Outcome::request(Request::GoOn(None)).saying("The song plays on");
+            }
+            let Some((all, i)) = playing(c) else {
+                return Outcome::refused(NONE);
+            };
+            let going = Going { at: all[i].end, to: None, stays: false };
+            Outcome::request(Request::GoOn(Some(going))).saying(format!("Stops when {} ends", name(&all[i])))
+        })
+        .needs(rolling, "Play a song with sections in it first")
+        .switch(stops),
+        Action::new("section.leave-at-bar", "Leave a Section at the Next Bar", m, |c| {
+            let on = !c.prefs.sections_at_bar;
+            Outcome::request(Request::Prefs(PrefsCommand::SetSectionsAtBar { on })).saying(match on {
+                true => "Another section begins at the next bar",
+                false => "Another section begins when the one that plays ends",
+            })
+        })
+        .switch(|c| c.prefs.sections_at_bar),
         Action::new("section.delete", "Delete Section and Its Time", m, delete).needs(there, "Put a marker where a section of the song begins first"),
     ]);
 }
@@ -75,6 +132,80 @@ fn songs(c: &Ctx) -> Vec<(TrackId, ClipId)> {
         false if tracks().all(|t| t.audio_clips.len() == 1) => all.collect(),
         false => Vec::new(),
     }
+}
+
+fn there_are(c: &Ctx) -> bool {
+    !c.doc.markers.is_empty()
+}
+
+fn stays(c: &Ctx) -> bool {
+    c.going.is_some_and(|g| g.stays)
+}
+
+fn stops(c: &Ctx) -> bool {
+    c.going.is_some_and(|g| g.to.is_none())
+}
+
+fn rolling(c: &Ctx) -> bool {
+    c.transient.playing && playing(c).is_some()
+}
+
+/// The sections, and which of them the playhead is in.
+fn playing(c: &Ctx) -> Option<(Vec<Section>, usize)> {
+    let all = sections::sections(c.doc);
+    let at = c.playhead();
+    let i = all.iter().position(|s| s.contains(at))?;
+    Some((all, i))
+}
+
+/// The sections, and the one whose marker is selected.
+fn chosen(c: &Ctx) -> Option<(Vec<Section>, usize)> {
+    let all = sections::sections(c.doc);
+    let held = c.edit.selection.markers();
+    let i = all.iter().position(|s| s.marker.is_some_and(|m| held.contains(m)))?;
+    Some((all, i))
+}
+
+/// The section so many on from the one that plays, or from the one the song has been told
+/// to go to: pressed twice, it is the one after the next.
+fn beside(c: &Ctx, by: isize) -> Option<(Vec<Section>, usize)> {
+    let all = sections::sections(c.doc);
+    let told = c.going.filter(|g| !g.stays).and_then(|g| g.to);
+    let at = told.unwrap_or(c.playhead());
+    // After the last of them there is only the way back.
+    let from = all.iter().rposition(|s| s.start <= at)?;
+    let past = at >= all[from].end;
+    let i = match by < 0 && past {
+        true => from,
+        false => from.checked_add_signed(by)?,
+    };
+    (i < all.len()).then_some((all, i))
+}
+
+fn onward(c: &mut Ctx, by: isize) -> Outcome {
+    match beside(c, by) {
+        Some((all, i)) => go_to(c, &all, i),
+        None => Outcome::refused(match by > 0 {
+            true => "there is no section after this",
+            false => "there is no section before this",
+        }),
+    }
+}
+
+/// To a section: at once in a song that is stopped, and in one that plays when what plays
+/// now has come to its end.
+fn go_to(c: &Ctx, all: &[Section], i: usize) -> Outcome {
+    let (to, called) = (all[i].start, name(&all[i]));
+    if !c.transient.playing {
+        return Outcome::request(Request::Locate(to)).saying(called);
+    }
+    let bar = c.doc.tempo.next_bar(c.playhead());
+    let now = all.iter().find(|s| s.contains(c.playhead()));
+    let (at, when) = match now.filter(|s| !c.prefs.sections_at_bar || s.end <= bar) {
+        Some(s) => (s.end, format!("when {} ends", name(s))),
+        None => (bar, "at the next bar".into()),
+    };
+    Outcome::request(Request::GoOn(Some(Going { at, to: Some(to), stays: false }))).saying(format!("{called} {when}"))
 }
 
 fn there(c: &Ctx) -> bool {

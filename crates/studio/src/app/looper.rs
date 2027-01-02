@@ -95,7 +95,7 @@ impl App {
         for trigger in self.session.presses() {
             if let Some(does) = self.looper.teaching.take() {
                 let press = trigger.into();
-                let says = looper::called(&does, self.session.document());
+                let says = looper::called(&does, self.session.document(), &self.driver.registry);
                 self.status = format!("{press} is {says} from now on");
                 let pads = &mut self.settings.loop_pads;
                 pads.retain(|p| p.press != press && p.does != does);
@@ -118,6 +118,7 @@ impl App {
     fn does(&mut self, does: Does) -> Vec<Intent> {
         match does {
             Does::Action(id) => vec![Intent::act(id)],
+            Does::Section(i) => vec![Intent::act_with("section.go-to", applause_edit::Value::Number(i as f64 + 1.0))],
             Does::Scene(slot) => vec![
                 Intent::cursor(Edit::Slot(slot)),
                 LoopAsk::Scene(slot).into(),
@@ -218,6 +219,7 @@ impl App {
         let (project, opened) = self.this_document();
         let live = Live {
             doc: s.document(),
+            registry: &self.driver.registry,
             sel: &self.driver.edit.selection,
             slot: self.driver.edit.slot,
             focused: self.driver.edit.focus == Focus::Panel(LOOPER),

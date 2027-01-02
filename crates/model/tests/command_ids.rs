@@ -249,6 +249,7 @@ fn prefs_ids() {
         "prefs.set-passes",
         "prefs.set-quantize-recorded",
         "prefs.set-record-stays",
+        "prefs.set-sections-at-bar",
         "prefs.set-metronome-level",
         "prefs.set-folded",
         // The clef, the tablature and the place in the score of a track.
