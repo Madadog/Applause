@@ -1008,10 +1008,12 @@ Limits:
     that keeps its pitch is read so only where its pitch is moved as well, and is worked out
     again for it. A file at another rate than the session is always turned into the session's
     with a sum of 64 samples, once, when it is loaded, whatever is chosen.
-- Import an audio file — **[Menu]** "Import Audio File…", through the file
-  browser: onto the selected audio track at the playhead, as long as the file
-  is — or onto a new audio track named after the file when the selection is not
-  one.
+- Import audio files — **[Menu]** File ▸ Import Audio Files…, through the file browser,
+  where Ctrl or Shift chooses several and *Choose All* the whole folder. One goes onto
+  the selected audio track at the playhead, as long as the file is, or onto a new track
+  named after it when the selection is not one or there is a recording there already.
+  Several go onto a new track each, all beginning at the playhead, as the parts of a
+  song to be mixed do.
 - Sound files that are read, wherever one is asked for (importing, the browser and
   its pictures, a clip, the sampler, an impulse response, a wavetable, *Take
   apart…*): **WAV** of any kind (8 to 64 bits, float, A-law, µ-law, ADPCM, and MP3

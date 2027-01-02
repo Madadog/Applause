@@ -383,27 +383,27 @@ pub fn install(r: &mut Registry) {
             prompt: "Offset into the file (samples)",
             default: Some(|c| first_audio(c).map_or(0.0, |m| m.offset as f64)),
         }),
-        Action::new("clip.import-wav", "Import Audio File…", k, |c| {
-            let Some(track) = c.track() else {
-                return Outcome::refused("no track selected");
-            };
-            let Some(path) = c.text().map(str::trim).filter(|s| !s.is_empty()) else {
-                return Outcome::refused("no file given");
-            };
+        Action::new("clip.import-wav", "Import Audio Files…", k, |c| {
+            let lines = c.text().unwrap_or_default().lines().map(str::trim);
+            let paths: Vec<std::path::PathBuf> = lines.filter(|l| !l.is_empty()).map(Into::into).collect();
+            let at = c.edit.snap.floor(c.playhead());
             // A request, not a command: the clip's length is the file's, and
             // only something that can open the file knows it.
-            Outcome::request(Request::ImportAudio {
-                track,
-                path: path.into(),
-                at: c.edit.snap.floor(c.playhead()),
-                fit: Default::default(),
-            })
+            let fit = Default::default();
+            let onto = c.track().filter(|t| clips::takes_sound(c.doc, *t, at));
+            match (&paths[..], onto) {
+                ([], _) => Outcome::refused("no file given"),
+                ([path], Some(track)) => {
+                    Outcome::request(Request::ImportAudio { track, path: path.clone(), at, fit })
+                }
+                // Each on a track of its own, all beginning here: the parts of one song.
+                _ => Outcome::request(Request::ImportFiles { track: None, paths, at, fit }),
+            }
         })
-        .when(has_track)
         .asking(ActionParam::Path {
-            prompt: "Audio file (WAV, MP3, FLAC…)",
+            prompt: "Audio files (WAV, MP3, FLAC…)",
             default: None,
-            picking: Picking::open("Import", &ENDINGS),
+            picking: Picking::open("Import", &ENDINGS).many(),
         }),
     ]);
 }

@@ -68,6 +68,7 @@ pub fn install(r: &mut Registry) {
                 directory: true,
                 extensions: &[],
                 verb: "Open",
+                many: false,
             },
         )),
         Action::new(

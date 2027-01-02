@@ -23,6 +23,7 @@
 //! whose extension is one the action asked for is a thing to choose, and every
 //! other directory is a place to look in.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use egui::{Key, RichText, Ui};
@@ -66,6 +67,8 @@ pub struct Files {
     proposal: String,
     /// The listing, read when [`Self::dir`] changes and **not** every frame.
     entries: Vec<Entry>,
+    /// The others that are chosen besides, where several can be: rows of the listing.
+    others: BTreeSet<String>,
     /// Why the last thing the user tried did not work.
     error: Option<String>,
     /// What to do once the action this window is for has succeeded. Set when
@@ -100,6 +103,8 @@ pub enum Chose {
     Cancelled,
     /// Run the action with this.
     Path(PathBuf),
+    /// Run it with these, for one that takes several.
+    Many(Vec<PathBuf>),
 }
 
 impl Files {
@@ -132,6 +137,7 @@ impl Files {
             proposal: name.clone(),
             name,
             entries: Vec::new(),
+            others: BTreeSet::new(),
             error: None,
             then: None,
             places: Vec::new(),
@@ -185,7 +191,49 @@ impl Files {
             self.name = self.proposal.clone();
         }
         self.error = None;
+        self.others.clear();
         self.reread();
+    }
+
+    /// A row pressed, where several can be chosen: with Ctrl one more or one less, with
+    /// Shift all from the last one to it, else it alone.
+    pub fn choose(&mut self, name: &str, more: bool, all_to: bool) {
+        let files: Vec<&str> = self.entries.iter().filter(|e| !e.dir).map(|e| &*e.name).collect();
+        let place = |n: &str| files.iter().position(|f| *f == n);
+        let (was, here) = (place(&self.name), place(name));
+        match (was, here) {
+            (Some(a), Some(b)) if all_to => {
+                let all = files[a.min(b)..=a.max(b)].iter().map(|f| f.to_string());
+                self.others = all.filter(|f| *f != self.name).collect();
+            }
+            // The one in the field is let go of, and another is put there.
+            (Some(_), Some(_)) if more && self.name == name => {
+                self.name = self.others.pop_first().unwrap_or_default();
+            }
+            (Some(_), Some(_)) if more => {
+                if !self.others.remove(name) {
+                    self.others.insert(name.into());
+                }
+            }
+            _ => {
+                self.others.clear();
+                self.name = name.into();
+            }
+        }
+        self.error = None;
+    }
+
+    /// Every file of the listing.
+    pub fn choose_all(&mut self) {
+        let mut files = self.entries.iter().filter(|e| !e.dir).map(|e| e.name.clone());
+        self.name = files.next().unwrap_or_default();
+        self.others = files.collect();
+    }
+
+    /// All that are chosen, in the order of the listing.
+    fn chosen(&self) -> Vec<PathBuf> {
+        let all = self.entries.iter().filter(|e| e.name == self.name || self.others.contains(&e.name));
+        all.map(|e| self.dir.join(&e.name)).collect()
     }
 
     /// Up one level. The root is its own parent, so this is a no-op there
@@ -405,7 +453,7 @@ impl Files {
                                 true => format!("{}/", entry.name),
                                 false => entry.name.clone(),
                             };
-                            let selected = self.name == entry.name;
+                            let selected = self.name == entry.name || self.others.contains(&entry.name);
                             let resp = ui.selectable_label(selected, RichText::new(label));
                             if resp.clicked() {
                                 navigate = Some(entry.name.clone());
@@ -426,8 +474,22 @@ impl Files {
                         }
                     });
                 if let Some(name) = navigate {
-                    self.name = name;
-                    self.error = None;
+                    let held = ui.input(|i| i.modifiers);
+                    let many = self.picking.many && !accept;
+                    self.choose(&name, many && held.command, many && held.shift);
+                }
+                let files = self.entries.iter().filter(|e| !e.dir).count();
+                if self.picking.many && files > 1 {
+                    ui.horizontal(|ui| {
+                        if ui.button("Choose All").clicked() {
+                            self.choose_all();
+                        }
+                        let said = match self.others.len() {
+                            0 => "Ctrl or Shift chooses several: each goes on a track of its own".into(),
+                            n => format!("{} files, each on a track of its own", n + 1),
+                        };
+                        ui.label(RichText::new(said).small().color(theme::text_dim()));
+                    });
                 }
 
                 ui.separator();
@@ -441,6 +503,9 @@ impl Files {
                         .font(egui::TextStyle::Monospace)
                         .show(ui);
                     let field = written.response;
+                    if field.changed() {
+                        self.others.clear();
+                    }
                     // Kept focused, as in the plugin picker, which also keeps
                     // the keymap from firing while a name is typed.
                     if !field.has_focus() {
@@ -486,6 +551,9 @@ impl Files {
                 if esc {
                     out = Chose::Cancelled;
                     return;
+                }
+                if (enter || accept) && out == Chose::Nothing && !self.others.is_empty() {
+                    out = Chose::Many(self.chosen());
                 }
                 if (enter || accept) && out == Chose::Nothing {
                     if let Some(path) = self.accept() {
@@ -705,6 +773,29 @@ mod tests {
             "a package folder is marked as one"
         );
         assert!(!files.entries()[0].project, "an ordinary folder is not");
+    }
+
+    #[test]
+    fn several_are_chosen_with_ctrl_and_shift_and_come_in_the_order_they_are_listed() {
+        let dir = tmp("several");
+        for name in ["a.wav", "b.wav", "c.wav", "d.wav", "notes.txt"] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        let mut f = browser(&dir, Picking::open("Import", &["wav"]).many());
+        let names = |f: &Files| -> String { f.chosen().iter().map(|p| file_name(p)[..1].to_string()).collect() };
+        f.choose("d.wav", false, false);
+        f.choose("b.wav", true, false);
+        assert_eq!(names(&f), "bd");
+        // Once more and it is let go of, also the one in the field.
+        f.choose("d.wav", true, false);
+        assert_eq!((names(&f), &*f.name), ("b".into(), "b.wav"));
+        f.choose("d.wav", false, true);
+        assert_eq!(names(&f), "bcd");
+        f.choose_all();
+        assert_eq!(names(&f), "abcd");
+        f.choose("c.wav", false, false);
+        assert_eq!(names(&f), "c");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

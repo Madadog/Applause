@@ -438,6 +438,14 @@ fn recipe(cmds: &mut Vec<Command>, track: TrackId, clip: ClipId, made: Option<Bo
     }
 }
 
+/// Whether a sound can be put on `track` at `at` without being over another there, when
+/// nobody pointed at the place.
+pub fn takes_sound(doc: &Document, track: TrackId, at: MusicalTime) -> bool {
+    let over = |c: &AudioClip| c.start <= at && at < c.start + c.len;
+    doc.track(track)
+        .is_some_and(|t| t.kind == applause_model::track::TrackKind::Audio && !t.audio_clips.iter().any(over))
+}
+
 /// Split a MIDI clip at absolute position `at` into the original (shortened to
 /// the cut) and a new clip carrying the tail.
 ///

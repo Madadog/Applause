@@ -1107,6 +1107,8 @@ impl Driver {
                 let many = paths.len();
                 let (events, failed) = session.import_files(track, &paths, at, fit);
                 done.status = Some(match &failed[..] {
+                    [] if many == 1 => format!("Imported {}", name_of(&paths[0])),
+                    [(path, why)] if many == 1 => return Err(format!("{}: {why}", name_of(path))),
                     [] => format!("Imported {many} files"),
                     [(path, why), ..] => {
                         let of = many - failed.len();

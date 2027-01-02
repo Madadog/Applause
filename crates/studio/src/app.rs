@@ -2922,12 +2922,8 @@ impl App {
                         });
                     // One sound is not put over another that nobody pointed at.
                     let at = self.driver.edit.snap.floor(self.session.transient().playhead);
-                    let taken = |t: TrackId| {
-                        let clips = doc.track(t).map(|t| &t.audio_clips);
-                        clips.is_some_and(|all| all.iter().any(|c| c.start <= at && at < c.start + c.len))
-                    };
                     let sound = matches!(what, D::File { kind: F::Audio, .. });
-                    (selected.filter(|t| !(sound && taken(*t))), None)
+                    (selected.filter(|t| !sound || applause_edit::ops::clips::takes_sound(doc, *t, at)), None)
                 }
             };
         let kind = track.and_then(|t| doc.track(t)).map(|t| t.kind);
@@ -3601,6 +3597,11 @@ impl App {
                     *path = chosen;
                 }
                 vec![Intent::Ask(request)]
+            }
+            Chose::Many(paths) => {
+                let lines: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
+                let text = Value::Text(lines.join("\n"));
+                vec![Intent::Action(files.action.clone(), Some(text))]
             }
             Chose::Path(path) => {
                 let text = path.to_string_lossy().into_owned();

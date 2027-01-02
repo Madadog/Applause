@@ -144,6 +144,9 @@ pub struct Picking {
     pub extensions: &'static [&'static str],
     /// The accept button's label — "Open", "Save", "Bounce".
     pub verb: &'static str,
+    /// Several at once will do: the value is all of them, a line to each. A client that
+    /// can only ask for one asks for one.
+    pub many: bool,
 }
 
 impl Picking {
@@ -154,7 +157,14 @@ impl Picking {
             directory: false,
             extensions,
             verb,
+            many: false,
         }
+    }
+
+    /// Any number of them.
+    pub const fn many(mut self) -> Self {
+        self.many = true;
+        self
     }
 
     /// Name something to write.
@@ -164,6 +174,7 @@ impl Picking {
             directory: false,
             extensions,
             verb,
+            many: false,
         }
     }
 
@@ -174,6 +185,7 @@ impl Picking {
             directory: true,
             extensions: &[],
             verb,
+            many: false,
         }
     }
 

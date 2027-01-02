@@ -313,7 +313,7 @@ pub const WELCOME: &[&str] = &[
     "A MIDI track plays through the instrument named on it: click that to open it, right-click to replace it.",
     "Double-click an empty row to draw a clip, and double-click the clip to write notes.",
     "Loops, on the far left, has bass lines, chords and beats to begin with.",
-    "File ▸ Import Audio File… brings in a recording, and files can be dropped here.",
+    "File ▸ Import Audio Files… brings in recordings, and files can be dropped here.",
     "Ctrl+P finds everything else.",
 ];
 
@@ -1575,7 +1575,7 @@ impl<'a> Arrange<'a> {
                     if offer::row_if(ui, self.can_paste, "Paste at Playhead", "edit.paste", NO_CLIPS) {
                         on(Intent::act("edit.paste"));
                     }
-                    if !midi && offer::row(ui, "Import Audio File…", "clip.import-wav") {
+                    if !midi && offer::row(ui, "Import Audio Files…", "clip.import-wav") {
                         on(Intent::act("clip.import-wav"));
                     }
                     let all = "Select All Clips on Track";

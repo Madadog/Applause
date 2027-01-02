@@ -148,3 +148,32 @@ fn it_is_in_nothing_that_is_exported() {
     s.undo();
     assert!(s.document().track(id).unwrap().reference);
 }
+
+/// A song that comes as a folder of recordings: each is a track, and all begin together. It
+/// is how an empty project is begun, too.
+#[test]
+fn recordings_are_imported_into_an_empty_project_a_track_to_each() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = ["Kick.wav", "Bass.wav"].map(|n| dir.path().join(n));
+    for f in &files {
+        std::fs::write(f, wav(&tone(HIGH, 0.05, 2))).unwrap();
+    }
+    let lines = |files: &[std::path::PathBuf]| {
+        let all: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
+        Some(Value::Text(all.join("\n")))
+    };
+    let (mut s, mut d) = (Session::new(Config { sample_rate: RATE, ..Config::default() }), Driver::new());
+    let done = d.run(&mut s, "clip.import-wav", lines(&files)).unwrap();
+    assert_eq!(done.status.as_deref(), Some("Imported 2 files"));
+    let named = |s: &Session| s.document().tracks.iter().map(|t| (t.name.clone(), t.audio_clips.len())).collect::<Vec<_>>();
+    assert_eq!(named(&s), [("Kick".into(), 1), ("Bass".into(), 1)]);
+    assert!(s.document().tracks.iter().all(|t| t.audio_clips[0].start == MusicalTime::ZERO));
+
+    // One goes on the selected track, where nothing is there yet.
+    d.edit.selection.select_track(s.document().tracks[1].id);
+    d.run(&mut s, "clip.import-wav", lines(&files[..1])).unwrap();
+    assert_eq!(named(&s).len(), 3, "it would have been over the other");
+    s.transport(TransientCommand::Locate { at: LONG });
+    d.run(&mut s, "clip.import-wav", lines(&files[..1])).unwrap();
+    assert_eq!(named(&s)[1], ("Bass".into(), 2));
+}

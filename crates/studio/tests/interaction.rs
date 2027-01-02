@@ -6931,7 +6931,7 @@ fn the_welcome_names_only_what_exists() {
     use applause_studio::command_bar::MENUS;
     let text = applause_studio::arrange::WELCOME.join(" ");
     let registry = registry();
-    for (menu, title) in [("Track", "Add MIDI Track"), ("File", "Import Audio File…")] {
+    for (menu, title) in [("Track", "Add MIDI Track"), ("File", "Import Audio Files…")] {
         assert!(
             text.contains(&format!("{menu} ▸ {title}")),
             "the welcome no longer mentions {menu} ▸ {title}"
