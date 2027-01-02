@@ -23,6 +23,18 @@ pub struct SmfNote {
     /// How hard its key was pressed while it was down: beats from its start, and
     /// `[0, 1]` from then on.
     pub pressed: Vec<(f64, f32)>,
+    /// How far its finger bends it, in semitones, and how far up the key it has slid,
+    /// `[0, 1]`: likewise from then on. MIDI can say either only of a whole channel, so a
+    /// track with such notes is written with a channel for each (MPE).
+    pub bent: Vec<(f64, f32)>,
+    pub slid: Vec<(f64, f32)>,
+}
+
+impl SmfNote {
+    /// Whether it needs a channel to itself.
+    fn leans(&self) -> bool {
+        !(self.bent.is_empty() && self.slid.is_empty())
+    }
 }
 
 /// One named track of notes.
@@ -65,21 +77,32 @@ pub enum SmfWhat {
 struct Part {
     channel: u8,
     /// The notes that are down, by their key, and when each was struck.
-    active: [Option<(u64, SmfNote)>; 128],
+    active: Vec<Option<(u64, SmfNote)>>,
     notes: Vec<SmfNote>,
     controls: Vec<SmfControl>,
     /// The number of the setting that is being changed, as far as it was given.
     setting: (u8, u8),
+    /// How far its wheel bends it, in semitones, if the file says; where its wheel is, of
+    /// that; and how far up the key the finger is, and was as the last note began.
+    range: Option<f32>,
+    bend: f32,
+    up: (u8, u8),
 }
+
+/// How far a note with a channel of its own is bent by all of the wheel, in semitones.
+const NOTE_RANGE: f32 = 48.0;
 
 impl Default for Part {
     fn default() -> Self {
         Self {
             channel: 0,
-            active: [const { None }; 128],
+            active: vec![None; 128],
             notes: Vec::new(),
             controls: Vec::new(),
             setting: (127, 127),
+            range: None,
+            bend: 0.0,
+            up: (0, 0),
         }
     }
 }
@@ -100,6 +123,10 @@ impl Part {
                     ..SmfNote::default()
                 };
                 self.active[usize::from(key.as_int())] = Some((abs, note));
+                self.up.1 = self.up.0;
+                if self.bend != 0.0 {
+                    self.lean(abs, beats, |n| &mut n.bent, self.bend);
+                }
             }
             // note-off, or note-on with velocity 0 (the running-status convention)
             MidiMessage::NoteOff { key, vel } | MidiMessage::NoteOn { key, vel } => {
@@ -126,8 +153,17 @@ impl Part {
                 match controller.as_int() {
                     101 => self.setting.0 = value,
                     100 => self.setting.1 = value,
+                    6 if self.setting == (0, 0) => self.range = Some(f32::from(value)),
                     // How many channels the notes are given out over.
                     6 => return self.setting == (0, 6) && value > 0,
+                    74 => {
+                        self.up.0 = value;
+                        // Where it lands is chance: what counts is how far it goes from there.
+                        let most = f32::from(127 - self.up.1.min(126));
+                        let gone = f32::from(value.saturating_sub(self.up.1)) / most;
+                        self.lean(abs, beats, |n| &mut n.slid, gone);
+                        self.put(SmfWhat::Controller(74), beats(abs), f64::from(value));
+                    }
                     // The settings, and commands.
                     38 | 96..=99 | 120.. => {}
                     // Which bank a sound is from: most files say the first of
@@ -137,6 +173,8 @@ impl Part {
                 }
             }
             MidiMessage::PitchBend { bend } => {
+                self.bend = f32::from(bend.as_int()) / 8192.0;
+                self.lean(abs, beats, |n| &mut n.bent, self.bend);
                 self.put(SmfWhat::Bend, beats(abs), f64::from(bend.as_int()));
             }
             MidiMessage::ChannelAftertouch { vel } => {
@@ -144,6 +182,26 @@ impl Part {
             }
         }
         false
+    }
+
+    /// What a finger does to the notes that are down on its channel.
+    fn lean(
+        &mut self,
+        abs: u64,
+        beats: &impl Fn(u64) -> f64,
+        line: impl Fn(&mut SmfNote) -> &mut Vec<(f64, f32)>,
+        value: f32,
+    ) {
+        for (on, note) in self.active.iter_mut().flatten() {
+            let at = beats(abs - *on);
+            let line = line(note);
+            match line.last_mut() {
+                None if value == 0.0 => {}
+                Some(last) if last.0 == at => last.1 = value,
+                Some(last) if last.1 == value => {}
+                _ => line.push((at, value)),
+            }
+        }
     }
 
     /// A key comes up. A keyboard that does not know how fast says 64, or
@@ -349,15 +407,33 @@ pub fn read(bytes: &[u8]) -> Result<SmfSong, String> {
         }
         one_player |= a_channel_a_note;
         let mut lyrics = joined(lyrics);
+        let mut for_all: Vec<SmfControl> = (parts.iter_mut())
+            .filter(|p| p.notes.is_empty())
+            .flat_map(|p| std::mem::take(&mut p.controls))
+            .map(|c| SmfControl { channel: None, ..c })
+            .collect();
         let mut played: Vec<(usize, Part)> = (parts.into_iter().enumerate())
             .filter(|(_, part)| !part.notes.is_empty())
             .collect();
-        if one_player && played.len() > 1 {
+        if (one_player && played.len() > 1) || (a_channel_a_note && !played.is_empty()) {
             // Each channel's controllers stay that channel's. Where every note
             // has a channel, they are what a finger did to one note and the next
             // to use its channel, and no lane anybody could read.
             let mut whole = Part::default();
-            for (channel, part) in played {
+            // The first or the last is for what is done to all of them, a pedal: it is the
+            // one without notes.
+            if a_channel_a_note {
+                whole.controls = std::mem::take(&mut for_all);
+            }
+            // What one of them says of its range goes for all.
+            let range = played.iter().find_map(|(_, p)| p.range).unwrap_or(NOTE_RANGE);
+            for (channel, mut part) in played {
+                for n in &mut part.notes {
+                    if a_channel_a_note {
+                        n.channel = 0;
+                        n.bent.iter_mut().for_each(|(_, v)| *v *= range);
+                    }
+                }
                 whole.notes.extend(part.notes);
                 let theirs = part.controls.into_iter().filter(|_| !a_channel_a_note);
                 whole.controls.extend(theirs.map(|c| SmfControl {
@@ -380,6 +456,10 @@ pub fn read(bytes: &[u8]) -> Result<SmfSong, String> {
             .max_by_key(|(_, part)| sung(part))
             .map_or(0, |(k, _)| *k);
         for (channel, mut part) in played {
+            // Of a whole channel it is a wheel, and that is a line of the track.
+            if !a_channel_a_note {
+                part.notes.iter_mut().for_each(|n| (n.bent, n.slid) = Default::default());
+            }
             part.notes
                 .sort_by(|a, b| a.start_beats.total_cmp(&b.start_beats));
             let of_channel = match channel {
@@ -450,15 +530,30 @@ pub fn write(song: &SmfSong, ppq: u16) -> Vec<u8> {
         out_tracks.push(conductor(&song.tempo, pf));
     }
     for t in &song.tracks {
-        let midi = |n: &SmfNote, message| TrackEventKind::Midi {
-            channel: u4::new(n.channel & 15),
+        let own = t.notes.iter().any(SmfNote::leans).then(|| own_channels(&t.notes));
+        let on_channel = |channel: u8, message| TrackEventKind::Midi {
+            channel: u4::new(channel & 15),
             message,
         };
         // (abs tick, order within it, what) flattened, then sorted: at one tick
         // the notes that end, what is turned, the words, the notes that begin,
         // and how hard they are pressed.
         let mut evs: Vec<(u64, u8, TrackEventKind)> = Vec::new();
-        for n in &t.notes {
+        if let Some(own) = &own {
+            let most = own.iter().copied().max().unwrap_or(1);
+            // That notes have channels of their own, and how far the wheel of one goes.
+            for (channel, number, value) in
+                std::iter::once((0, 6, most)).chain((1..=most).map(|c| (c, 0, NOTE_RANGE as u8)))
+            {
+                for (controller, value) in [(101, 0), (100, number), (6, value)] {
+                    let (controller, value) = (u7::new(controller), u7::new(value));
+                    evs.push((0, 0, on_channel(channel, MidiMessage::Controller { controller, value })));
+                }
+            }
+        }
+        for (k, n) in t.notes.iter().enumerate() {
+            let channel = own.as_ref().map_or(n.channel, |own| own[k]);
+            let midi = |_: &SmfNote, message| on_channel(channel, message);
             let on = (n.start_beats * pf).round().max(0.0) as u64;
             let off = ((n.start_beats + n.len_beats) * pf).round() as u64;
             let vel = (n.velocity.clamp(0.0, 1.0) * 127.0).round() as u8;
@@ -469,6 +564,22 @@ pub fn write(song: &SmfSong, ppq: u16) -> Vec<u8> {
                 let at = (((n.start_beats + at) * pf).round().max(0.0) as u64).max(on);
                 let vel = u7::new((value.clamp(0.0, 1.0) * 127.0).round() as u8);
                 evs.push((at, 6, midi(n, MidiMessage::Aftertouch { key, vel })));
+            }
+            if own.is_some() {
+                // Where the note before it on the channel left off is not where it begins.
+                let from = |line: &[(f64, f32)]| {
+                    let begun = line.first().is_some_and(|(at, _)| *at <= 0.0);
+                    let rest = (!begun).then_some((0.0, 0.0)).into_iter();
+                    rest.chain(line.iter().copied()).collect::<Vec<_>>()
+                };
+                let bend = |v: f32| said(SmfWhat::Bend, f64::from(v / NOTE_RANGE * 8192.0)).1;
+                let slid = |v: f32| said(SmfWhat::Controller(74), f64::from(v * 127.0)).1;
+                let bent = from(&n.bent).into_iter().map(|(at, v)| (at, bend(v)));
+                let slid = from(&n.slid).into_iter().map(|(at, v)| (at, slid(v)));
+                for (at, message) in bent.chain(slid) {
+                    let tick = (((n.start_beats + at.max(0.0)) * pf).round().max(0.0) as u64).max(on);
+                    evs.push((tick, if at <= 0.0 { 3 } else { 6 }, midi(n, message)));
+                }
             }
             let vel = u7::new((n.release.clamp(0.0, 1.0) * 127.0).round() as u8);
             let off = off.max(on + 1);
@@ -483,9 +594,11 @@ pub fn write(song: &SmfSong, ppq: u16) -> Vec<u8> {
         used.sort_unstable();
         used.dedup();
         for c in &t.controls {
-            let on = match c.channel {
-                Some(channel) => vec![channel & 15],
-                None => used.clone(),
+            let on = match (c.channel, &own) {
+                // For all the notes: the channel that none of them is on.
+                (_, Some(_)) => vec![0],
+                (Some(channel), _) => vec![channel & 15],
+                (None, _) => used.clone(),
             };
             for (at, value) in &c.moves {
                 let tick = (at * pf).round().max(0.0) as u64;
@@ -525,6 +638,23 @@ pub fn write(song: &SmfSong, ppq: u16) -> Vec<u8> {
     let mut buf = Vec::new();
     let _ = smf.write(&mut buf);
     buf
+}
+
+/// A channel from the second up for each of `notes`: one that nothing sounds on, the one
+/// that has been still for longest, so that what dies away on it is not bent with the next.
+/// With more at once than there are, two share one.
+fn own_channels(notes: &[SmfNote]) -> Vec<u8> {
+    let mut order: Vec<usize> = (0..notes.len()).collect();
+    order.sort_by(|a, b| notes[*a].start_beats.total_cmp(&notes[*b].start_beats));
+    let mut until = [f64::NEG_INFINITY; 15];
+    let mut out = vec![1; notes.len()];
+    for k in order {
+        let n = &notes[k];
+        let free = (0..until.len()).min_by(|a, b| until[*a].total_cmp(&until[*b])).unwrap_or(0);
+        until[free] = until[free].max(n.start_beats + n.len_beats);
+        out[k] = free as u8 + 1;
+    }
+    out
 }
 
 /// The message that puts `what` at `value`, and where it goes among those of one
@@ -910,6 +1040,53 @@ mod tests {
         let song = read(&file(0, QUARTER, &[said])).unwrap();
         assert_eq!((song.tracks.len(), song.tracks[0].notes.len()), (1, 2));
         assert!(song.tracks[0].controls.is_empty());
+    }
+
+    #[test]
+    fn notes_that_bend_by_themselves_go_out_on_channels_of_their_own_and_come_back() {
+        let note = |pitch, start_beats, bent: &[(f64, f32)], slid: &[(f64, f32)]| SmfNote {
+            pitch,
+            start_beats,
+            len_beats: 1.0,
+            velocity: 1.0,
+            bent: bent.to_vec(),
+            slid: slid.to_vec(),
+            ..SmfNote::default()
+        };
+        let notes = vec![
+            note(60, 0.0, &[(0.25, 2.0), (0.5, -1.5)], &[]),
+            note(64, 0.0, &[(0.0, 0.5)], &[(0.5, 1.0)]),
+            note(67, 0.0, &[], &[]),
+            // On a channel that was left bent, perhaps.
+            note(60, 1.0, &[], &[]),
+        ];
+        let pedal = SmfControl {
+            what: SmfWhat::Controller(64),
+            channel: None,
+            moves: vec![(0.0, 127.0), (1.0, 0.0)],
+        };
+        let track = SmfTrack { name: "Lead".into(), notes: notes.clone(), controls: vec![pedal.clone()], ..SmfTrack::default() };
+        let back = import(&export(&[track], 960)).unwrap();
+        assert_eq!((back.len(), &back[0].controls), (1, &vec![pedal]));
+        let mut got = back[0].notes.clone();
+        got.sort_by(|a, b| (a.start_beats, a.pitch).partial_cmp(&(b.start_beats, b.pitch)).unwrap());
+        assert_eq!(got.len(), notes.len());
+        for (got, was) in got.iter().zip(&notes) {
+            let near = |a: &[(f64, f32)], b: &[(f64, f32)]| {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.0 == b.0 && (a.1 - b.1).abs() < 0.01)
+            };
+            assert_eq!((got.pitch, got.start_beats, got.channel), (was.pitch, was.start_beats, 0));
+            assert!(near(&got.bent, &was.bent) && near(&got.slid, &was.slid), "{got:?} was {was:?}");
+        }
+    }
+
+    #[test]
+    fn as_many_notes_as_there_are_channels_each_have_one() {
+        let n = |k: usize| SmfNote { pitch: k as u8, start_beats: 0.0, len_beats: 1.0, ..SmfNote::default() };
+        let all: Vec<SmfNote> = (0..15).map(n).collect();
+        let mut on = own_channels(&all);
+        on.sort_unstable();
+        assert_eq!(on, (1..=15).collect::<Vec<u8>>());
     }
 
     #[test]

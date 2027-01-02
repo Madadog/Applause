@@ -2596,6 +2596,44 @@ fn a_midi_file_holds_what_is_heard() {
 }
 
 #[test]
+fn a_midi_file_keeps_what_is_drawn_on_each_note_both_ways() {
+    use applause_model::note::{Expr, ExprPoint};
+    let dir = scratch("midi-bends");
+    let path = dir.join("bends.mid");
+    let mut source = one_note();
+    let clip = source.document().tracks[0].clips[0].id;
+    let (track, len) = (TrackId(1), MusicalTime::BEAT);
+    for (note, pitch) in [(NoteId(21), 64), (NoteId(22), 67)] {
+        source.edit(NoteCommand::Add { track, clip, note, pitch, start: MusicalTime::ZERO, len, velocity: 1.0 });
+    }
+    // One up by two semitones, one tuned a little under, and one as it is.
+    let points = vec![ExprPoint::new(MusicalTime::ZERO, 0.0), ExprPoint::new(len * 3 / 4, 2.0)];
+    for which in [Expr::Pitch, Expr::Modulation] {
+        let points = points.iter().map(|p| ExprPoint::new(p.at, p.value.min(which.range().1))).collect();
+        source.edit(NoteCommand::SetExpression { track, clip, note: NoteId(21), which, points });
+    }
+    source.edit(NoteCommand::SetTune { track, clip, note: NoteId(22), cents: -14.0 });
+    source.export_midi(&path).expect("export");
+
+    let mut into = Session::new(Config::default());
+    into.import_midi(&path).expect("import");
+    let doc = into.document();
+    let notes = &doc.tracks.last().unwrap().clips[0].notes;
+    let of = |pitch| &notes.iter().find(|n| n.pitch == pitch).unwrap().expression;
+    assert_eq!(notes.len(), 3);
+    let (bent, tuned, plain) = (of(64), of(67), of(60));
+    for (beat, up) in [(0.0, 0.0), (0.375, 1.0), (0.75, 2.0), (0.9, 2.0)] {
+        let is = bent.value(Expr::Pitch, MusicalTime::from_beats(beat));
+        assert!((is - up).abs() < 0.1, "{is} at {beat}");
+    }
+    assert!(bent.value(Expr::Modulation, len) > 0.95);
+    // A few points, and not the hundred that the file is made of.
+    assert!(bent.pitch.len() < 6, "{:?}", bent.pitch);
+    assert_eq!((tuned.tune, tuned.pitch.len()), (-14.0, 0));
+    assert!(plain.pitch.is_empty() && plain.modulation.is_empty() && plain.tune == 0.0);
+}
+
+#[test]
 fn a_midi_file_keeps_the_channels_of_the_notes_both_ways() {
     let dir = scratch("midi-channels");
     let path = dir.join("channels.mid");

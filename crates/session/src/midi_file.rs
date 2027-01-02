@@ -9,7 +9,7 @@ use applause_model::automation::{AutomationCommand, AutomationLane, Message};
 use applause_model::clip::ClipCommand;
 use applause_model::curve::{Breakpoint, Interp};
 use applause_model::ids::{ClipId, IdAlloc, NoteId, TrackId};
-use applause_model::note::{Expr, Expression, NoteCommand, MARK_MAX};
+use applause_model::note::{Expr, ExprPoint, Expression, NoteCommand, MARK_MAX, MOST_TUNE};
 use applause_model::tempo::TempoCommand;
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::{Command, Document};
@@ -43,6 +43,8 @@ pub fn song_of(doc: &Document) -> SmfSong {
                     channel: h.expression.channel,
                     release: h.expression.release,
                     pressed: pressed(h),
+                    bent: leant(h, Expr::Pitch, 100.0),
+                    slid: leant(h, Expr::Modulation, 127.0),
                 })
                 .collect();
             let lanes = t.lanes.iter().filter(|l| l.drives());
@@ -99,6 +101,22 @@ fn pressed(h: &crate::compile::Heard) -> Vec<(f64, f32)> {
     let all = stepped(&[(0.0, (h.end - h.start).beats())], 127.0, read).into_iter();
     // It is at rest until it is pressed.
     all.skip_while(|(_, v)| *v == 0.0).map(|(at, v)| (at, v as f32)).collect()
+}
+
+/// How a note is bent, off its key to begin with, or how its own modulation moves, from
+/// where it is heard.
+fn leant(h: &crate::compile::Heard, which: Expr, whole: f64) -> Vec<(f64, f32)> {
+    let off = if which == Expr::Pitch { f64::from(h.expression.tune) / 100.0 } else { 0.0 };
+    let line = h.expression.get(which);
+    if line.is_empty() {
+        return if off == 0.0 { Vec::new() } else { vec![(0.0, off as f32)] };
+    }
+    let read = |beat: f64| {
+        let at = h.start + MusicalTime::from_beats(beat) - h.from;
+        off + f64::from(h.expression.value(which, at))
+    };
+    let all = stepped(&[(0.0, (h.end - h.start).beats())], whole, read).into_iter();
+    all.map(|(at, v)| (at, v as f32)).collect()
 }
 
 /// A lane as the messages it sends, if those are what it is.
@@ -163,7 +181,26 @@ fn written(t: &SmfTrack, n: &SmfNote, at: (TrackId, ClipId, NoteId)) -> Option<C
 /// how its key was pressed, and how it came up.
 fn as_played(n: &SmfNote, (track, clip, note): (TrackId, ClipId, NoteId)) -> Vec<Command> {
     let points = n.pressed.iter().map(|&(at, value)| (MusicalTime::from_beats(at), value));
+    // As if it were played at 120, which is as good as any for what is a moment.
+    let most = Expr::PITCH_RANGE;
+    let line = |said: &[(f64, f32)], near: f32| -> Vec<ExprPoint> {
+        let said: Vec<(u64, f32)> =
+            (said.iter()).map(|&(at, v)| (MusicalTime::from_beats(at).0.max(0) as u64, v)).collect();
+        let few = crate::notes::drawn(&said, 2.0 * PPQN as f32, near).into_iter();
+        let mut points: Vec<ExprPoint> =
+            few.map(|(at, v)| ExprPoint::new(MusicalTime(at as i64), v.clamp(-most, most))).collect();
+        points.dedup_by_key(|p| p.at);
+        points
+    };
+    // One that begins off its key and stays there is tuned, and not bent.
+    let tuned = match n.bent[..] {
+        [(at, by)] if at <= 0.0 => Some(by),
+        _ => None,
+    };
     let own = Expression {
+        tune: tuned.map_or(0.0, |by| (by * 100.0).round().clamp(-MOST_TUNE, MOST_TUNE)),
+        pitch: if tuned.is_some() { Vec::new() } else { line(&n.bent, 0.04) },
+        modulation: line(&n.slid, 0.015),
         channel: n.channel,
         release: n.release,
         pressure: crate::notes::pressing(points),

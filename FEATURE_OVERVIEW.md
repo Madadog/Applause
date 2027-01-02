@@ -1485,9 +1485,15 @@ arrangement, or on the timeline under the track's own clips (`view.editor-*`,
     drums, each as its wheel does, mostly vibrato. **CLAP** instruments that take
     CLAP note events play both (`TUNING` and `BRIGHTNESS`), and **VST3** ones that
     say they know a note's tuning and brightness. Those two are not
-    sent to MIDI-only CLAP plugins or LV2 and not written to MIDI files; pressure is
-    both of these. All three are recorded from a keyboard that plays them (*MPE*, under
-    MIDI inputs).
+    sent to MIDI-only CLAP plugins or LV2; pressure is.
+  - **MIDI files carry them**, both ways: a track with such notes, or with notes tuned
+    off their keys, is written with a channel for each note (MPE: bends over 48
+    semitones, modulation as controller 74), which any instrument that knows MPE plays.
+    Its notes' own channels are not in the file then, and a pedal is for all of them.
+    Read in again they are bends and modulation on the notes, on one track; so is a
+    file from another program that was played on such a keyboard.
+    The song's own tuning is not written, only what is on the notes.
+  - All three are recorded from a keyboard that plays them (*MPE*, under MIDI inputs).
 - **Writing on notes** — **[GUI]** double-click a note with the Cursor to write
   on it: a syllable for a voice to sing, or a way of playing such as `mute`.
   Enter or a click elsewhere keeps it, **Tab** keeps it and goes on to the next
