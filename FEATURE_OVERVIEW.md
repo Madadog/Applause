@@ -56,6 +56,11 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   - The song goes on from the same place in the music, whether it plays or
     stands still, and an audio clip that is sounding goes over from where it was
     to where it is without a click.
+  - **Recordings last as long as they did**: a clip begins at the beat it did and ends
+    where the sound in it ended, so a faster tempo takes nothing off a stem's end, and a
+    slower one leaves no empty rest. The pieces of a recording that was cut go along with
+    the first, still without a gap. Up to the next clip is as long as it gets, and clips
+    that touch or overlap stay as many beats long as they are: a row of loops stays one.
   - A tempo is about every note, so the whole song is prepared again for each.
     The number follows the hand at once and the song as often as takes about a
     quarter of the time: many times a second, or in a song of a quarter of a
@@ -408,7 +413,8 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - **Groups of tracks** — **[GUI]** right-click a track ▸ Group, or **[Menu]** Track ▸
   Group: *Group Tracks* gives the selected tracks a bus of their own, right above them, in
   one undo step. They play into it and it plays to where they did, as loud as before
-  (its input trim makes up what the pan law takes off). A group can be in a group.
+  (its input trim makes up what the pan law takes off). A group can be in a group. It is
+  called *Drums*, *Bass*, *Guitars*, *Keys* or *Vocals* if the names of its tracks all say so.
   *Ungroup Tracks* takes the bus away again, with its effects and lanes.
   - **Folding** — the small triangle on a bus's row or strip, where other tracks have
     their **R**, folds the tracks that play into it away, in the arrangement and the
@@ -951,7 +957,8 @@ Limits:
     beat, stretches it to the song's tempo and moves it by less than a beat, so that
     its beats are where the song's are. *Set the Song's Tempo from It* goes the other
     way: the song gets the tempo that is heard, the recording is not touched and lasts
-    as long as it did, and its first beat begins a bar. What was heard is said
+    as long as it did, and its first beat begins a bar. Every other recording of the song goes
+    along, so that what was sung to it, or the other stems, stay together with it. What was heard is said
     underneath, and also how far off the beat the playing is if it is not even; a
     recording without a steady beat is left alone, and so is a song that changes its
     tempo under it. Half or twice a tempo is as true of a beat: a clip whose name says
@@ -5135,11 +5142,17 @@ an audio strip's **in** button, the Audio Device dialog.
   - **Several at once, or a folder**: sounds go one after another on an audio track, and
     anywhere else on a track each that all begin together, which is how the stems of a song
     are brought in. It is one step to undo. The status line names what could not be read.
+  - **Stems say the tempo**: an empty song that is given the tracks of another, most of them
+    about equally long and over a minute, goes at their tempo, which is heard in all of them
+    together. They have to begin on a beat for that; otherwise the tempo is only said.
+    *Sample loops at the song's tempo* switched off in the browser leaves the song alone.
+  - **Left and right**: files of one channel called the same but for an L and an R at the
+    end ("Gtr L", "Gtr R") are put to those sides.
   - A project opens, and a `.dawproject` is imported, as their menus do it.
   - Let go where nothing takes them, they get tracks of their own at the playhead.
 - **Files named when the program is started** — **[CLI]** `studio song.applause
   take.wav`, which is also what a file manager says when a file is opened with
-  it. Songs open, a tab each; recordings, MIDI files, banks and a `.dawproject`
+  it, and a folder is what is in it. Songs open, a tab each; recordings, MIDI files, banks and a `.dawproject`
   come in as if they had been dropped. A release's `add-to-menu.sh` puts the
   program in the desktop's menu and makes it what opens a `.applause` file.
 - **Templates** — **[Menu]** File ▸ *Save as Template…* keeps the whole project

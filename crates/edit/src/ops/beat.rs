@@ -158,6 +158,15 @@ pub fn from_the_recording(
     if begins < -NEARLY {
         begins = now.seconds_at(now.next_bar(bar)) - first;
     }
+    // What was recorded to it, or is another track of the same song, stays with it, also what
+    // begins before it does.
+    let every = doc.tracks.iter().flat_map(|t| t.audio_clips.iter().map(|c| (t.id, c.clone())));
+    let all = Together::new(every.collect()).ok_or("there is no audio clip")?;
+    let mut at_bar = now.next_bar(bar);
+    while begins + since(all.span().0) < -NEARLY {
+        begins = now.seconds_at(at_bar) - first;
+        at_bar = now.next_bar(at_bar);
+    }
     let begins = begins.max(0.0);
     let same = (was.bpm_at_tick(from) - bpm).abs() < 1e-9;
     if same && (begins - was.seconds_at(from)).abs() < THERE {

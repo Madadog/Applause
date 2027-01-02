@@ -8,7 +8,7 @@ use applause_model::track::TrackKind;
 use applause_studio::App;
 use applause_time::PPQN;
 use egui::{pos2, vec2, Event, Pos2};
-use egui_kittest::Harness;
+use egui_kittest::{kittest::Queryable, Harness};
 
 /// A recording of so many beats at 120, without a beat to be heard in it.
 fn wav(dir: &Path, name: &str, beats: usize) -> PathBuf {
@@ -215,4 +215,37 @@ fn files_that_are_followed_over_the_window_are_let_go_where_they_are() {
     let now = tracks(&h);
     assert_eq!(now.len(), before + 1, "{now:?}");
     assert!(now[before].1.len() == 2 && now[before].1[1] > first_at, "{now:?}");
+}
+
+/// A folder is given when the program is started as well, and a strip picked in the mixer is
+/// a track to look at in the arrangement.
+#[test]
+fn many_stems_are_found_again_from_the_mixer() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in 10..30 {
+        wav(dir.path(), &format!("{n} Snare.wav"), 2);
+    }
+    let mut h = empty();
+    let before = tracks(&h).len();
+    h.state_mut().open_files(vec![dir.path().to_path_buf()]);
+    h.run_steps(5);
+    assert_eq!(tracks(&h).len(), before + 20);
+    h.state_mut().mixer = true;
+    h.run_steps(5);
+    let y = h.state().view.scroll_y;
+    h.get_by_label("Strip 12 Snare").click();
+    h.run_steps(5);
+    let near = h.state().view.scroll_y;
+    h.get_by_label("Strip 17 Snare").click();
+    h.run_steps(5);
+    let far = h.state().view.scroll_y;
+    assert!(near <= far && y < far, "{y} {near} {far}");
+    // And the other way round: its strip is brought to where it can be seen.
+    assert!(h.query_by_label("Strip 29 Snare").is_none());
+    let last = h.state().session.document().tracks.iter().last().unwrap().id;
+    let mut sel = applause_edit::Selection::new();
+    sel.select_track(last);
+    h.state_mut().driver.edit.selection = sel;
+    h.run_steps(20);
+    h.get_by_label("Strip 29 Snare");
 }

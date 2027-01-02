@@ -1107,7 +1107,7 @@ impl Driver {
             R::ImportFiles { track, paths, at, fit } => {
                 let many = paths.len();
                 let song = session.document().tempo.bpm_at_tick(at);
-                let (events, failed) = session.import_files(track, &paths, at, fit);
+                let (events, failed, stems) = session.import_files(track, &paths, at, fit);
                 let now = session.document().tempo.bpm_at_tick(at);
                 let mut said = match &failed[..] {
                     [] if many == 1 => format!("Imported {}", name_of(&paths[0])),
@@ -1119,7 +1119,18 @@ impl Driver {
                     }
                 };
                 if (now / song - 1.0).abs() > 1e-6 {
-                    said += &goes_at(now);
+                    let goes = goes_at(now);
+                    said += &if many > 1 { goes.replace("at its", "at their") } else { goes };
+                }
+                if let Some(bpm) = stems.sound_like {
+                    let bpm = (bpm * 100.0).round() / 100.0;
+                    said += &format!(
+                        ". They go at about {bpm} bpm and begin beside the beat: \
+                         Stretch ▸ Set the Song's Tempo from It, on the drums, brings the two together"
+                    );
+                }
+                if stems.sides > 0 {
+                    said += ". What is called L or R is on its side";
                 }
                 done.status = Some(said);
                 events

@@ -53,8 +53,8 @@ fn place(role: Role, name: &str) -> f32 {
         // The pieces of a kit come to about what a whole one is.
         Role::Drums if has(&["kick"]) || has(&["bass"]) => -5.0,
         Role::Drums if has(&["snare", "clap", "claps"]) => -4.0,
-        Role::Drums if has(&["overheads", "room", "toms"]) => -8.0,
-        Role::Drums if has(&["hat", "hats", "hihat", "ride", "cymbals", "shaker", "perc", "percussion", "conga", "congas"]) => -12.0,
+        Role::Drums if has(&["overheads", "oh", "room", "toms", "tom"]) => -8.0,
+        Role::Drums if has(&["hat", "hats", "hihat", "hh", "ride", "crash", "cymbal", "cymbals", "shaker", "perc", "percussion", "conga", "congas"]) => -12.0,
         Role::Drums => -1.0,
         Role::Chords => -6.0,
         Role::More => -9.0,

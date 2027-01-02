@@ -104,3 +104,17 @@ fn a_folded_group_moves_and_is_stepped_over_as_one_track() {
     }
     assert!(s.document().tucked(&s.prefs().folded).is_empty());
 }
+
+#[test]
+fn a_group_of_one_kind_is_called_that() {
+    let (mut s, mut d, ids) = desk();
+    for (id, name) in ids.iter().zip(["Kick", "Snare", "Gtr", "Hat", "Toms"]) {
+        s.edit(TrackCommand::Rename { id: *id, name: name.into() });
+    }
+    for (these, name) in [([0, 1], "Drums"), ([1, 2], "Group 1"), ([3, 4], "Group 2")] {
+        select(&mut s, &mut d, &these.map(|n| ids[n]));
+        run(&mut s, &mut d, "track.group-selected");
+        let bus = d.edit.selection.track().unwrap();
+        assert_eq!(s.document().track(bus).unwrap().name, name);
+    }
+}

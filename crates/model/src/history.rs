@@ -116,6 +116,12 @@ impl History {
         &self.document
     }
 
+    /// The document as it was before the last step, which is what a hand that is still
+    /// dragging began with.
+    pub fn before(&self) -> Option<&Document> {
+        self.undo.back().map(|(_, d)| d)
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

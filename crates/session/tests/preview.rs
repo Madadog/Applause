@@ -550,3 +550,52 @@ fn one_recording_after_another_goes_in_a_clips_place() {
     assert_eq!((c.len, c.stretch, c.pitch_semitones), (len, 2.0, -2.0));
     assert!(s.in_place_of(&was, &at("none.wav"), Fit::No).is_err());
 }
+
+/// The tracks of a song as another program wrote them: drums that come in late, and a long
+/// note, at 93 and `before` seconds late.
+fn stems(dir: &Path, before: f64) -> Vec<PathBuf> {
+    let beat = f64::from(RATE) * 60.0 / 93.0;
+    let long = (beat * 4.0 * 26.0) as usize;
+    let drums = |i: usize| {
+        let at = i as f64 - before * f64::from(RATE);
+        let (n, into) = ((at / beat).floor(), at.rem_euclid(beat) as f32);
+        let hz = if n % 2.0 == 0.0 { 0.01 } else { 0.25 };
+        let on = if n >= 8.0 { 0.6 } else { 0.0 };
+        on * (-into / 2_000.0).exp() * (into * hz).sin()
+    };
+    let note = |i: usize| 0.1 * (i as f32 * 0.02).sin();
+    let write = |name: &str, s: Vec<f32>| {
+        let path = dir.join(format!("{before} {name}"));
+        applause_audio_file::write_stereo(&path, &s, &s, RATE).unwrap();
+        path
+    };
+    vec![write("01 Drums.wav", (0..long).map(drums).collect()), write("02 Pad.wav", (0..long).map(note).collect())]
+}
+
+#[test]
+fn a_song_with_nothing_in_it_goes_as_the_tracks_of_one_do() {
+    let dir = scratch();
+    let mut s = session();
+    let (_, failed, all) = s.import_files(None, &stems(dir.path(), 0.0), MusicalTime::ZERO, Fit::Tempo);
+    assert!(failed.is_empty());
+    assert_eq!((all.goes, all.sound_like), (Some(93.0), None));
+    assert_eq!(s.document().tempo.bpm_at_tick(MusicalTime::ZERO), 93.0);
+    for t in s.document().tracks.iter().skip(1) {
+        let clip = &t.audio_clips[0];
+        assert!((clip.len.beats() - 104.0).abs() < 0.01 && clip.stretch == 1.0, "{clip:?}");
+    }
+    s.undo();
+    assert_eq!(s.document().tempo, TempoMap::default());
+    // Where they begin beside the beat, it is only said.
+    let (.., all) = s.import_files(None, &stems(dir.path(), 0.2), MusicalTime::ZERO, Fit::Tempo);
+    assert_eq!((all.goes, all.sound_like), (None, Some(93.0)));
+    assert_eq!(s.document().tempo, TempoMap::default());
+    s.undo();
+    // And nobody listens for who wants files as they are, or has a song already.
+    let (.., all) = s.import_files(None, &stems(dir.path(), 0.0), MusicalTime::ZERO, Fit::No);
+    assert_eq!(all, Default::default());
+    s.undo();
+    begun(&mut s);
+    let (.., all) = s.import_files(None, &stems(dir.path(), 0.0), MusicalTime::ZERO, Fit::Tempo);
+    assert_eq!(all, Default::default());
+}

@@ -709,9 +709,11 @@ fn sounds_apart(c: &mut Ctx, name: Option<&str>) -> Outcome {
 
 fn group(c: &mut Ctx) -> Outcome {
     let taken = |name: &str| c.doc.tracks.iter().any(|t| t.name == name);
-    let name = (1..).map(|n| format!("Group {n}")).find(|n| !taken(n));
-    let bus = c.ids.track();
     let chosen = tracks(c);
+    let of = c.doc.tracks.iter().filter(|t| chosen.contains(&t.id)).map(|t| t.name.as_str());
+    let kind = crate::ops::form::named_together(of).filter(|n| !taken(n));
+    let name = kind.map(str::to_string).or_else(|| (1..).map(|n| format!("Group {n}")).find(|n| !taken(n)));
+    let bus = c.ids.track();
     let mut selection = Selection::new();
     selection.select_track(bus);
     let cmds = groups::group(c.doc, &chosen, bus, name.unwrap_or_default());

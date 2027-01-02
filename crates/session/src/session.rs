@@ -55,6 +55,8 @@ mod handover;
 mod in_place;
 mod hearing;
 mod key;
+pub mod lasting;
+pub mod stems;
 mod levels;
 mod lights;
 mod loop_moves;
@@ -176,6 +178,9 @@ struct Brought {
     len: MusicalTime,
     /// What it was brought from.
     was: Option<Was>,
+    /// What it is a clip of, and on which track.
+    source: AudioSource,
+    onto: TrackId,
 }
 
 /// One open project.
@@ -1027,6 +1032,8 @@ impl Session {
         if cmds.iter().any(keeps) {
             self.capture_plugins();
         }
+        let now = self.document();
+        let cmds = lasting::with_recordings(now, now, self.cfg.sample_rate as u32, cmds);
         let events = self.history.edit_all(cmds);
         self.after(events)
     }
@@ -1046,6 +1053,9 @@ impl Session {
     /// continues with this. See [`History::edit_all_continuing`].
     pub fn edit_all_continuing(&mut self, cmds: impl IntoIterator<Item = Command>) -> Vec<Event> {
         let cmds = self.coloured(cmds);
+        let now = self.document();
+        let was = self.history.before().unwrap_or(now);
+        let cmds = lasting::with_recordings(was, now, self.cfg.sample_rate as u32, cmds);
         let events = self.history.edit_all_continuing(cmds);
         self.after(events)
     }
@@ -1526,20 +1536,23 @@ impl Session {
     }
 
     /// Several files as one step: one after another on `track`, or with none a track each, all
-    /// beginning at `at`. With it, those that could not be read, and why.
+    /// beginning at `at`. With it, those that could not be read, and why, and what came of
+    /// their being [tracks of one song](stems).
     pub fn import_files(
         &mut self,
         track: Option<TrackId>,
         paths: &[std::path::PathBuf],
         mut at: MusicalTime,
         fit: Fit,
-    ) -> (Vec<Event>, Vec<(std::path::PathBuf, String)>) {
+    ) -> (Vec<Event>, Vec<(std::path::PathBuf, String)>, stems::Together) {
         let (mut cmds, mut failed) = (Vec::new(), Vec::new());
         let mut given = None;
+        let mut all = Vec::new();
         for path in paths {
             match self.bringing(track, path, at, fit, &mut given) {
                 Ok(brought) => {
                     cmds.extend(brought.cmds);
+                    all.push((brought.onto, path.clone(), brought.source));
                     if track.is_some() {
                         at = at + brought.len;
                     }
@@ -1547,7 +1560,33 @@ impl Session {
                 Err(why) => failed.push((path.clone(), why)),
             }
         }
-        (self.edit_all(cmds), failed)
+        let mut together = stems::Together::default();
+        if track.is_none() && all.len() > 1 {
+            let rate = self.cfg.sample_rate;
+            let heard: Vec<_> = all.iter().filter_map(|(.., s)| self.sources.get(s)).collect();
+            let named = all.iter().filter_map(|(id, path, s)| {
+                Some((*id, path.clone(), self.sources.get(s)?.channels()))
+            });
+            let sides = stems::sides(&named.collect::<Vec<_>>());
+            together.sides = sides.len();
+            cmds.extend(sides);
+            let seconds = |s: &Arc<applause_engine::Source>| s.channel(0).len() as f64 / f64::from(rate);
+            let long: Vec<f64> = heard.iter().map(seconds).collect();
+            let song = self.history.document();
+            let free = given.is_none() && fit != Fit::No && own_tempo::is_free(song);
+            if free && stems::are_one_song(&long) {
+                let heard: Vec<&applause_engine::Source> = heard.iter().map(|s| &**s).collect();
+                match stems::beat_of(&heard, rate) {
+                    Some((bpm, first)) if stems::begins_on_it(bpm, first) => {
+                        stems::go_at(&mut cmds, &song.tempo, bpm);
+                        together.goes = Some(bpm);
+                    }
+                    Some((bpm, _)) => together.sound_like = Some(bpm),
+                    None => {}
+                }
+            }
+        }
+        (self.edit_all(cmds), failed, together)
     }
 
     /// What puts a file on `track`, or on a new one if it is not one for sounds. `given` is
@@ -1608,6 +1647,7 @@ impl Session {
             }
         };
         let clip = self.ids.clip();
+        let heard = source.clone();
         let len = match own {
             Some((own, _)) => MusicalTime::from_beats(own.beats),
             None => {
@@ -1632,7 +1672,7 @@ impl Session {
             cmds.push(ClipCommand::SetAudioStretchAlgo { track, clip, algo }.into());
             cmds.push(ClipCommand::SetAudioWarp { track, clip, stretch, pitch_semitones }.into());
         }
-        Ok(Brought { cmds, len, was: own.map(|(own, moved)| Was { bpm: own.bpm, moved }) })
+        Ok(Brought { cmds, len, was: own.map(|(own, moved)| Was { bpm: own.bpm, moved }), source: heard, onto })
     }
 
     /// What a slot sounds like right now, as a patch to keep: the parameters

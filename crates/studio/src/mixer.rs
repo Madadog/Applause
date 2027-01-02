@@ -587,7 +587,16 @@ impl Mixer<'_> {
 
         ui.add_space(first as f32 * pitch);
         let left = ui.cursor().min.x - first as f32 * pitch;
-        let shown = self.shown.order()[first..last].to_vec();
+        // A track picked somewhere else is brought here too, by the least that shows it.
+        let order = self.shown.order();
+        let one = || self.sel.tracks().iter().next().filter(|_| self.sel.tracks().len() == 1);
+        let (now, id) = (one(), egui::Id::new("mixer-picked"));
+        let was = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(id, now), now));
+        if let Some(at) = now.filter(|_| now != was).and_then(|t| order.iter().position(|o| *o == t)) {
+            let min = pos2(left + at as f32 * pitch, ui.max_rect().min.y);
+            ui.scroll_to_rect(Rect::from_min_size(min, vec2(pitch, 1.0)), None);
+        }
+        let shown = order[first..last].to_vec();
         for t in shown.into_iter().filter_map(|id| self.doc.track(id)) {
             out.absorb(self.strip(ui, t));
         }

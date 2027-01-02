@@ -3389,7 +3389,8 @@ impl App {
             self.switch_to(front);
         }
         if !rest.is_empty() {
-            self.drop_files(rest, Onto::NewTrack { at: None });
+            // A folder is what is in it.
+            self.drop_in(crate::sidebar::Dragged::files(rest), Onto::NewTrack { at: None });
         }
     }
 
@@ -7138,6 +7139,17 @@ impl App {
                 let size = panel.response.rect.height();
                 self.note_size(ui.ctx(), "mixer".into(), size, |w| &mut w.mixer_height);
                 crate::calm::here(ui, panel.response.rect);
+            }
+            // A strip that is picked is a track to look at in the arrangement as well.
+            let picked = |i: &Intent| match i {
+                Intent::Cursor(edits) => edits.iter().find_map(|e| match e {
+                    applause_edit::action::Edit::Selection(sel) if sel.tracks().len() == 1 => sel.tracks().iter().next(),
+                    _ => None,
+                }),
+                _ => None,
+            };
+            if let Some(track) = asked.intents.iter().find_map(picked) {
+                self.lanes.sought_track = Some(track);
             }
             intents.extend(std::mem::take(&mut asked.intents));
             if let Some((track, at)) = asked.scroll {

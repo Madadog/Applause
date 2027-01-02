@@ -237,10 +237,10 @@ pub fn named(name: &str) -> Option<Role> {
             &[
                 "drum", "drums", "kick", "snare", "hat", "hats", "hihat", "clap", "claps", "perc",
                 "percussion", "beat", "break", "kit", "toms", "cymbals", "ride", "shaker", "conga",
-                "congas", "overheads",
+                "congas", "overheads", "oh", "hh", "cymbal", "crash", "tom",
             ],
         ),
-        (Voice, &["vocal", "vocals", "vox", "voice", "singer", "choir", "rap"]),
+        (Voice, &["vocal", "vocals", "vox", "voice", "singer", "choir", "rap", "bv", "bvs", "bgv", "bgvs"]),
         (Lead, &["lead", "solo", "melody", "tune", "hook", "riff"]),
         (Chords, &["chords", "pad", "pads", "keys", "piano", "rhodes", "organ"]),
     ];
@@ -252,6 +252,27 @@ pub fn named(name: &str) -> Option<Role> {
         return Some(Bass);
     }
     WORDS[1..].iter().find(|(_, all)| has(all)).map(|(r, _)| *r)
+}
+
+/// What tracks of these names are together, if they are all of one kind: "Drums" of a kick and
+/// a snare.
+pub fn named_together<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<&'static str> {
+    let guitar = |name: &str| {
+        let name = name.to_lowercase();
+        let mut words = name.split(|c: char| !c.is_alphanumeric());
+        words.any(|w| ["guitar", "guitars", "gtr", "gtrs", "gt", "gits"].contains(&w))
+    };
+    let kind = |name: &str| match named(name) {
+        Some(Drums) => Some("Drums"),
+        Some(Bass) => Some("Bass"),
+        Some(Voice) => Some("Vocals"),
+        _ if guitar(name) => Some("Guitars"),
+        Some(Chords) => Some("Keys"),
+        Some(Lead | More) | None => None,
+    };
+    let mut kinds = names.into_iter().map(kind);
+    let first = kinds.next()??;
+    kinds.all(|k| k == Some(first)).then_some(first)
 }
 
 impl Form {
@@ -444,6 +465,17 @@ mod tests {
             d.apply(c);
         }
         d.markers.iter().map(|m| (m.name.to_string(), m.at.0 / BAR.0)).collect()
+    }
+
+    #[test]
+    fn tracks_of_one_kind_have_a_name_together() {
+        let is = |names: &[&str], what| assert_eq!(named_together(names.iter().copied()), what, "{names:?}");
+        is(&["01_Kick", "02_Snare", "03_OH"], Some("Drums"));
+        is(&["05_Gtr L", "Guitar 2"], Some("Guitars"));
+        is(&["Lead Vox", "08_BVs"], Some("Vocals"));
+        is(&["Kick", "Bass"], None);
+        is(&["a"], None);
+        is(&[], None);
     }
 
     #[test]

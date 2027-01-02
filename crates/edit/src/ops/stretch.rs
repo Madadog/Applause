@@ -18,12 +18,13 @@
 //! "Per cent" is how long a clip is of what it would be at its recording's own speed:
 //! 200 is twice as long, at half the speed.
 
-use applause_model::clip::{AudioClip, AudioSource, ClipCommand, StretchAlgo};
+use applause_model::clip::{AudioClip, AudioSource, StretchAlgo};
 use applause_model::document::{Command, Document};
 use applause_model::ids::TrackId;
 use applause_model::lay::{AnyClip, Put};
 use applause_model::takes::TakeCommand;
 use applause_session::compile::reads_on;
+pub(super) use applause_session::session::lasting::changes;
 use applause_time::{MusicalTime, TempoMap};
 
 use super::clips::{Kind, Ref};
@@ -128,7 +129,12 @@ impl Together {
             Kind::Audio(c) => Some((r.track, c.clone())),
             Kind::Midi(_) => None,
         });
-        let clips: Vec<Placed> = audio.filter(|(_, c)| c.len > MusicalTime::ZERO).collect();
+        Self::new(audio.collect())
+    }
+
+    /// These, if there are any.
+    pub(super) fn new(mut clips: Vec<Placed>) -> Option<Self> {
+        clips.retain(|(_, c)| c.len > MusicalTime::ZERO);
         let from = clips.iter().map(|(_, c)| c.start).min()?;
         let to = clips.iter().map(|(_, c)| c.start + c.len).max()?;
         Some(Self { clips, from, to })
@@ -431,49 +437,6 @@ fn read_on(run: &mut [Placed], samples: impl Fn(MusicalTime) -> u64) {
         };
         c.offset_samples = offset + (further as f64 * rate).round() as i64;
     }
-}
-
-/// What makes `was` into `now`.
-pub(super) fn changes(track: TrackId, was: &AudioClip, now: &AudioClip) -> Vec<Command> {
-    let clip = was.id;
-    let mut cmds: Vec<ClipCommand> = Vec::new();
-    if now.start != was.start {
-        let start = now.start;
-        cmds.push(ClipCommand::Move { track, clip, start });
-    }
-    if now.len != was.len {
-        let len = now.len;
-        cmds.push(ClipCommand::Resize { track, clip, len });
-    }
-    if now.offset_samples != was.offset_samples {
-        cmds.push(ClipCommand::SetAudioOffset {
-            track,
-            clip,
-            offset_samples: now.offset_samples,
-        });
-    }
-    if (now.fade_in, now.fade_out) != (was.fade_in, was.fade_out) {
-        cmds.push(ClipCommand::SetAudioMix {
-            track,
-            clip,
-            gain_db: now.gain_db,
-            fade_in: now.fade_in,
-            fade_out: now.fade_out,
-        });
-    }
-    if now.algo != was.algo {
-        let algo = now.algo;
-        cmds.push(ClipCommand::SetAudioStretchAlgo { track, clip, algo });
-    }
-    if (now.stretch, now.pitch_semitones) != (was.stretch, was.pitch_semitones) {
-        cmds.push(ClipCommand::SetAudioWarp {
-            track,
-            clip,
-            stretch: now.stretch,
-            pitch_semitones: now.pitch_semitones,
-        });
-    }
-    cmds.into_iter().map(Command::from).collect()
 }
 
 /// The numbers of bars that `len`, at `at` in the song, is nearest to: up to three, the

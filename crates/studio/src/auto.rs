@@ -222,6 +222,8 @@ pub struct State {
     pub heights: BTreeMap<LaneId, f32>,
     /// A lane to be brought into view the next time the arrangement is drawn.
     pub sought: Option<LaneId>,
+    /// A track likewise: one that was picked in the mixer.
+    pub sought_track: Option<TrackId>,
     /// The search box for something to automate, if it is open.
     pub picker: Option<Picker>,
     /// Whether the project's automation follows its clips, told by the app

@@ -139,14 +139,39 @@ fn the_song_goes_to_a_recording() {
     }
 }
 
+/// The other tracks of a song, and what was sung to it, are not left behind.
+#[test]
+fn every_recording_goes_along_when_the_song_goes_to_one() {
+    let (mut s, mut d) = desk(drums(98.0, 0.3), 4.0);
+    let (other, at) = (TrackId(910), [0.0, 4.0, 9.0]);
+    s.edit(TrackCommand::Add { id: other, kind: TrackKind::Audio, name: "Voice".into() });
+    for (n, start) in at.into_iter().enumerate() {
+        s.edit(ClipCommand::AddAudio {
+            track: other,
+            clip: ClipId(911 + n as u64),
+            source: AudioSource::Take(41),
+            start: MusicalTime::from_beats(start),
+            len: MusicalTime::from_beats(3.0),
+            offset_samples: 0,
+        });
+    }
+    run(&mut s, &mut d, "clip.tempo-from-recording").unwrap();
+    near((first_beat(&s, 0.3) + 1.0).rem_euclid(4.0), 1.0, 0.01);
+    let tempo = &s.document().tempo;
+    let begins = tempo.seconds_at(clip(&s).start);
+    for (c, start) in s.document().track(other).unwrap().audio_clips.iter().zip(at) {
+        near(tempo.seconds_at(c.start) - begins, (start - 4.0) * 0.5, 1e-3);
+        near(tempo.seconds_at(c.start + c.len) - tempo.seconds_at(c.start), 1.5, 1e-3);
+    }
+}
+
 #[test]
 fn a_clip_that_is_played_faster_gives_the_tempo_that_is_heard() {
     let (mut s, mut d) = desk(drums(98.0, 0.0), 4.0);
     run(&mut s, &mut d, "clip.match-tempo-heard").unwrap();
     s.edit(TempoCommand::SetSegment { at: MusicalTime::ZERO, bpm: 60.0 });
     // It goes at 120, in a song that goes at half that, and lasts half its beats.
-    let len = clip(&s).len;
-    s.edit(ClipCommand::Resize { track: TRACK, clip: LOOP, len: MusicalTime(len.0 / 2) });
+    near(clip(&s).len.beats(), 16.0, 0.02);
     let said = run(&mut s, &mut d, "clip.tempo-from-recording").unwrap();
     assert!(said.contains("120 BPM"), "{said}");
     near(clip(&s).len.beats(), 32.0, 0.02);
