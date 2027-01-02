@@ -148,7 +148,7 @@ fn whole(doc: &Document) -> Vec<sections::Section> {
 fn rounds(bars: &[Bar]) -> usize {
     let n = bars.len();
     let same = |one: &usize| {
-        n % one == 0 && bars.iter().zip(&bars[*one..]).all(|(a, b)| a == b)
+        n.is_multiple_of(*one) && bars.iter().zip(&bars[*one..]).all(|(a, b)| a == b)
     };
     let fours = (4..n).step_by(4).find(same);
     fours.or_else(|| (3..n).find(same)).map_or(1, |one| n / one)
