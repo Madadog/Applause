@@ -305,8 +305,9 @@ mod tests {
 
         m.filter = "rev".into();
         let names: Vec<&str> = m.rows(&c).iter().map(|o| o.name.as_str()).collect();
+        // By name first, then what has a sound of its own called that.
         assert_eq!(
-            names,
+            names[..4],
             [
                 "Reverb",
                 "Convolution Reverb",
@@ -314,6 +315,7 @@ mod tests {
                 "Spring Reverb"
             ]
         );
+        assert!(!names.contains(&"PolySynth") && names.len() < all);
 
         m.filter = "zzzz".into();
         assert!(m.rows(&c).is_empty());
