@@ -2577,6 +2577,9 @@ impl App {
             .collect();
         let t = self.session.transient();
         let doc = self.session.document();
+        let sel = self.driver.edit.selection.clips();
+        let selected = doc.tracks.iter().flat_map(|t| &t.audio_clips).filter(|c| sel.contains(c.id));
+        let selected: Vec<_> = selected.collect();
         if own_time {
             if std::mem::take(&mut self.fit_roll_time) {
                 let (view, fit) = (&mut self.roll_view, self.settings.roll_fit);
@@ -2593,6 +2596,8 @@ impl App {
             clip: &clip,
             voice: voice.as_deref(),
             others: &others,
+            clips: selected.len(),
+            changed: selected.iter().any(|c| !c.timing.sung().is_empty()),
             there: self.session.waveforms().of(&clip.source).is_some(),
             view: if own_time { &mut self.roll_view } else { &mut self.view },
             state: &mut self.voice_roll,

@@ -1458,6 +1458,7 @@ impl<'a> Arrange<'a> {
                         });
                         ui.menu_button("Pitch", |ui| {
                             row(ui, "Correct the Pitch of a Voice", "clip.tune-voice");
+                            row(ui, "Hold the Notes Steady…", "clip.steady-voice");
                             row(ui, "As It Was Sung", "clip.as-sung");
                             ui.separator();
                             row(ui, "Show the Notes, to Move Them", "view.open-piano");

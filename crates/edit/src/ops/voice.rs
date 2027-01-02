@@ -157,13 +157,30 @@ pub fn corrected(
     let Some((_, first)) = run.first() else {
         return Vec::new();
     };
+    let raised = raised(first);
+    each(doc, rate, run, voice, |n| {
+        n.by = onto(tones, n.pitch, raised);
+        did.notes += 1;
+        did.far += n.by.abs();
+    })
+}
+
+/// Do `way` to every note that is played in `run`.
+pub fn each(
+    doc: &Document,
+    rate: u32,
+    run: &[Placed],
+    voice: &Voice,
+    mut way: impl FnMut(&mut Note),
+) -> Vec<Command> {
+    let Some((_, first)) = run.first() else {
+        return Vec::new();
+    };
     let heard: Vec<(f64, f64)> = run.iter().map(|(_, c)| played(doc, rate, c)).collect();
     let mut all = notes(voice, &first.timing, &[]);
     for n in &mut all {
         if heard.iter().any(|(from, to)| n.from < *to && *from < n.to) {
-            n.by = onto(tones, n.pitch, raised(first));
-            did.notes += 1;
-            did.far += n.by.abs();
+            way(n);
         }
     }
     set(run, &sung(&first.timing, &all))

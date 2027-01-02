@@ -233,6 +233,9 @@ pub fn voice(sides: &[&[f32]], rate: f32) -> Voice {
 
 /// Shorter than this, in seconds, what has a pitch is no note of its own.
 const BLIP: f64 = 0.02;
+/// Shorter than this, it is on the way to a note, if there is one so near.
+const WAY: f64 = 0.04;
+const BESIDE: f64 = 0.03;
 /// The pitch is somewhere else once it is this far from where the note is, in semitones,
 /// for so many points.
 const AWAY: f32 = 0.8;
@@ -242,26 +245,38 @@ const POINTS: usize = 3;
 /// would write it down, without what is over in a moment; but what is seen here can be
 /// put right.
 fn with_short_ones(line: &[f32], step: f64, mut notes: Vec<Heard>) -> Vec<Heard> {
-    let mut more: Vec<Heard> = Vec::new();
+    let melody = notes.len();
     for (from, to) in left_over(line, step, &notes) {
         let Some(pitch) = middle((line, 1), from as i64, to as i64) else {
             continue;
         };
         let new = Heard { from: from as f64 * step, to: to as f64 * step, pitch };
-        // The beginning or the end of the note it touches, if that is about as high.
+        // The beginning or the end of the note beside it, if that is about as high: the
+        // voice in a consonant, or the way from one note to the next.
         let long = new.to - new.from;
-        let near = 2.0 * step;
-        let of_it = |n: &Heard| long < BLIP || long < PIECE && (n.pitch - pitch).abs() < 1.5;
-        let after = notes.iter().position(|n| (n.from - new.to).abs() <= near && of_it(n));
-        let before = notes.iter().position(|n| (new.from - n.to).abs() <= near && of_it(n));
-        match (after, before) {
-            (Some(n), _) => notes[n].from = new.from,
-            (_, Some(n)) => notes[n].to = new.to,
-            _ if long >= BLIP => more.push(new),
-            _ => {}
+        // Of the quick ones found here each may be a note, so they are not put together.
+        let far = |k: usize| match long {
+            x if x < WAY => 3.0,
+            x if x < PIECE && k < melody => 1.5,
+            _ => 0.0,
+        };
+        let apart = |n: &Heard| (new.from - n.to).max(n.from - new.to);
+        let off = |n: &Heard| (n.pitch - pitch).abs();
+        let of = (notes.iter().enumerate())
+            .filter(|(k, n)| apart(n) < BESIDE && off(n) < far(*k))
+            .min_by(|(_, a), (_, b)| off(a).total_cmp(&off(b)))
+            .map(|(k, _)| k);
+        match of {
+            Some(k) => {
+                let n = &mut notes[k];
+                (n.from, n.to) = (n.from.min(new.from), n.to.max(new.to));
+                let place = |at: f64| (at / step).round() as i64;
+                n.pitch = middle((line, 1), place(n.from), place(n.to)).unwrap_or(n.pitch);
+            }
+            None if long >= BLIP => notes.push(new),
+            None => {}
         }
     }
-    notes.extend(more);
     notes.sort_by(|a, b| a.from.total_cmp(&b.from));
     notes
 }

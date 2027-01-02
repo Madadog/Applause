@@ -265,3 +265,36 @@ fn a_note_of_a_twentieth_of_a_second_is_dragged_too() {
     let now = sung(&h);
     assert!(now.len() == 1 && now[0].1 > 1.0, "{now:?}");
 }
+
+/// With several clips selected and no note picked, the buttons are for all of them.
+#[test]
+fn what_is_done_to_no_note_in_particular_is_done_to_every_selected_clip() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = rig();
+    let next = ClipId(12);
+    h.state_mut().session.edit(ClipCommand::AddAudio {
+        track: TRACK,
+        clip: next,
+        source: AudioSource::Take(1),
+        start: MusicalTime::BEAT * 20,
+        len: MusicalTime::BEAT * 8,
+        offset_samples: 0,
+    });
+    let mut sel = applause_edit::Selection::new();
+    sel.select_clip(TRACK, CLIP);
+    sel.add_clip(TRACK, next);
+    h.state_mut().dispatch(vec![Intent::cursor(applause_edit::action::Edit::Selection(sel))]);
+    h.run_steps(3);
+    assert!(h.query_by_label("2 clips").is_some());
+    let changed = |h: &Harness<'static, App>| -> Vec<usize> {
+        let track = h.state().session.document().track(TRACK).unwrap();
+        track.audio_clips.iter().map(|c| c.timing.sung().len()).collect()
+    };
+    h.get_by_label("Onto the Keys").click();
+    h.run_steps(3);
+    assert!(changed(&h).iter().all(|n| *n >= 3), "{:?}", changed(&h));
+    settle(&mut h);
+    h.get_by_label("As It Was Sung").click();
+    h.run_steps(3);
+    assert_eq!(changed(&h), [0, 0]);
+}

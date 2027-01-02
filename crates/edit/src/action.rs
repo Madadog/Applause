@@ -490,6 +490,11 @@ pub enum Request {
         clips: Vec<(TrackId, applause_model::ids::ClipId)>,
         tones: crate::ops::tonal::Tones,
     },
+    /// Take so much of the wavering out of every note in them, 0 to 1.
+    SteadyVoice {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+        much: f32,
+    },
     /// Have these clips and the song go at one tempo with their beats on one another, by
     /// listening to them — see [`crate::ops::beat`].
     OneTempo {

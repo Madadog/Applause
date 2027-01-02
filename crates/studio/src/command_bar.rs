@@ -540,6 +540,7 @@ impl Menu {
 /// rather than from the bar, which is for what every project has.
 const INSIDE: &[(&str, &str)] = &[
     ("Recording", "Clip"),
+    ("Pitch of a Voice", "Clip"),
     ("Volume Line", "Clip"),
     ("Timing", "Clip"),
     ("Resampling", "Settings"),
@@ -738,6 +739,7 @@ pub const MENUS: &[Menu] = &[
                 "clip.loosen",
                 "clip.as-played",
                 "clip.tune-voice",
+                "clip.steady-voice",
                 "clip.as-sung",
                 "clip.toggle-reverse-selected",
                 "clip.set-offset-selected",
@@ -760,7 +762,6 @@ pub const MENUS: &[Menu] = &[
             ]),
             Group::ids(&["clip.cut-silence-selected", "clip.remove-noise"]),
             Group::ids(&["clip.melody-to-notes", "clip.drums-to-notes"]),
-            Group::ids(&["clip.tune-voice", "clip.as-sung"]),
             // How long it lasts, and what that does to it.
             Group::ids(&[
                 "clip.fit-to-bars",
@@ -777,6 +778,11 @@ pub const MENUS: &[Menu] = &[
             // How it is read when its length or pitch is not its own.
             Group::ids(&["clip.resample-"]),
         ],
+    },
+    // How high a voice sings.
+    Menu {
+        label: "Pitch of a Voice",
+        groups: &[Group::ids(&["clip.tune-voice", "clip.steady-voice", "clip.as-sung"])],
     },
     // How loud it is from one moment to the next.
     Menu {

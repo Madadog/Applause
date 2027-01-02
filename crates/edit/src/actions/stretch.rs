@@ -79,6 +79,12 @@ pub fn install(r: &mut Registry) {
             .needs(is_retimed, "Select an audio clip first")
             .or_say(|c| has_audio(c).then_some("Nothing in it was moved")),
         Action::new("clip.tune-voice", "Correct the Pitch of a Voice", k, tune).needs(has_audio, "Select an audio clip first"),
+        Action::new("clip.steady-voice", "Hold the Notes of a Voice Steady…", k, steady)
+            .needs(has_audio, "Select an audio clip first")
+            .asking(ActionParam::Number {
+                prompt: "How much of the wavering is taken out (%)",
+                default: Some(|_| 50.0),
+            }),
         Action::new("clip.as-sung", "Pitch as It Was Sung", k, as_sung)
             .needs(|c| clips(c).iter().any(|r| is_tuned(&r.kind)), "Select an audio clip first")
             .or_say(|c| has_audio(c).then_some("No note of it was changed")),
@@ -213,6 +219,14 @@ fn tune(c: &mut Ctx) -> Outcome {
     let tones = c.prefs.scale.map_or(Tones::ALL, Tones::of_scale);
     let clips = all.clips().iter().map(|(track, c)| (*track, c.id)).collect();
     Outcome::request(Request::TuneVoice { clips, tones })
+}
+
+fn steady(c: &mut Ctx) -> Outcome {
+    let (Some(all), Some(much)) = (together(c), c.number()) else {
+        return Outcome::refused("no audio clip is selected");
+    };
+    let clips = all.clips().iter().map(|(track, c)| (*track, c.id)).collect();
+    Outcome::request(Request::SteadyVoice { clips, much: (much / 100.0).clamp(0.0, 1.0) as f32 })
 }
 
 fn as_sung(c: &mut Ctx) -> Outcome {

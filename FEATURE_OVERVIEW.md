@@ -1039,7 +1039,9 @@ Limits:
   - Every stretch that has a pitch is a note to take hold of, down to a fiftieth of a
     second. One shorter than a tenth gets to where it is dragged within its own length.
   - **Steadier** beside the keys takes out as much of the wavering within a note as you
-    like, for the picked notes or for all. *Cut in Two Here* in a right-click is for two
+    like, for the picked notes or for all. With several clips selected and no
+    note picked, it and the buttons beside it are for all of those clips; so is *Hold
+    the Notes Steady…* in a right-click on the clips ▸ Pitch (**[Menu]** *Pitch of a Voice*, in Clip). *Cut in Two Here* in a right-click is for two
     notes that were heard as one.
   - The pieces of a recording that was cut up and still reads on are changed together, so
     a cut in a note is not heard. A clip that is played higher or lower shows its notes

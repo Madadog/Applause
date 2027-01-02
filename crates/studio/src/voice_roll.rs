@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use egui::{pos2, vec2, Align2, CursorIcon, FontId, Key, Pos2, Rect, Response, Sense, Stroke, Ui};
 
-use applause_edit::action::Edit;
+use applause_edit::action::{Edit, Value};
 use applause_edit::focus::{Focus, PanelId};
 use applause_edit::ops::tonal::Tones;
 use applause_edit::ops::voice::{self, Note};
@@ -106,6 +106,10 @@ pub struct VoiceRoll<'a> {
     pub voice: Option<&'a Voice>,
     /// The other clips of the track that are in sight, with what is sung in each.
     pub others: &'a [(AudioClip, Arc<Voice>)],
+    /// How many recordings are selected, and whether a note of one of them was changed.
+    /// What is done to no note in particular is done to all those clips.
+    pub clips: usize,
+    pub changed: bool,
     /// Whether there is a recording to listen to.
     pub there: bool,
     pub view: &'a mut View,
@@ -584,22 +588,28 @@ impl VoiceRoll<'_> {
         let any = self.any_picked(all);
         let these: Vec<&Note> =
             all.iter().filter(|n| if any { self.state.has(n) } else { here(n) }).collect();
+        // All the selected clips, as long as no notes are picked out of this one.
+        let whole = !any && self.clips > 1;
         let many = match (any, these.len()) {
+            _ if whole => format!("{} clips", self.clips),
             (true, 1) => "1 note picked".into(),
             (true, n) => format!("{n} notes picked"),
             (false, 1) => "1 note".into(),
             (false, n) => format!("{n} notes"),
         };
         ui.label(egui::RichText::new(many).color(theme::text_dim()).size(10.5));
-        if these.is_empty() {
+        if these.is_empty() && !whole {
             return out;
         }
         let wide = vec2(room.width(), 18.0);
         let onto = egui::Button::new(self.nearest_said()).min_size(wide);
         if ui.add(onto).on_hover_text("Put each note in the middle of the nearest key").clicked() {
-            out.extend(self.changed(all, &here, |n| self.meant(n)));
+            match whole {
+                true => out.push(Intent::act("clip.tune-voice")),
+                false => out.extend(self.changed(all, &here, |n| self.meant(n))),
+            }
         }
-        let mean = these.iter().map(|n| n.steady).sum::<f32>() / these.len() as f32;
+        let mean = these.iter().map(|n| n.steady).sum::<f32>() / these.len().max(1) as f32;
         let mut steady = self.state.steady.unwrap_or(mean) * 100.0;
         ui.label(egui::RichText::new("Steadier").color(theme::text_dim()).size(10.5));
         ui.spacing_mut().slider_width = (room.width() - 44.0).max(20.0);
@@ -613,11 +623,21 @@ impl VoiceRoll<'_> {
         // One edit for the whole drag.
         if let Some(steady) = self.state.steady.filter(|_| !slid.dragged() && !slid.has_focus()) {
             self.state.steady = None;
-            out.extend(self.changed(all, &here, |n| n.steady = steady));
+            match whole {
+                true => {
+                    let much = Value::Number(f64::from(steady) * 100.0);
+                    out.push(Intent::act_with("clip.steady-voice", much));
+                }
+                false => out.extend(self.changed(all, &here, |n| n.steady = steady)),
+            }
         }
         let back = egui::Button::new("As It Was Sung").min_size(wide);
-        if ui.add_enabled(these.iter().any(|n| n.is_changed()), back).clicked() {
-            out.extend(self.changed(all, &here, |n| (n.by, n.steady) = (0.0, 0.0)));
+        let changed = if whole { self.changed } else { these.iter().any(|n| n.is_changed()) };
+        if ui.add_enabled(changed, back).clicked() {
+            match whole {
+                true => out.push(Intent::act("clip.as-sung")),
+                false => out.extend(self.changed(all, &here, |n| (n.by, n.steady) = (0.0, 0.0))),
+            }
         }
         out
     }

@@ -1390,6 +1390,23 @@ impl Driver {
                 done.status = Some(did.said());
                 session.edit_all(cmds)
             }
+            R::SteadyVoice { clips, much } => {
+                use crate::ops::voice;
+                let rate = session.sample_rate() as u32;
+                let (mut notes, mut cmds) = (0, Vec::new());
+                for run in voice::runs(session.document(), rate, &clips) {
+                    let heard = session.voice_of(&run[0].1.source)?;
+                    cmds.extend(voice::each(session.document(), rate, &run, &heard, |n| {
+                        n.steady = much;
+                        notes += 1;
+                    }));
+                }
+                done.status = Some(match notes {
+                    0 => "No note is heard in it".into(),
+                    n => format!("{} held {:.0}% steadier", many(n, "note"), much * 100.0),
+                });
+                session.edit_all(cmds)
+            }
             R::OneTempo { clips, song, keep } => {
                 use crate::ops::beat;
                 let these = beat::listened_to(&clips);

@@ -112,3 +112,13 @@ fn a_clip_that_is_cut_moved_up_and_stretched_is_in_tune_as_it_is_heard() {
     assert!(clips.len() == 2 && clips[0].timing == clips[1].timing && !clips[0].timing.is_plain());
     near(heard(&mut s, 3), [58.0, 60.0, 63.0, 57.0]);
 }
+
+#[test]
+fn the_wavering_is_taken_out_of_every_note() {
+    let (mut s, mut d) = desk();
+    let much = applause_edit::action::Value::Number(75.0);
+    let done = d.run(&mut s, "clip.steady-voice", Some(much)).expect("it is there");
+    assert_eq!(done.status.as_deref(), Some("4 notes held 75% steadier"));
+    let timing = &s.document().track(TRACK).unwrap().audio_clips[0].timing;
+    assert!(timing.sung().len() == 4 && timing.sung().iter().all(|n| n.by == 0.0 && n.steady == 0.75));
+}
