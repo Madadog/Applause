@@ -191,7 +191,7 @@ impl Spot {
     /// The numbers of the tablature on a line of music: where the middle of each
     /// is, whose, and what it is of.
     fn numbers<'a>(&'a self, line: &'a Line) -> impl Iterator<Item = Number<'a>> + 'a {
-        let groups = self.frame.groups.iter().filter_map(|g| g.tab.is_some().then_some(g));
+        let groups = self.frame.groups.iter().filter(|g| g.tab.is_some());
         groups.flat_map(move |g| {
             line.bars.iter().flat_map(move |p| {
                 let inks = &p.laid.staves[g.staves.clone()];

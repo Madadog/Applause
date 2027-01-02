@@ -467,6 +467,13 @@ mod tests {
                 cents: -31.25,
             }
             .into(),
+            NoteCommand::SetString {
+                track: TrackId(1),
+                clip: ClipId(10),
+                note: NoteId(11),
+                string: Some(2),
+            }
+            .into(),
             NoteCommand::SetRelease {
                 track: TrackId(1),
                 clip: ClipId(10),
@@ -1419,6 +1426,13 @@ mod tests {
                 clip: ClipId(10),
                 note: NoteId(11),
                 cents: 13.5,
+            }
+            .into(),
+            NoteCommand::SetString {
+                track: TrackId(1),
+                clip: ClipId(10),
+                note: NoteId(12),
+                string: Some(4),
             }
             .into(),
             NoteCommand::SetRelease {

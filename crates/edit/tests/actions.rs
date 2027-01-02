@@ -55,6 +55,9 @@ const POINT_B: i64 = 4 * BEAT + 61;
 // The fixture
 // ---------------------------------------------------------------------------
 
+/// The bench whose tracks are written as tablature too.
+const TABLATURE: &str = "a track with tablature";
+
 struct Bench {
     name: &'static str,
     history: History,
@@ -919,6 +922,18 @@ fn benches() -> Vec<Bench> {
             b.history.edit(NoteCommand::SetTune { track, clip, note, cents: 12.0 });
             b
         },
+        // A track with tablature, a note of it on a
+        // string somebody chose.
+        {
+            let mut b = Bench::new(TABLATURE, true, Clipboard::Empty, false);
+            let (clip, held) = b.edit.selection.notes_by_clip().next().expect("notes are selected");
+            let note = held.iter().next().expect("and one of them first");
+            let tracks = &b.history.document().tracks;
+            let track = tracks.iter().find(|t| t.clips.iter().any(|c| c.id == clip));
+            let track = track.expect("the clip is on a track").id;
+            b.history.edit(NoteCommand::SetString { track, clip, note, string: Some(3) });
+            b
+        },
         // Two mixes held against each other.
         {
             let mut b = Bench::new("two mixes", true, Clipboard::Empty, false);
@@ -1041,6 +1056,13 @@ fn every_action_is_reachable_and_lands_where_it_is_reachable() {
             let doc = bench.history.document().clone();
             let mut ids = bench.ids.clone();
             let mut ctx = Ctx::new(&bench.edit, &doc, &mut ids);
+            if bench.name == TABLATURE {
+                let tab = applause_model::prefs::Staff {
+                    tab: Some(Default::default()),
+                    ..Default::default()
+                };
+                ctx.prefs.staves = doc.tracks.iter().map(|t| (t.id, tab)).collect();
+            }
             ctx.transient = bench.transient;
             ctx.entropy = 0x5eed;
 

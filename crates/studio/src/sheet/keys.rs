@@ -31,6 +31,8 @@ pub fn bind(m: &mut Keymap) {
         (Mods::SHIFT, Named::Down, "note.nudge-down"),
         (Mods::NONE, Named::Right, "sheet.next-note"),
         (Mods::NONE, Named::Left, "sheet.previous-note"),
+        (Mods::ALT, Named::Up, "note.string-up"),
+        (Mods::ALT, Named::Down, "note.string-down"),
         (Mods::ALT, Named::Right, "note.nudge-right"),
         (Mods::ALT, Named::Left, "note.nudge-left"),
     ] {

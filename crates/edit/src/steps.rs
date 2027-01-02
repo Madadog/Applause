@@ -307,6 +307,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 N::MarkChanged { track, .. }
                 | N::PhraseChanged { track, .. }
                 | N::ReleaseChanged { track, .. }
+                | N::StringChanged { track, .. }
                 | N::ChannelChanged { track, .. } => (kind(6, "note", "changed"), track),
             };
             return on(k, t);

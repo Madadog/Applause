@@ -226,6 +226,10 @@ pub struct Expression {
     /// and what it is [bent](Expr::Pitch) by comes on top.
     #[serde(default, skip_serializing_if = "is_still")]
     pub tune: f32,
+    /// The string it is to be fingered on in tablature, counted from the one by
+    /// the thumb, where somebody chose it. Without one the fingering does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub string: Option<u8>,
 }
 
 /// The furthest a note may be off its key, in cents.
@@ -382,6 +386,15 @@ impl Expression {
                 }
                 .into()
             }))
+            .chain(self.string.map(|string| {
+                NoteCommand::SetString {
+                    track,
+                    clip,
+                    note,
+                    string: Some(string),
+                }
+                .into()
+            }))
     }
 
     /// The same curves for a note that now starts `by` later than it did — a
@@ -397,6 +410,7 @@ impl Expression {
             channel: self.channel,
             release: self.release,
             tune: self.tune,
+            string: self.string,
             ..Default::default()
         };
         for which in Expr::ALL {
@@ -654,6 +668,14 @@ pub enum NoteCommand {
         #[param(min = -2400.0, max = 2400.0)]
         cents: f32,
     },
+    /// Say which string a note is fingered on, or leave it to the fingering: see
+    /// [`Expression::string`].
+    SetString {
+        track: TrackId,
+        clip: ClipId,
+        note: NoteId,
+        string: Option<u8>,
+    },
 }
 
 /// What actually changed inside a clip.
@@ -734,6 +756,12 @@ pub enum NoteEvent {
         clip: ClipId,
         note: NoteId,
         cents: f32,
+    },
+    StringChanged {
+        track: TrackId,
+        clip: ClipId,
+        note: NoteId,
+        string: Option<u8>,
     },
 }
 
@@ -1014,6 +1042,28 @@ impl Document {
                 .into()]
             }
 
+            C::SetString {
+                track,
+                clip,
+                note,
+                string,
+            } => {
+                let Some(c) = self.clip_mut(track, clip) else {
+                    return reject(format!("no such clip {clip} on track {track}"));
+                };
+                match c.notes.iter_mut().find(|n| n.id == note) {
+                    Some(n) => n.expression.string = string,
+                    None => return reject(format!("no such note {note} in clip {clip}")),
+                }
+                vec![E::StringChanged {
+                    track,
+                    clip,
+                    note,
+                    string,
+                }
+                .into()]
+            }
+
             C::SetTune {
                 track,
                 clip,
@@ -1156,6 +1206,16 @@ impl Document {
             } => {
                 if let Some(n) = self.note_mut(*track, *clip, *note) {
                     n.expression.release = *release;
+                }
+            }
+            E::StringChanged {
+                track,
+                clip,
+                note,
+                string,
+            } => {
+                if let Some(n) = self.note_mut(*track, *clip, *note) {
+                    n.expression.string = *string;
                 }
             }
             E::TuneChanged {
@@ -1371,6 +1431,19 @@ fn diff_expression(
                 clip,
                 note: now.id,
                 release: now.expression.release,
+            }
+            .into(),
+        );
+    }
+    if was.string != now.expression.string {
+        emit(
+            events,
+            work,
+            NoteEvent::StringChanged {
+                track,
+                clip,
+                note: now.id,
+                string: now.expression.string,
             }
             .into(),
         );

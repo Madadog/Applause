@@ -32,6 +32,8 @@ pub struct Played {
     pub at: MusicalTime,
     pub len: MusicalTime,
     pub pitch: u8,
+    /// The string somebody put it on, for its tablature.
+    pub string: Option<u8>,
 }
 
 /// One note, as it is written: on the grid, named, and on a staff.

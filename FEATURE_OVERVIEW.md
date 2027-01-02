@@ -1816,8 +1816,11 @@ Besides the tools (1–4) and the keys above:
   where they are usually played, as little moving of the hand as will do, and a
   note that rings on keeps its string. Pointing at a note says its string and
   fret, or that these strings have not got it, and then it has no number. Click a
-  number to select its note. A fingering cannot be changed by hand, and there are
-  no signs for bends and slides.
+  number to select its note, and drag it to another string to have it played
+  there: the notes beside it make room. Alt+Up and Alt+Down do that from the
+  keyboard, and **[Menu]** Notes ▸ Play on Whichever String Suits
+  (`note.string-any`) takes it back. The string is saved with the note. It is for
+  reading: the sound is the same. There are no signs for bends and slides.
 - Words — what is written on the notes stands in a line under the track's staves,
   a syllable to a moment, and the notes make room for it.
 - On paper — **[GUI]** **Export** on the sheet: **Score as PDF…** is the whole
@@ -1844,6 +1847,7 @@ notes are never touched.
 | Right-click a note | erase it |
 | Click nothing | move the playhead (writing: add a note) |
 | Up / Down | a step; with Shift a semitone, with Ctrl an octave |
+| Alt+Up / Alt+Down | in tablature, the string above or below |
 | Left / Right | the note before or after; with Alt, nudge in time |
 | `1`–`7` | 64th, 32nd, 16th, eighth, quarter, half, whole |
 | `.` `t` Ctrl+`3` | dot, tie on one more, triplet |

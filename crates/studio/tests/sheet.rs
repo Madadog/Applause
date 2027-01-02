@@ -723,6 +723,23 @@ fn a_track_has_tablature_that_can_be_clicked_and_is_kept_with_the_project() {
     let n = ours(id).unwrap();
     assert!(sel.notes(clip).is_some_and(|s| s.contains(n.id)));
 
+    // Dragged to the next string that has it, it stays there.
+    let p = here[2].2;
+    let down = vec2(0.0, spot(&h).sp * 1.5);
+    drag(&mut h, at, at + down);
+    let string = |h: &H| {
+        let n = notes(h, clip).into_iter().find(|n| name_of(clip, n.id) == id).unwrap();
+        (n.pitch, n.expression.string)
+    };
+    assert_eq!(string(&h), (open[p.string as usize] + p.fret, Some(p.string - 1)));
+    let there = |h: &H| spot(h).frets().iter().find(|f| f.1 == id).unwrap().2;
+    assert_eq!(there(&h).string, p.string - 1);
+    assert_eq!(open[p.string as usize - 1] + there(&h).fret, string(&h).0);
+    key(&mut h, Key::ArrowUp, Modifiers::ALT);
+    assert_eq!(string(&h).1, Some(p.string));
+    act(&mut h, "note.string-any");
+    assert_eq!(string(&h).1, None);
+
     // A click among the strings writes nothing: there is no step to read there.
     act(&mut h, "sheet.toggle-writing");
     click(&mut h, pos2(at.x + 9.0, at.y + 2.0));

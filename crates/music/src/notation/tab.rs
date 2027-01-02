@@ -131,8 +131,13 @@ impl Neck {
     }
 
     /// Where to play the notes of a part, which are in order of time. What is
-    /// not there is off the neck, or one more than the strings can sound.
-    pub fn finger(&self, notes: &[ReadNote]) -> BTreeMap<NoteRef, Place> {
+    /// not there is off the neck, or one more than the strings can sound. Those in
+    /// `chosen` are on that string, if it has them.
+    pub fn finger(
+        &self,
+        notes: &[ReadNote],
+        chosen: &BTreeMap<NoteRef, u8>,
+    ) -> BTreeMap<NoteRef, Place> {
         let mut out = BTreeMap::new();
         if self.n == 0 {
             return out;
@@ -152,7 +157,7 @@ impl Neck {
             };
             let (now, after) = rest.split_at(n);
             rest = after;
-            let holds = self.holds(now);
+            let holds = self.holds(now, chosen);
             let mut here = Vec::with_capacity(holds.len());
             let mut states = Vec::with_capacity(holds.len());
             for hold in holds {
@@ -186,10 +191,21 @@ impl Neck {
     }
 
     /// The ways to hold some notes at once, the easiest of them.
-    fn holds(&self, notes: &[ReadNote]) -> Vec<Hold> {
+    fn holds(&self, notes: &[ReadNote], chosen: &BTreeMap<NoteRef, u8>) -> Vec<Hold> {
         let mut found = Vec::new();
+        let on = |n: &ReadNote| {
+            let s = *chosen.get(&n.id)? as usize;
+            (s < self.n && self.fret(s, n.pitch).is_some()).then_some(s)
+        };
+        let fixed: Vec<Option<usize>> = match chosen.is_empty() {
+            true => Vec::new(),
+            false => notes.iter().map(on).collect(),
+        };
         // The fewer places a note has, the sooner it is given one.
-        let places = |n: &ReadNote| (0..self.n).filter(|s| self.fret(*s, n.pitch).is_some()).count();
+        let places = |n: &ReadNote| {
+            let free = || (0..self.n).filter(|s| self.fret(*s, n.pitch).is_some()).count();
+            on(n).map_or_else(free, |_| 1)
+        };
         let mut order: Vec<(usize, usize)> = (notes.iter().enumerate())
             .map(|(k, n)| (places(n), k))
             .filter(|(places, _)| *places > 0)
@@ -202,9 +218,16 @@ impl Neck {
             let middle = by[by.len() / 2];
             order.retain(|(_, k)| *k != middle);
         }
-        // Nearly always all of them can be held.
-        let mut tries = 0;
-        self.place(notes, &order, &mut [None; MOST], &mut found, &mut tries);
+        // Nearly always all of them can be held. Where somebody chose strings that
+        // takes a stretch for it does, and two notes on one string part again.
+        let anywhere = fixed.iter().any(|f| f.is_some());
+        let ways = [(&fixed[..], REACH), (&fixed[..], u8::MAX), (&[][..], REACH)];
+        for (fixed, reach) in if anywhere { &ways[..] } else { &ways[2..] } {
+            if found.is_empty() {
+                let mut by = Placing { notes, fixed, reach: *reach, found: &mut found, tries: 0 };
+                self.place(&mut by, &order, &mut [None; MOST]);
+            }
+        }
         // Or without as few of them as will do, and the ones in the middle first.
         let by = |k: usize| (order.iter().filter(|(_, o)| notes[*o].pitch < notes[k].pitch)).count();
         let edge = |k: usize| by(k).min(order.len() - 1 - by(k).min(order.len() - 1));
@@ -222,8 +245,8 @@ impl Neck {
                 .filter(|(i, _)| set >> i & 1 == 0)
                 .map(|(_, o)| *o)
                 .collect();
-            let mut tries = 0;
-            self.place(notes, &kept, &mut [None; MOST], &mut found, &mut tries);
+            let mut by = Placing { notes, fixed: &[], reach: REACH, found: &mut found, tries: 0 };
+            self.place(&mut by, &kept, &mut [None; MOST]);
             if !found.is_empty() {
                 break;
             }
@@ -238,32 +261,31 @@ impl Neck {
     }
 
     /// Put the notes left on the strings left, every way there is.
-    fn place(
-        &self,
-        notes: &[ReadNote],
-        left: &[(usize, usize)],
-        on: &mut On,
-        found: &mut Vec<On>,
-        tries: &mut usize,
-    ) {
-        *tries += 1;
-        if *tries > TRIES {
+    fn place(&self, by: &mut Placing, left: &[(usize, usize)], on: &mut On) {
+        by.tries += 1;
+        if by.tries > TRIES {
             return;
         }
         let Some(((_, k), left)) = left.split_first() else {
-            found.push(*on);
+            by.found.push(*on);
             return;
         };
         for s in 0..self.n {
-            let Some(_) = self.fret(s, notes[*k].pitch).filter(|_| on[s].is_none()) else {
+            let elsewhere = by.fixed.get(*k).copied().flatten().is_some_and(|f| f != s);
+            if elsewhere || on[s].is_some() || self.fret(s, by.notes[*k].pitch).is_none() {
                 continue;
-            };
+            }
             on[s] = Some(*k as u8);
-            if self.span(notes, on).is_none_or(|(low, high)| high - low <= REACH) {
-                self.place(notes, left, on, found, tries);
+            if self.span(by.notes, on).is_none_or(|(low, high)| high - low <= by.reach) {
+                self.place(by, left, on);
             }
             on[s] = None;
         }
+    }
+
+    /// The fret a note would have on a string, for somebody who is moving it there.
+    pub fn there(&self, string: usize, pitch: u8) -> Option<u8> {
+        (string < self.n).then(|| self.fret(string, pitch)).flatten()
     }
 
     fn frets_of<'a>(&'a self, notes: &'a [ReadNote], on: &'a On) -> impl Iterator<Item = u8> + 'a {
@@ -313,6 +335,17 @@ impl Neck {
             out.push(Hold { on, frets, hand, cost });
         }
     }
+}
+
+/// What [`Neck::place`] works on.
+struct Placing<'a> {
+    notes: &'a [ReadNote],
+    /// The string each of them has to be on. Empty is none of them.
+    fixed: &'a [Option<usize>],
+    /// How many frets they may be apart.
+    reach: u8,
+    found: &'a mut Vec<On>,
+    tries: usize,
 }
 
 /// Which of the notes of a moment is on each string.
@@ -365,9 +398,8 @@ impl State {
                 continue;
             }
             // A string has one note at a time, and a fret one finger on it.
-            if hold.on[s].is_some() {
-                cost += 1.5;
-            } else if *fret > 0 && !(hold.hand..hold.hand + 4).contains(fret) {
+            let away = *fret > 0 && !(hold.hand..hold.hand + 4).contains(fret);
+            if hold.on[s].is_some() || away {
                 cost += 1.5;
             }
         }
@@ -428,7 +460,7 @@ mod tests {
     /// string from the lowest, `x` for one that is silent.
     fn tab(neck: &Neck, moments: &[&[u8]], len: i64) -> Vec<String> {
         let notes = notes(moments, 960, len);
-        let at = neck.finger(&notes);
+        let at = neck.finger(&notes, &BTreeMap::new());
         (0..moments.len() as i64)
             .map(|i| {
                 let mut line = vec!["x".to_string(); neck.strings()];
@@ -474,7 +506,7 @@ mod tests {
         let lead: Vec<[u8; 1]> = [72, 69, 67, 64, 69, 72, 74, 72].map(|p| [p]).to_vec();
         let lead: Vec<&[u8]> = lead.iter().map(|p| &p[..]).collect();
         let n = notes(&lead, 960, 960);
-        let at = guitar().finger(&n);
+        let at = guitar().finger(&n, &BTreeMap::new());
         let frets: Vec<u8> = n.iter().map(|n| at[&n.id].fret).collect();
         let held = || frets.iter().filter(|f| **f > 0);
         assert!(held().max().unwrap() - held().min().unwrap() <= 5, "{frets:?}");
@@ -494,16 +526,34 @@ mod tests {
     fn a_capo_moves_the_nought() {
         let n = notes(&[&[45, 49, 52, 57, 61, 69]], 960, 960);
         let neck = Tab::of(&[40, 45, 50, 55, 59, 64], 2).neck().unwrap();
-        let at = neck.finger(&n);
+        let at = neck.finger(&n, &BTreeMap::new());
         assert_eq!(n.iter().map(|n| at[&n.id].fret).collect::<Vec<_>>(), [3, 2, 0, 0, 0, 3]);
         assert_eq!((0..6).map(|s| neck.name(s)).collect::<Vec<_>>(), ["E", "A", "D", "G", "B", "E"]);
+    }
+
+    #[test]
+    fn a_note_put_on_a_string_stays_there_and_the_others_make_room() {
+        let n = notes(&[&[48, 52, 55, 60, 64], &[64]], 960, 960);
+        let (e, c) = (n[4].id, n[3].id);
+        let place = |string, fret| Some(Place { string, fret });
+        let at = |chosen: &[(NoteRef, u8)]| guitar().finger(&n, &chosen.iter().copied().collect());
+        assert_eq!(at(&[]).get(&e).copied(), place(5, 0));
+        let moved = at(&[(e, 4)]);
+        assert_eq!(moved.get(&e).copied(), place(4, 5));
+        assert_eq!(moved.get(&c).copied(), place(3, 5), "not where the other went");
+        assert_eq!(moved.len(), n.len());
+        // A stretch is what was asked for, a string without the note is not, and
+        // two notes cannot have one string.
+        assert_eq!(at(&[(e, 2)]).get(&e).copied(), place(2, 14));
+        assert_eq!(at(&[(e, 9)]), at(&[]));
+        assert_eq!(at(&[(e, 4), (c, 4)]).len(), n.len());
     }
 
     #[test]
     fn what_no_hand_can_hold_loses_notes_and_not_the_rest() {
         let many: Vec<u8> = (40..76).step_by(3).collect();
         let n = notes(&[&[20], &many, &[64], &[30, 64], &[40, 41]], 960, 960);
-        let at = guitar().finger(&n);
+        let at = guitar().finger(&n, &BTreeMap::new());
         let played = |i: i64| n.iter().filter(|n| n.at == i * 960 && at.contains_key(&n.id)).count();
         assert_eq!([played(0), played(2), played(3)], [0, 1, 1]);
         assert!(played(1) >= 4, "{}", played(1));

@@ -30,6 +30,7 @@ fn part(t: u64, bars: i64) -> Vec<Played> {
             at: MusicalTime(at + sloppy as i64),
             len: MusicalTime((len - 60).max(40)),
             pitch,
+            string: None,
         });
     };
     let chords = [[0u8, 4, 7], [9, 12, 16], [5, 9, 12], [7, 11, 14]];
@@ -156,5 +157,25 @@ fn what_it_costs() {
             ms(edit),
             ms(again),
         );
+    }
+}
+
+/// The fingering goes through the whole part after every edit, so ten minutes of
+/// a busy one has to be worked out in about a frame.
+#[test]
+#[ignore = "a benchmark: prints, proves nothing"]
+fn what_tablature_costs() {
+    use applause_music::notation::Tab;
+    let bars = song_bars(300);
+    let neck = Tab::of(&[40, 45, 50, 55, 59, 64], 0).neck();
+    for (name, t) in [("chords", 0), ("sixteenths", 1), ("bass line", 2)] {
+        let notes = part(t, 300);
+        for neck in [None, neck] {
+            let how = Options { neck, ..Options::default() };
+            let start = std::time::Instant::now();
+            Part::default().read(&notes, &bars, &[], &how);
+            let took = start.elapsed().as_secs_f64() * 1000.0;
+            println!("{name}, {} notes, tablature {}: {took:.1} ms", notes.len(), neck.is_some());
+        }
     }
 }

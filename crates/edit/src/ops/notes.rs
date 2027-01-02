@@ -986,6 +986,10 @@ pub(crate) fn express(g: &Group, n: &Note, to: &Expression) -> Vec<Command> {
         let cents = to.tune;
         cmds.push(NoteCommand::SetTune { track, clip, note, cents }.into());
     }
+    if n.expression.string != to.string {
+        let string = to.string;
+        cmds.push(NoteCommand::SetString { track, clip, note, string }.into());
+    }
     if n.expression.release != to.release {
         let release = to.release;
         cmds.push(NoteCommand::SetRelease { track, clip, note, release }.into());
@@ -1004,6 +1008,7 @@ pub(super) fn joined(run: &[&Note], sounds: &dyn Fn(&Note) -> f32) -> Expression
         phrase: run.iter().find_map(|n| n.expression.phrase),
         channel: run.first().map_or(0, |n| n.expression.channel),
         tune: run.first().map_or(0.0, |n| n.expression.tune),
+        string: run.first().and_then(|n| n.expression.string),
         release: run.last().map_or(0.0, |n| n.expression.release),
         ..Expression::default()
     };

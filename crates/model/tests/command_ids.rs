@@ -144,6 +144,8 @@ fn note_ids() {
         "note.set-channel",
         "note.set-release",
         "note.set-tune",
+        // The string it is fingered on in tablature.
+        "note.set-string",
     ]);
 }
 

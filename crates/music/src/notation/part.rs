@@ -101,7 +101,10 @@ impl Part {
         }
         self.neck = how.neck.filter(|_| !drums);
         self.places = (self.neck.as_ref())
-            .map(|neck| neck.finger(&self.reading.notes))
+            .map(|neck| {
+                let chosen = notes.iter().filter_map(|n| Some((n.id, n.string?))).collect();
+                neck.finger(&self.reading.notes, &chosen)
+            })
             .unwrap_or_default();
         self.index(bars);
         self.kept.resize(self.clefs.len(), Vec::new());

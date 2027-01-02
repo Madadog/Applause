@@ -35,6 +35,8 @@ pub(super) enum Grab {
     None,
     /// The selected notes, by one of them: where it was pressed.
     Notes { lead: Lead, y: f32 },
+    /// A number of the tablature, to another string.
+    String { lead: Lead, from: u8 },
     /// A rubber band, from a place on the canvas with the scrolling taken out,
     /// and the notes selected before it.
     Band { from: Pos2, kept: Selection },
@@ -55,6 +57,8 @@ struct Hit {
     track: TrackId,
     /// When it is written, in the song.
     at: i64,
+    /// It was its number in the tablature, on this string.
+    string: Option<u8>,
 }
 
 /// A place a note could be written.
@@ -148,9 +152,10 @@ impl Page<'_> {
                         if !self.selected(h.head.id) {
                             out.push(self.select(&h, many));
                         }
-                        Grab::Notes {
-                            lead: self.lead(&h),
-                            y: p.y,
+                        let lead = self.lead(&h);
+                        match h.string {
+                            Some(from) => Grab::String { lead, from },
+                            None => Grab::Notes { lead, y: p.y },
                         }
                     }
                     None => Grab::Band {
@@ -197,6 +202,27 @@ impl Page<'_> {
                     let cmds = ops_score::step(self.doc, &groups, by, self.heard);
                     if by != 0 && !cmds.is_empty() {
                         out.push(Intent::Command(cmds));
+                    }
+                }
+            }
+            Grab::String { lead, from } => {
+                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                out.push(Intent::Audition(lead.sound(lead.pitch)));
+                let to = self.string_at(spot, lead, p);
+                if let Some((at, _, fret)) = to {
+                    self.moved(ui, spot, at, fret);
+                }
+                if resp.drag_stopped() {
+                    spot.grab = Grab::None;
+                    let to = to.filter(|(_, s, fret)| *s != from && fret.is_some());
+                    if let Some((_, string, _)) = to {
+                        let set = NoteCommand::SetString {
+                            track: lead.track,
+                            clip: clip_of(lead.id),
+                            note: note_of(lead.id),
+                            string: Some(string),
+                        };
+                        out.push(Intent::Command(vec![set.into()]));
                     }
                 }
             }
@@ -317,6 +343,7 @@ impl Page<'_> {
                         head: *h,
                         track: spot.frame.staves[s].track,
                         at: spot.score.bars()[placed.bar].at + h.at,
+                        string: None,
                     };
                     best = Some((d, hit));
                 }
@@ -330,11 +357,40 @@ impl Page<'_> {
                     head: *n.head,
                     track: n.group.track,
                     at: spot.score.bars()[n.bar].at + n.head.at,
+                    string: Some(n.place.string),
                 };
                 best = Some((d, hit));
             }
         }
         best.map(|(_, h)| h)
+    }
+
+    /// The string of a note's tablature that is nearest to the pointer: where its
+    /// number would stand there, which string, and the fret, if it has the note.
+    fn string_at(&self, spot: &mut Spot, lead: Lead, p: Pos2) -> Option<(Pos2, u8, Option<u8>)> {
+        let neck = spot.score.neck(lead.track)?;
+        let line = &spot.lines[self.line_at(spot, p)?];
+        let all = spot.lines.iter().flat_map(|l| spot.numbers(l));
+        let x = all.into_iter().find(|n| n.head.id == lead.id)?.at.x;
+        let g = spot.frame.groups.iter().find(|g| g.track == lead.track)?;
+        let far = |s: &usize| (spot.string(line, g, *s) - p.y).abs();
+        let s = (0..neck.strings()).min_by(|a, b| far(a).total_cmp(&far(b)))?;
+        Some((pos2(x, spot.string(line, g, s)), s as u8, neck.there(s, lead.pitch)))
+    }
+
+    /// A number where a drag has got it to. A string without the note says so.
+    fn moved(&self, ui: &Ui, spot: &Spot, at: Pos2, fret: Option<u8>) {
+        let p = ui.painter_at(spot.canvas);
+        let (says, ink) = match fret {
+            Some(f) => (f.to_string(), theme::note_selected()),
+            None => ("–".to_string(), theme::meter_clip()),
+        };
+        let font = egui::FontId::proportional(spot.sp * 1.75);
+        let galley = p.layout_no_wrap(says, font, ink);
+        let r = Rect::from_center_size(at, galley.size() + egui::vec2(6.0, 2.0));
+        p.rect_filled(r, 3.0, theme::row_focus());
+        p.rect_stroke(r, 3.0, Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+        p.galley(at - galley.size() * 0.5, galley, ink);
     }
 
     fn lead(&self, h: &Hit) -> Lead {

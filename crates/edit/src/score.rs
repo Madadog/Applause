@@ -402,6 +402,7 @@ fn played(t: &Track, open: &[ClipId]) -> Vec<Played> {
                 at: c.start + n.start,
                 len: n.len.min(c.len - n.start),
                 pitch: n.pitch,
+                string: n.expression.string,
             });
         }
     }
@@ -451,6 +452,9 @@ fn fingerprint(t: &Track, open: &[ClipId]) -> u64 {
         for n in &c.notes {
             mix(n.id.0 ^ ((n.pitch as u64) << 56));
             mix((n.start.0 as u64) ^ ((n.len.0 as u64) << 32));
+            if let Some(s) = n.expression.string {
+                mix(s as u64 + 1);
+            }
         }
     }
     h

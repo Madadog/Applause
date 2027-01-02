@@ -26,6 +26,7 @@ fn played(notes: &[N]) -> Vec<Played> {
             at: ticks(*at),
             len: ticks(*len),
             pitch: *pitch,
+            string: None,
         })
         .collect();
     out.sort_by_key(|n| (n.at, n.pitch));

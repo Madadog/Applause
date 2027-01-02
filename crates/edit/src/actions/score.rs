@@ -5,6 +5,8 @@
 use std::sync::Arc;
 
 use applause_model::command::Category;
+use applause_model::document::Command;
+use applause_model::note::NoteCommand;
 
 use super::*;
 use crate::action::{Action, ActionParam, Ctx, Outcome, Picking, Registry, Request};
@@ -65,6 +67,30 @@ pub fn install(r: &mut Registry) {
             }
         })
         .when(has_notes),
+        // Towards the thinnest string is up, as tablature has it.
+        Action::new("note.string-up", "Play on the String Above", n, |c| {
+            onto_string(c, 1)
+        })
+        .when(has_tablature),
+        Action::new("note.string-down", "Play on the String Below", n, |c| {
+            onto_string(c, -1)
+        })
+        .when(has_tablature),
+        Action::new("note.string-any", "Play on Whichever String Suits", n, |c| {
+            let set = |(g, n): (&ops::notes::Group, &applause_model::note::Note)| {
+                let (track, clip, note) = (g.track, g.clip, n.id);
+                NoteCommand::SetString { track, clip, note, string: None }.into()
+            };
+            let groups = notes(c);
+            let all = groups.iter().flat_map(|g| g.notes.iter().map(move |n| (g, n)));
+            let chosen = all.filter(|(_, n)| n.expression.string.is_some());
+            Outcome::commands(chosen.map(set).collect())
+        })
+        .when(|c| {
+            let groups = notes(c);
+            let mut all = groups.iter().flat_map(|g| &g.notes);
+            all.any(|n| n.expression.string.is_some())
+        }),
         Action::new(
             "project.export-musicxml",
             "Export Score as MusicXML…",
@@ -98,6 +124,49 @@ fn step(c: &mut Ctx, n: i32) -> Outcome {
     match ops_score::step(c.doc, &notes(c), n, &heard(c)) {
         cmds if cmds.is_empty() => Outcome::refused("there is nothing further that way"),
         cmds => Outcome::commands(cmds),
+    }
+}
+
+/// Whether notes are selected on a track that is written as tablature too.
+fn has_tablature(c: &Ctx) -> bool {
+    has_notes(c) && notes(c).iter().any(|g| c.prefs.staff(g.track).tab.is_some())
+}
+
+/// Move the selected notes to the next string that has them, `way` up or down.
+fn onto_string(c: &mut Ctx, way: isize) -> Outcome {
+    let groups = notes(c);
+    let mut want: Vec<Want> = Vec::new();
+    for g in &groups {
+        if !want.iter().any(|w| w.track == g.track) {
+            want.push(crate::neck::want(c.doc, g.track, c.prefs.staff(g.track)));
+        }
+    }
+    let open: Vec<_> = groups.iter().map(|g| g.clip).collect();
+    let mut score = Score::default();
+    score.look(c.doc, (0, 0), &heard(c), &want, &open, Look::default());
+    let mut cmds: Vec<Command> = Vec::new();
+    for g in &groups {
+        let Some(neck) = score.neck(g.track) else {
+            continue;
+        };
+        for n in &g.notes {
+            let id = crate::score::name_of(g.clip, n.id);
+            let Some(now) = score.place(g.track, id) else {
+                continue;
+            };
+            let strings = std::iter::successors(Some(now.string as isize + way), |s| Some(s + way));
+            let to = (strings.take_while(|s| (0..neck.strings() as isize).contains(s)))
+                .find(|s| neck.there(*s as usize, n.pitch).is_some());
+            if let Some(to) = to {
+                let (track, clip, note) = (g.track, g.clip, n.id);
+                let string = Some(to as u8);
+                cmds.push(NoteCommand::SetString { track, clip, note, string }.into());
+            }
+        }
+    }
+    match cmds.is_empty() {
+        true => Outcome::refused("no string that way has these notes"),
+        false => Outcome::commands(cmds),
     }
 }
 
