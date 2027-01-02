@@ -65,11 +65,15 @@ fn voice() -> Vec<f32> {
 
 /// The recording alone in its song, opened as a double-click on it does.
 fn rig() -> Harness<'static, App> {
+    rig_of(voice())
+}
+
+fn rig_of(voice: Vec<f32>) -> Harness<'static, App> {
     let mut a = App::new();
     a.settings.theme = Theme::Dark;
     a.mixer = false;
     a.freeze_meters = true;
-    a.session.adopt_take(1, vec![voice()]);
+    a.session.adopt_take(1, vec![voice]);
     a.session.edit(TrackCommand::Add { id: TRACK, kind: TrackKind::Audio, name: "Voice".into() });
     a.session.edit(ClipCommand::AddAudio {
         track: TRACK,
@@ -216,4 +220,48 @@ fn the_keys_are_for_the_notes_and_not_for_the_clip() {
     assert!(clip(&h).timing.is_plain());
     press(&mut h, Modifiers::NONE, Key::Delete);
     assert_eq!(clip(&h).id, CLIP);
+}
+
+/// The notes of the clip after it are seen too, and one of them is dragged as any is.
+#[test]
+fn a_note_of_the_clip_beside_it_is_dragged_as_well() {
+    let mut h = rig();
+    let next = ClipId(12);
+    h.state_mut().session.edit(ClipCommand::AddAudio {
+        track: TRACK,
+        clip: next,
+        source: AudioSource::Take(1),
+        start: MusicalTime::BEAT * 12,
+        len: MusicalTime::BEAT * 8,
+        offset_samples: 0,
+    });
+    h.state_mut().dispatch(vec![Intent::act("view.zoom-out"), Intent::act("view.zoom-out")]);
+    h.run_steps(3);
+    assert_eq!(h.state().voice_target(), Some((TRACK, CLIP)));
+    h.snapshot("voice-roll-beside");
+    // The third note of the second clip, a second of which is two beats.
+    let (from, to) = (at(&h, 6.5, 62.35), at(&h, 6.5, 64.0));
+    go(&mut h, from, to);
+    drop(&mut h, to);
+    assert_eq!(h.state().voice_target(), Some((TRACK, next)));
+    assert!(sung(&h).is_empty(), "the first clip was changed");
+    let track = h.state().session.document().track(TRACK).unwrap();
+    let other = track.audio_clips.iter().find(|c| c.id == next).unwrap();
+    let now = other.timing.sung();
+    assert!(now.len() == 1 && now[0].by > 1.0, "{now:?}");
+}
+
+/// What is only touched in passing has a box to take hold of as well, and not only a line.
+#[test]
+fn a_note_of_a_twentieth_of_a_second_is_dragged_too() {
+    let mut short = vec![0.0f32; 4 * 48_000];
+    // The third note, and of that no more than this.
+    let part = 2 * 48_000 + 12_000..2 * 48_000 + 14_880;
+    short[part.clone()].copy_from_slice(&voice()[part]);
+    let mut h = rig_of(short);
+    let (from, to) = (at(&h, 2.28, 62.35), at(&h, 2.28, 64.0));
+    go(&mut h, from, to);
+    drop(&mut h, to);
+    let now = sung(&h);
+    assert!(now.len() == 1 && now[0].1 > 1.0, "{now:?}");
 }

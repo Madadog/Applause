@@ -49,13 +49,20 @@ impl Note {
 /// All notes of `voice` as `timing` has them, in order. One is cut in two at each of
 /// `splits` that is in it.
 pub fn notes(voice: &Voice, timing: &Timing, splits: &[f64]) -> Vec<Note> {
+    notes_in(voice, timing, splits, (f64::NEG_INFINITY, f64::INFINITY))
+}
+
+/// Those of them that sound at some time within `part` of the recording, without
+/// looking at the others.
+pub fn notes_in(voice: &Voice, timing: &Timing, splits: &[f64], part: (f64, f64)) -> Vec<Note> {
     let sung = timing.sung();
-    let changed = sung.iter().filter_map(|s| {
+    let within = |from: f64, to: f64| from < part.1 && to > part.0;
+    let changed = sung.iter().filter(|s| within(s.from, s.to)).filter_map(|s| {
         let Sung { from, to, by, steady } = *s;
         Some(Note { from, to, pitch: voice.middle(from, to)?, by, steady })
     });
     let mut out: Vec<Note> = changed.collect();
-    for heard in &voice.notes {
+    for heard in voice.notes.iter().filter(|n| within(n.from, n.to)) {
         let (mut from, end) = (heard.from, heard.to);
         // Where the note stops being one that nobody changed, and where it goes on.
         let mut stops: Vec<(f64, f64)> = sung.iter().map(|s| (s.from, s.to)).collect();
@@ -64,7 +71,9 @@ pub fn notes(voice: &Voice, timing: &Timing, splits: &[f64]) -> Vec<Note> {
         stops.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (stop, on) in stops {
             let to = stop.min(end);
-            if to - from >= SHORTEST {
+            // One that is whole is a note however short it is; what is left of one is not.
+            let whole = from == heard.from && to == end;
+            if whole || to - from >= SHORTEST {
                 let pitch = voice.middle(from, to).unwrap_or(heard.pitch);
                 out.push(Note { from, to, pitch, by: 0.0, steady: 0.0 });
             }
@@ -73,6 +82,7 @@ pub fn notes(voice: &Voice, timing: &Timing, splits: &[f64]) -> Vec<Note> {
             }
         }
     }
+    out.retain(|n| within(n.from, n.to));
     out.sort_by(|a, b| a.from.total_cmp(&b.from));
     out
 }

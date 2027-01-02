@@ -6,8 +6,13 @@
 //! recording is sung so: see [`applause_edit::ops::voice`] for what that changes. When it
 //! was sung is not this one's: see [`crate::arrange::moments`].
 //!
+//! A voice is soon cut into many clips, so the notes of the track's other clips are there
+//! too, paler. A press on one of them goes over to its clip, and can go on as a drag.
+//!
 //! What is picked here, and where notes were cut in two before anything was done to them,
 //! is nobody else's, and is forgotten with the window.
+
+use std::sync::Arc;
 
 use egui::{pos2, vec2, Align2, CursorIcon, FontId, Key, Pos2, Rect, Response, Sense, Stroke, Ui};
 
@@ -16,7 +21,7 @@ use applause_edit::focus::{Focus, PanelId};
 use applause_edit::ops::tonal::Tones;
 use applause_edit::ops::voice::{self, Note};
 use applause_edit::ops::tighten;
-use applause_edit::Snap;
+use applause_edit::{Selection, Snap};
 use applause_model::clip::AudioClip;
 use applause_model::document::Document;
 use applause_model::ids::{ClipId, TrackId};
@@ -83,6 +88,14 @@ struct Shown {
     rect: Rect,
 }
 
+impl Shown {
+    /// Whether `p` is near enough to it to be meant for it.
+    fn holds(&self, p: Pos2) -> bool {
+        let size = self.rect.size().max(vec2(LEAST_W, LEAST_H));
+        Rect::from_center_size(self.rect.center(), size).contains(p)
+    }
+}
+
 pub struct VoiceRoll<'a> {
     pub doc: &'a Document,
     pub rate: u32,
@@ -91,6 +104,8 @@ pub struct VoiceRoll<'a> {
     pub clip: &'a AudioClip,
     /// What is sung in its recording, once that is known.
     pub voice: Option<&'a Voice>,
+    /// The other clips of the track that are in sight, with what is sung in each.
+    pub others: &'a [(AudioClip, Arc<Voice>)],
     /// Whether there is a recording to listen to.
     pub there: bool,
     pub view: &'a mut View,
@@ -129,6 +144,8 @@ impl VoiceRoll<'_> {
             out.push(Intent::cursor(Edit::Focus(Focus::Panel(PANEL))));
         }
 
+        let others = self.beside(canvas);
+        out.extend(self.cross(ui, &resp, canvas, &all, &others));
         let dragged = self.dragging(ui, &resp, canvas, &all);
         let mut now = dragged.clone().unwrap_or_else(|| all.clone());
         if let Some(steady) = self.state.steady {
@@ -143,7 +160,7 @@ impl VoiceRoll<'_> {
             .map(|n| Shown { note: *n, rect: self.rect_of(n, canvas) })
             .collect();
 
-        self.paint(ui, canvas, &shown);
+        self.paint(ui, canvas, &shown, &others);
         if let Some(band) = self.state.band.take() {
             let tint = theme::selected().gamma_multiply(0.15);
             ui.painter_at(canvas).rect_filled(band, 0.0, tint);
@@ -176,9 +193,57 @@ impl VoiceRoll<'_> {
         }
     }
 
+    /// The notes of the other clips, each with which clip it is of.
+    fn beside(&self, canvas: Rect) -> Vec<(ClipId, Shown)> {
+        let mut out = Vec::new();
+        for (clip, voice) in self.others {
+            let part = voice::played(self.doc, self.rate, clip);
+            for note in voice::notes_in(voice, &clip.timing, &[], part) {
+                let rect = self.rect_in(clip, &note, canvas);
+                out.push((clip.id, Shown { note, rect }));
+            }
+        }
+        out
+    }
+
+    /// Over to another clip, for a press on a note of it.
+    fn cross(
+        &mut self,
+        ui: &Ui,
+        resp: &Response,
+        canvas: Rect,
+        all: &[Note],
+        others: &[(ClipId, Shown)],
+    ) -> Option<Intent> {
+        let p = ui.input(|i| i.pointer.interact_pos()).filter(|_| resp.contains_pointer())?;
+        // One of its own is in front.
+        if all.iter().any(|n| self.rect_of(n, canvas).contains(p)) {
+            return None;
+        }
+        let (clip, note) = others.iter().rev().find(|(_, s)| s.holds(p))?;
+        if !resp.dragged() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        let pressed = ui.input(|i| i.pointer.any_pressed());
+        if !pressed || !resp.is_pointer_button_down_on() {
+            return None;
+        }
+        // The view stays as it is: what was pressed stays under the pointer.
+        self.state.framed = Some(*clip);
+        self.state.splits.clear();
+        self.state.picked = vec![note.note.from];
+        let mut sel = Selection::new();
+        sel.select_clip(self.track, *clip);
+        Some(Intent::cursor(Edit::Selection(sel)))
+    }
+
     /// Where the moment `at` of the recording is on the canvas.
     fn x_of(&self, at: f64) -> f32 {
-        let heard = tighten::heard_at(self.doc, self.rate, self.clip, at);
+        self.x_in(self.clip, at)
+    }
+
+    fn x_in(&self, clip: &AudioClip, at: f64) -> f32 {
+        let heard = tighten::heard_at(self.doc, self.rate, clip, at);
         self.view.x_of(MusicalTime::from_beats(self.doc.tempo.beat_at_seconds(heard)))
     }
 
@@ -189,20 +254,28 @@ impl VoiceRoll<'_> {
     }
 
     fn y_of(&self, pitch: f32, canvas: Rect) -> f32 {
-        let pitch = pitch + voice::raised(self.clip);
+        self.y_in(self.clip, pitch, canvas)
+    }
+
+    fn y_in(&self, clip: &AudioClip, pitch: f32, canvas: Rect) -> f32 {
+        let pitch = pitch + voice::raised(clip);
         canvas.min.y + self.state.pitch.y_sounding(pitch, canvas.height())
     }
 
     fn rect_of(&self, n: &Note, canvas: Rect) -> Rect {
-        let (a, b) = (self.x_of(n.from), self.x_of(n.to));
+        self.rect_in(self.clip, n, canvas)
+    }
+
+    fn rect_in(&self, clip: &AudioClip, n: &Note, canvas: Rect) -> Rect {
+        let (a, b) = (self.x_in(clip, n.from), self.x_in(clip, n.to));
         let (a, b) = (a.min(b) + canvas.min.x, a.max(b) + canvas.min.x);
         // No further than the clip goes.
         let edge = |at| canvas.min.x + self.view.x_of(at);
-        let (left, right) = (edge(self.clip.start), edge(self.clip.start + self.clip.len));
+        let (left, right) = (edge(clip.start), edge(clip.start + clip.len));
         let (a, b) = (a.max(left), b.min(right));
         let h = (self.state.pitch.key_h - 1.0).max(3.0);
-        let middle = pos2((a + b) * 0.5, self.y_of(n.now(), canvas));
-        Rect::from_center_size(middle, vec2((b - a - 1.0).max(1.0), h))
+        let middle = pos2((a + b) * 0.5, self.y_in(clip, n.now(), canvas));
+        Rect::from_center_size(middle, vec2((b - a - 1.0).max(2.0), h))
     }
 
     fn any_picked(&self, all: &[Note]) -> bool {
@@ -281,11 +354,7 @@ impl VoiceRoll<'_> {
 
     /// The note at `p`, the last one that is drawn first.
     fn at<'s>(shown: &'s [Shown], p: Pos2) -> Option<&'s Shown> {
-        let holds = |s: &&Shown| {
-            let size = s.rect.size().max(vec2(LEAST_W, LEAST_H));
-            Rect::from_center_size(s.rect.center(), size).contains(p)
-        };
-        shown.iter().rev().find(holds)
+        shown.iter().rev().find(|s| s.holds(p))
     }
 
     /// The drag under way: every note as it is to be, if notes are what is dragged.
@@ -553,7 +622,7 @@ impl VoiceRoll<'_> {
         out
     }
 
-    fn paint(&self, ui: &Ui, canvas: Rect, shown: &[Shown]) {
+    fn paint(&self, ui: &Ui, canvas: Rect, shown: &[Shown], others: &[(ClipId, Shown)]) {
         let p = ui.painter_at(canvas);
         p.rect_filled(canvas, 0.0, theme::roll_white());
         let (h, row) = (canvas.height(), self.state.pitch.key_h);
@@ -587,6 +656,9 @@ impl VoiceRoll<'_> {
             p.rect_filled(r, 0.0, theme::outside());
         }
 
+        for (_, s) in others.iter().filter(|(_, s)| s.rect.intersects(canvas)) {
+            p.rect_filled(s.rect, 3.0, theme::clip_audio().gamma_multiply(0.35));
+        }
         for s in shown.iter().filter(|s| s.rect.intersects(canvas)) {
             let picked = self.state.has(&s.note);
             let fill = if picked { theme::note_selected() } else { theme::clip_audio() };

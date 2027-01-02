@@ -222,6 +222,8 @@ pub enum Chosen {
 pub fn show(
     ui: &mut Ui,
     browsing: &mut Browsing,
+    // What the track it goes on is called.
+    on: &str,
     catalogue: &Catalogue,
     scan: &PluginScan,
 ) -> Chosen {
@@ -229,11 +231,18 @@ pub fn show(
     let mut open = true;
 
     let screen = ui.ctx().viewport_rect();
-    egui::Window::new(match browsing.slot {
+    let what = match browsing.slot {
         PluginSlot::Instrument => "Instrument",
         PluginSlot::Fx(_) if browsing.notes == Notes::Only => "Effect for Notes",
         PluginSlot::Fx(_) => "Insert",
-    })
+    };
+    // A name as long as a line would make the window as wide as that.
+    let on = match on.char_indices().nth(28) {
+        Some((end, _)) => format!("{}…", &on[..end]),
+        None => on.to_string(),
+    };
+    egui::Window::new(format!("{what} on {on}"))
+    .id(egui::Id::new(("plugin-picker", what)))
     .open(&mut open)
     .collapsible(false)
     .resizable(true)

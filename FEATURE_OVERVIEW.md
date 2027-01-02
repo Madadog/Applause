@@ -1030,6 +1030,11 @@ Limits:
     box to pick several, which then go together. The arrow keys move them by a semitone,
     with Shift by an octave and with Alt by ten cents; Delete puts them back. A
     double-click puts a note on the nearest key, and a second one puts it back.
+  - The notes of the track's other clips are there too, paler, so a voice cut into many
+    pieces is seen as one tune. Press on one to go over to its clip; the same press can
+    go on as a drag.
+  - Every stretch that has a pitch is a note to take hold of, down to a fiftieth of a
+    second. One shorter than a tenth gets to where it is dragged within its own length.
   - **Steadier** beside the keys takes out as much of the wavering within a note as you
     like, for the picked notes or for all. *Cut in Two Here* in a right-click is for two
     notes that were heard as one.
@@ -2477,7 +2482,7 @@ lane with points is in charge for the whole song, not only under its clips.
 
 - CLAP + LV2 + VST3 hosting, plus the built-in shelf — **[GUI]** the rack: an
   instrument slot and an insert chain per track, with a picker listing what this
-  machine actually has, tagged by format. What is typed there finds a built-in by what
+  machine actually has, tagged by format. Its title says which track it is for. What is typed there finds a built-in by what
   it is used for as well as by its name ("voice", "rhodes", "echo", "ducking"), and from
   three letters on the **sounds** that come with the built-ins, by name or heading, under
   the plugins: picking one puts the plugin there with that sound, as one undo.

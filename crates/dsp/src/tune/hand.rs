@@ -47,8 +47,10 @@ impl Hand {
 
     /// How much of `t` is that note's: all, none, or some on the way in and out.
     fn here(&self, n: &Note, t: i64) -> f32 {
+        // A short one is there at once, or it would be over before it got anywhere.
+        let slide = self.slide.min(0.5 * (n.to - n.from) as f32).max(1.0);
         let part = |x: i64| {
-            let x = (x as f32 / self.slide + 0.5).clamp(0.0, 1.0);
+            let x = (x as f32 / slide + 0.5).clamp(0.0, 1.0);
             x * x * (3.0 - 2.0 * x)
         };
         part(t - n.from) * part(n.to - t)
@@ -224,7 +226,82 @@ pub fn voice(sides: &[&[f32]], rate: f32) -> Voice {
             None => notes.push(n),
         }
     }
-    Voice { line, step: hop as f64 / f64::from(rate), notes }
+    let step = hop as f64 / f64::from(rate);
+    let notes = with_short_ones(&line, step, notes);
+    Voice { line, step, notes }
+}
+
+/// Shorter than this, in seconds, what has a pitch is no note of its own.
+const BLIP: f64 = 0.02;
+/// The pitch is somewhere else once it is this far from where the note is, in semitones,
+/// for so many points.
+const AWAY: f32 = 0.8;
+const POINTS: usize = 3;
+
+/// `notes`, with one wherever else `line` has a pitch. The melody is heard as somebody
+/// would write it down, without what is over in a moment; but what is seen here can be
+/// put right.
+fn with_short_ones(line: &[f32], step: f64, mut notes: Vec<Heard>) -> Vec<Heard> {
+    let mut more: Vec<Heard> = Vec::new();
+    for (from, to) in left_over(line, step, &notes) {
+        let Some(pitch) = middle((line, 1), from as i64, to as i64) else {
+            continue;
+        };
+        let new = Heard { from: from as f64 * step, to: to as f64 * step, pitch };
+        // The beginning or the end of the note it touches, if that is about as high.
+        let long = new.to - new.from;
+        let near = 2.0 * step;
+        let of_it = |n: &Heard| long < BLIP || long < PIECE && (n.pitch - pitch).abs() < 1.5;
+        let after = notes.iter().position(|n| (n.from - new.to).abs() <= near && of_it(n));
+        let before = notes.iter().position(|n| (new.from - n.to).abs() <= near && of_it(n));
+        match (after, before) {
+            (Some(n), _) => notes[n].from = new.from,
+            (_, Some(n)) => notes[n].to = new.to,
+            _ if long >= BLIP => more.push(new),
+            _ => {}
+        }
+    }
+    notes.extend(more);
+    notes.sort_by(|a, b| a.from.total_cmp(&b.from));
+    notes
+}
+
+/// The stretches of `line` that have a pitch and are in none of `notes`, cut where it
+/// goes to another one.
+fn left_over(line: &[f32], step: f64, notes: &[Heard]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut notes = notes.iter().peekable();
+    // Where the stretch began, its pitches added up, and for how long it has been away.
+    let mut now: Option<(usize, f32)> = None;
+    let mut away = 0;
+    for (k, pitch) in line.iter().enumerate() {
+        let at = (k as f64 + 0.5) * step;
+        while notes.next_if(|n| n.to <= at).is_some() {}
+        if pitch.is_nan() || notes.peek().is_some_and(|n| n.from <= at) {
+            out.extend(now.take().map(|(from, _)| (from, k)));
+            away = 0;
+            continue;
+        }
+        let Some((from, sum)) = &mut now else {
+            now = Some((k, *pitch));
+            continue;
+        };
+        let so_far = k - *from - away;
+        if (pitch - *sum / so_far as f32).abs() < AWAY {
+            *sum += *pitch + away as f32 * *pitch;
+            away = 0;
+            continue;
+        }
+        away += 1;
+        if away == POINTS {
+            let cut = k + 1 - POINTS;
+            out.push((*from, cut));
+            now = Some((cut, line[cut..=k].iter().sum()));
+            away = 0;
+        }
+    }
+    out.extend(now.map(|(from, _)| (from, line.len())));
+    out
 }
 
 /// Shorter than this, in seconds, a note may be a piece of the one beside it.
@@ -330,6 +407,47 @@ mod tests {
         had[30_000] = 9.0;
         let marked = sung(&[&x], RATE, &then, Some((&notes, &[&had]))).remove(0);
         assert_eq!(marked[30_000], 9.0);
+    }
+
+    /// Wherever a pitch is drawn there is a note to take hold of, however short.
+    #[test]
+    fn a_short_note_is_a_note_as_well() {
+        for long in [0.05f32, 0.07, 0.1] {
+            // One on its own in the silence every 0.4 s, and then a run of them.
+            let keys = [60.2f32, 64.1, 57.3, 62.0];
+            let mut x = Vec::new();
+            for key in keys {
+                x.extend(voice(long, |_| key));
+                x.extend(vec![0.0; (0.4 * RATE) as usize]);
+            }
+            let alone = x.len() as f64 / f64::from(RATE);
+            x.extend(voice(long * 4.0, |t| keys[((t / long) as usize).min(3)]));
+            x.extend(vec![0.0; 4800]);
+            let heard = super::voice(&[&x], RATE);
+            let drawn = heard.line.iter().filter(|p| !p.is_nan()).count();
+            let held = (heard.line.iter().enumerate())
+                .filter(|(_, p)| !p.is_nan())
+                .filter(|(k, _)| {
+                    let at = (*k as f64 + 0.5) * heard.step;
+                    heard.notes.iter().any(|n| n.from <= at && at < n.to)
+                })
+                .count();
+            println!("{long}: {held} of {drawn}, {:?}", heard.notes);
+            let first: Vec<&Heard> = heard.notes.iter().filter(|n| n.from < alone - 0.2).collect();
+            assert_eq!(first.len(), 4, "{long}: {first:?}");
+            for (n, key) in first.iter().zip(keys) {
+                assert!((n.pitch - key).abs() < 0.3, "{long}: {n:?} is {key}");
+            }
+            let of = |n: &Heard| note(n.from as f32, n.to as f32, 2.0, 0.0);
+            let notes: Vec<Note> = first.iter().map(|n| of(n)).collect();
+            let made = sung(&[&x], RATE, &notes, None).remove(0);
+            for (n, key) in notes.iter().zip(keys) {
+                let (line, hop) = line(&made, RATE);
+                let now = middle((&line, hop), n.from, n.to).expect("it is still a voice");
+                assert!((now - key - 2.0).abs() < 0.35, "{long}: {key} went to {now}");
+            }
+            assert!(held * 20 >= drawn * 19, "{long}: {held} of {drawn} are in a note");
+        }
     }
 
     #[test]

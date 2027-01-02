@@ -2538,6 +2538,23 @@ impl App {
         };
         let canvas_w = (rect.width() - gutter - piano::SCROLL_W).max(1.0);
         self.roll_frame = (own_time, canvas_w);
+        // The rest of the track, as far as it is in sight and has been listened to. One
+        // recording is listened to at a time: the clip's own first, then the next one
+        // that is missing.
+        let seen = if own_time { &self.roll_view } else { &self.view }.visible(canvas_w);
+        let in_sight = |c: &&applause_model::clip::AudioClip| {
+            c.id != clip.id && c.start < seen.end && c.start + c.len > seen.start
+        };
+        let track_of = self.session.document().track(track);
+        let clips = track_of.iter().flat_map(|t| &t.audio_clips);
+        let heard = |c: &&applause_model::clip::AudioClip| {
+            voice.is_some() && self.session.waveforms().of(&c.source).is_some()
+        };
+        let near: Vec<_> = clips.filter(in_sight).filter(heard).cloned().collect();
+        let others: Vec<_> = near
+            .into_iter()
+            .map_while(|c| self.session.voice(&c.source).map(|v| (c, v)))
+            .collect();
         let t = self.session.transient();
         let doc = self.session.document();
         if own_time {
@@ -2555,6 +2572,7 @@ impl App {
             track,
             clip: &clip,
             voice: voice.as_deref(),
+            others: &others,
             there: self.session.waveforms().of(&clip.source).is_some(),
             view: if own_time { &mut self.roll_view } else { &mut self.view },
             state: &mut self.voice_roll,
@@ -6091,7 +6109,9 @@ impl App {
             if browsing.own.is_none() {
                 browsing.own = kept.as_ref().map(|k| k.names());
             }
-            match browser::show(ui, &mut browsing, self.session.catalogue(), &scan) {
+            let on = self.session.document().track(browsing.track);
+            let on = on.map_or("the Master".into(), |t| t.name.clone());
+            match browser::show(ui, &mut browsing, &on, self.session.catalogue(), &scan) {
                 browser::Chosen::Nothing => self.browsing = Some(browsing),
                 browser::Chosen::Closed => {}
                 browser::Chosen::KeepChain => self.keep_chain(browsing.track),
@@ -6131,7 +6151,7 @@ impl App {
                             if cmds.is_empty() {
                                 self.status = format!("nothing in the chain {name} can go there");
                             } else {
-                                self.status = format!("Put the chain {name} on");
+                                self.status = format!("Put the chain {name} on {on}");
                                 out.push(Intent::Command(cmds));
                             }
                         }

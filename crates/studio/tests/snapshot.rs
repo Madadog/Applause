@@ -517,6 +517,7 @@ fn the_plugin_picker_over_the_slot_it_is_filling() {
             applause_studio::browser::show(
                 ui,
                 &mut browsing,
+                "Bass",
                 &catalogue,
                 &applause_session::PluginScan::Idle,
             );
