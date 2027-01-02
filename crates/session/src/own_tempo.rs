@@ -10,7 +10,9 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use applause_model::clip::Care;
+use applause_model::document::Document;
 use applause_model::prefs::Scale;
+use applause_time::TempoMap;
 use applause_stretch::{stretcher_for, StretchAlgo, Warp};
 
 /// Longer than this, in seconds, is a song and not a loop.
@@ -41,6 +43,28 @@ impl Fit {
         }
     }
 }
+
+/// Whether there is nothing in a song yet that goes by its tempo, which nobody has set
+/// either: then the first loop is not brought to that, and the song goes as the loop does.
+/// Who sings over a beat wants the beat as it is.
+pub fn is_free(song: &Document) -> bool {
+    let empty = (song.tracks.iter()).all(|t| t.clips.is_empty() && t.audio_clips.is_empty());
+    empty && song.tempo == TempoMap::default()
+}
+
+/// The tempo a song gets from a loop of `bpm`: a whole number, if what was measured is only
+/// a rounded length away from one.
+pub fn given(bpm: f64) -> f64 {
+    let whole = bpm.round();
+    if (bpm / whole - 1.0).abs() < SAME {
+        whole
+    } else {
+        bpm
+    }
+}
+
+/// Two tempos that are as near as this are one: a few samples in a bar.
+pub const SAME: f64 = 1e-4;
 
 /// What a loop that was brought along was before.
 #[derive(Clone, Copy, PartialEq, Debug)]

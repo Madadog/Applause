@@ -1093,7 +1093,10 @@ impl Driver {
                 let song = session.document().tempo.bpm_at_tick(at);
                 let (events, was) = session.import_audio_at(track, &path, at, fit)?;
                 let mut said = format!("Imported {}", name_of(&path));
-                if let Some(own) = was.map(|w| w.bpm).filter(|own| (own / song - 1.0).abs() > 1e-6) {
+                let now = session.document().tempo.bpm_at_tick(at);
+                if (now / song - 1.0).abs() > 1e-6 {
+                    said += &goes_at(now);
+                } else if let Some(own) = was.map(|w| w.bpm).filter(|own| (own / song - 1.0).abs() > 1e-6) {
                     let short = |bpm: f64| (bpm * 100.0).round() / 100.0;
                     said += &format!(": its {} bpm brought to the song's {}", short(own), short(song));
                 }
@@ -1105,8 +1108,10 @@ impl Driver {
             }
             R::ImportFiles { track, paths, at, fit } => {
                 let many = paths.len();
+                let song = session.document().tempo.bpm_at_tick(at);
                 let (events, failed) = session.import_files(track, &paths, at, fit);
-                done.status = Some(match &failed[..] {
+                let now = session.document().tempo.bpm_at_tick(at);
+                let mut said = match &failed[..] {
                     [] if many == 1 => format!("Imported {}", name_of(&paths[0])),
                     [(path, why)] if many == 1 => return Err(format!("{}: {why}", name_of(path))),
                     [] => format!("Imported {many} files"),
@@ -1114,7 +1119,11 @@ impl Driver {
                         let of = many - failed.len();
                         format!("Imported {of} of {many} files. {}: {why}", name_of(path))
                     }
-                });
+                };
+                if (now / song - 1.0).abs() > 1e-6 {
+                    said += &goes_at(now);
+                }
+                done.status = Some(said);
                 events
             }
             R::Stems { from, until, to } => {
@@ -1671,6 +1680,12 @@ impl Default for Driver {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// What is said after the first loop of a song, which gave it its tempo.
+fn goes_at(bpm: f64) -> String {
+    let bpm = (bpm * 100.0).round() / 100.0;
+    format!(": the song goes at its {bpm} bpm now")
 }
 
 /// A file's name, for a status line — the whole path is usually noise.

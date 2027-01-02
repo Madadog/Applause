@@ -1072,6 +1072,34 @@ impl App {
             .collect()
     }
 
+    /// After a take: the tracks nothing was heard for, which is a microphone that is not
+    /// plugged in, is switched off, or is in another socket. Better said after the first
+    /// verse than found out after the last.
+    fn say_what_was_silent(&mut self) {
+        /// −60 dB: under what any room has in it.
+        const NOTHING: f32 = 0.001;
+        if self.clock - self.take_clipped.since < 1.0 {
+            return;
+        }
+        let plan = self.session.record_plan();
+        let silent = (self.take_clipped.loudest.iter()).filter(|(_, peak)| **peak < NOTHING);
+        let silent: Vec<String> = silent
+            .filter(|(t, _)| plan.printed_for(**t).is_none())
+            .filter_map(|(t, _)| {
+                let name = &self.session.document().track(*t)?.name;
+                let from = crate::device::channel_label(plan.inputs_for(*t));
+                Some(format!("input {from} for {name}"))
+            })
+            .collect();
+        if !silent.is_empty() {
+            let silent = silent.join(", or on ");
+            self.status = format!(
+                "Nothing was heard on {silent}: is it plugged in and turned up? The box under \
+                 the track's name has the other inputs"
+            );
+        }
+    }
+
     /// **Whether an input clipped during the take**: `peaks` are this frame's
     /// loudest samples at the inputs of the armed audio tracks. A light on
     /// the transport bar stays on from the frame one is over full scale until
@@ -1084,13 +1112,21 @@ impl App {
         if rolling && !self.take_clipped.rolling {
             // A new pass: what the last one did is no longer the question.
             self.take_clipped.tracks.clear();
+            self.take_clipped.loudest.clear();
+            self.take_clipped.since = self.clock;
         }
+        let ended = self.take_clipped.rolling && !rolling;
         self.take_clipped.rolling = rolling;
+        if ended {
+            self.say_what_was_silent();
+        }
         if !rolling {
             return;
         }
         let plan = self.session.record_plan();
         for (track, peak) in peaks {
+            let loudest = self.take_clipped.loudest.entry(*track).or_default();
+            *loudest = loudest.max(*peak);
             // A print is made in here, in floating point: over full scale it
             // is loud and not clipped.
             if *peak >= 1.0
@@ -7148,6 +7184,9 @@ pub struct TakeClipped {
     pub tracks: Vec<TrackId>,
     /// Whether a pass was being recorded on the last frame.
     rolling: bool,
+    /// When it began, by egui's clock, and the loudest there was at each input.
+    since: f64,
+    loudest: std::collections::BTreeMap<TrackId, f32>,
 }
 
 /// Which tracks' notes a roll draws behind its own, and the notes.

@@ -419,6 +419,8 @@ struct Job {
     nodes: Vec<(applause_model::TrackId, NodeId)>,
     cfg: Config,
     tempo: TempoMap,
+    /// The song has no tempo yet but what a loop would give it.
+    free: bool,
     pan_law: PanLaw,
     loop_region: Option<(MusicalTime, MusicalTime)>,
     end: MusicalTime,
@@ -516,6 +518,7 @@ impl Previewer {
             nodes,
             cfg,
             tempo: doc.tempo.clone(),
+            free: own_tempo::is_free(doc),
             pan_law: doc.master.pan_law,
             loop_region: doc.loop_region,
             end,
@@ -1100,6 +1103,7 @@ fn play_fitted(job: &Job, wire: &Wire, source: Arc<Source>, seconds: f64, path: 
         None => play_audio(job, wire, source, seconds),
         Some(own) => {
             let moved = job.preview.fit.semitones(path, &channels, rate);
+            let song = if job.free && !job.shared.playing() { own.bpm } else { song };
             let source = Source::new(own_tempo::brought_to(&channels, rate, own, song, moved));
             play_whole(job, wire, source, seconds, None, Some((own, moved)))
         }

@@ -94,12 +94,13 @@ use applause_model::ids::{ClipId, IdAlloc, LaneId, LoopId, ProcessorId, TrackId}
 use applause_model::note::{ExprPoint, Expression, NoteCommand};
 use applause_model::package::{self, Opened};
 use applause_model::plugin::{Patch, PluginCommand, PluginInstance, PluginSlot};
+use applause_model::tempo::TempoCommand;
 use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::{
     Command, Document, Event, History, Origin, PackageError, Passes, PrefsCommand,
     SessionPrefs, Transient, TransientCommand, TransientEvent,
 };
-use applause_time::MusicalTime;
+use applause_time::{MusicalTime, TempoMap};
 
 use applause_hosts::{GuiHome, GuiTick, HostWindow};
 use applause_plugin::{ParamInfo, PluginRef};
@@ -110,7 +111,7 @@ use crate::compile::{compile_again, Compile, RecordPlan, Resources, Warped};
 use crate::kept::Kept;
 use crate::notes::{self, Played};
 use crate::outside::Outside;
-use crate::own_tempo::{Fit, Was};
+use crate::own_tempo::{self, Fit, Was};
 use crate::peaks::Peaks;
 use crate::plugins::PluginPark;
 use crate::preview::Previewer;
@@ -1509,6 +1510,7 @@ impl Session {
 
     /// The same, and one that is a loop ([`crate::own_tempo`]) is brought to what it is to
     /// `fit`, as its preview was, and is as long as its beats. With it, what it was before.
+    /// A song that is empty is brought to the loop instead: [`crate::own_tempo::is_free`].
     pub fn import_audio_at(
         &mut self,
         track: TrackId,
@@ -1516,7 +1518,7 @@ impl Session {
         at: MusicalTime,
         fit: Fit,
     ) -> Result<(Vec<Event>, Option<Was>), String> {
-        let brought = self.bringing(Some(track), path, at, fit)?;
+        let brought = self.bringing(Some(track), path, at, fit, &mut None)?;
         Ok((self.edit_all(brought.cmds), brought.was))
     }
 
@@ -1530,8 +1532,9 @@ impl Session {
         fit: Fit,
     ) -> (Vec<Event>, Vec<(std::path::PathBuf, String)>) {
         let (mut cmds, mut failed) = (Vec::new(), Vec::new());
+        let mut given = None;
         for path in paths {
-            match self.bringing(track, path, at, fit) {
+            match self.bringing(track, path, at, fit, &mut given) {
                 Ok(brought) => {
                     cmds.extend(brought.cmds);
                     if track.is_some() {
@@ -1544,17 +1547,24 @@ impl Session {
         (self.edit_all(cmds), failed)
     }
 
-    /// What puts a file on `track`, or on a new one if it is not one for sounds.
+    /// What puts a file on `track`, or on a new one if it is not one for sounds. `given` is
+    /// the tempo that the song has from the files before it.
     fn bringing(
         &mut self,
         track: Option<TrackId>,
         path: &Path,
         at: MusicalTime,
         fit: Fit,
+        given: &mut Option<TempoMap>,
     ) -> Result<Brought, String> {
         let path = self.unpacked(&package::absolutize(path))?;
         let (source, frames) = self.read_audio(&path)?;
-        let song = self.history.document().tempo.bpm_at_tick(at);
+        let free = given.is_none() && fit != Fit::No && own_tempo::is_free(self.history.document());
+        let mut tempo = match given {
+            Some(t) => t.clone(),
+            None => self.history.document().tempo.clone(),
+        };
+        let mut song = tempo.bpm_at_tick(at);
         let own = self.sources.get(&source).filter(|_| fit != Fit::No).and_then(|audio| {
             let channels: Vec<&[f32]> = (0..audio.channels()).map(|c| audio.channel(c)).collect();
             let rate = self.cfg.sample_rate.into();
@@ -1563,6 +1573,19 @@ impl Session {
         });
         self.ids.observe(self.history.document());
         let mut cmds: Vec<Command> = Vec::new();
+        // A whole song is not stretched to anything, but the beat that somebody has from
+        // somewhere says in its name what it is.
+        let said = || {
+            let long = frames as f64 / f64::from(self.cfg.sample_rate) > own_tempo::LONGEST;
+            let name = path.file_stem()?.to_string_lossy();
+            own_tempo::said_tempo(&name).filter(|_| long)
+        };
+        if let Some(bpm) = own.map(|(own, _)| own.bpm).or_else(said).filter(|_| free) {
+            song = own_tempo::given(bpm);
+            tempo = TempoMap::constant(song);
+            cmds.push(TempoCommand::SetSegment { at: MusicalTime::ZERO, bpm: song }.into());
+            *given = Some(tempo.clone());
+        }
         let onto = match track.and_then(|t| self.history.document().track(t)) {
             Some(t) if t.kind == TrackKind::Audio => t.id,
             _ => {
@@ -1584,7 +1607,10 @@ impl Session {
         let clip = self.ids.clip();
         let len = match own {
             Some((own, _)) => MusicalTime::from_beats(own.beats),
-            None => self.ticks(self.samples(at) + frames as u64) - at,
+            None => {
+                let rate = self.cfg.sample_rate as u32;
+                tempo.samples_to_ticks(tempo.ticks_to_samples(at, rate) + frames as u64, rate) - at
+            }
         };
         cmds.push(
             ClipCommand::AddAudio {
@@ -1598,7 +1624,7 @@ impl Session {
             .into(),
         );
         let warp = own.map(|(own, moved)| (own.bpm / song, f64::from(moved)));
-        if let Some((stretch, pitch_semitones)) = warp.filter(|w| (w.0 - 1.0).abs() > 1e-6 || w.1 != 0.0) {
+        if let Some((stretch, pitch_semitones)) = warp.filter(|w| (w.0 - 1.0).abs() > own_tempo::SAME || w.1 != 0.0) {
             let (track, algo) = (onto, applause_stretch::StretchAlgo::Spectral);
             cmds.push(ClipCommand::SetAudioStretchAlgo { track, clip, algo }.into());
             cmds.push(ClipCommand::SetAudioWarp { track, clip, stretch, pitch_semitones }.into());

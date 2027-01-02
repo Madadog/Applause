@@ -19,7 +19,7 @@ use applause_session::preview::looks_like_drums;
 use applause_session::{
     Config, Phrase, PhraseNote, Preview, Session, Sound, Stage, Start, Through,
 };
-use applause_time::{MusicalTime, PPQN};
+use applause_time::{MusicalTime, TempoMap, PPQN};
 
 const RATE: u32 = 48_000;
 
@@ -384,11 +384,55 @@ fn downbeats(out: &[f32]) -> Vec<usize> {
     all
 }
 
+/// Something in the song, so that it has a tempo of its own to keep to.
+fn begun(s: &mut Session) {
+    let (track, clip) = (TrackId(1), applause_model::ids::ClipId(99));
+    let (start, len) = (MusicalTime::BEAT * 400, MusicalTime::BEAT);
+    s.edit(ClipCommand::AddMidi { track, clip, start, len });
+}
+
+#[test]
+fn a_song_with_nothing_in_it_goes_as_its_first_loop_does() {
+    let dir = scratch();
+    let path = clicks(&dir.path().join("Loop 100bpm.wav"));
+    let mut s = session();
+    // Heard as it is: a bar of it is 2.4 seconds.
+    s.preview(Preview { fit: Fit::Tempo, ..Preview::of(Sound::Audio(path.clone())) });
+    s.settle_preview();
+    let on = downbeats(&run(&mut s, 250_000));
+    assert!(on.len() == 3 && on[1].abs_diff(115_200) < 150, "{on:?}");
+    s.stop_preview();
+    run(&mut s, 8_192);
+
+    let two = [path.clone(), clicks(&dir.path().join("Other 100bpm.wav"))];
+    s.import_files(None, &two, MusicalTime::BEAT * 4, Fit::Tempo);
+    assert_eq!(s.document().tempo.bpm_at_tick(MusicalTime::ZERO), 100.0);
+    for t in s.document().tracks.iter().skip(1) {
+        let clip = &t.audio_clips[0];
+        assert_eq!((clip.stretch, clip.start, clip.len), (1.0, MusicalTime::BEAT * 4, MusicalTime::BEAT * 8));
+    }
+    // One step, the tempo with it. And never for who wants files as they are.
+    s.undo();
+    assert_eq!(s.document().tempo, TempoMap::default());
+    assert_eq!(s.document().tracks.len(), 1);
+    s.import_audio_at(TrackId(1), &path, MusicalTime::ZERO, Fit::No).unwrap();
+    assert_eq!(s.document().tempo, TempoMap::default());
+    s.undo();
+
+    // A whole song says it in its name, and is as long as it lasts.
+    let beat = tone(&dir.path().join("Night drive 90 BPM.wav"), RATE, 64.0, 0.2);
+    s.import_audio_at(TrackId(1), &beat, MusicalTime::ZERO, Fit::Tempo).unwrap();
+    assert_eq!(s.document().tempo.bpm_at_tick(MusicalTime::ZERO), 90.0);
+    let clip = &s.document().tracks[1].audio_clips[0];
+    assert_eq!((clip.stretch, clip.len), (1.0, MusicalTime::BEAT * 96));
+}
+
 #[test]
 fn a_sample_loop_goes_round_at_the_songs_tempo_and_on_its_bars() {
     let dir = scratch();
     let path = clicks(&dir.path().join("Loop 100bpm.wav"));
     let mut s = session();
+    begun(&mut s);
     let fitted = |start| Preview { fit: Fit::Tempo, start, ..Preview::of(Sound::Audio(path.clone())) };
     // Stopped, it begins at once. At 120 a bar is 96,000 samples.
     s.preview(fitted(Start::Bar));
@@ -427,6 +471,7 @@ fn a_sample_loop_is_dropped_as_it_was_heard() {
     let path = clicks(&dir.path().join("Loop 100bpm.wav"));
     let hit = tone(&dir.path().join("hit.wav"), RATE, 0.3, 0.5);
     let mut s = session();
+    begun(&mut s);
     let (_, own) = s.import_audio_at(TrackId(1), &path, MusicalTime::ZERO, Fit::Tempo).unwrap();
     assert_eq!(own, Some(Was { bpm: 100.0, moved: 0 }));
     let clip = s.document().tracks[1].audio_clips[0].clone();

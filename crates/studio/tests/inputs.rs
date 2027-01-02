@@ -643,6 +643,29 @@ fn an_input_that_clips_during_a_take_lights_the_transport_bar_until_it_is_put_ou
 }
 
 #[test]
+fn a_take_that_nothing_came_in_for_is_said_to_be_one() {
+    let mut rig = Rig::new();
+    let (track, name) = rig.audio();
+    rig.h.state_mut().session.set_track_input(track, Some(vec![2]));
+    rig.arm(track);
+    for (level, silent) in [(0.0, true), (0.02, false)] {
+        rig.sockets[2].0 = level;
+        // What was there before the take is not in it.
+        rig.run(12);
+        rig.h.state_mut().dispatch(vec![Intent::act("transport.record")]);
+        rig.h.state_mut().dispatch(vec![Intent::act("transport.play")]);
+        rig.run(40);
+        assert!(!rig.app().status.contains("Nothing was heard"), "not while it may still come");
+        rig.h.state_mut().dispatch(vec![Intent::act("transport.stop")]);
+        rig.run(4);
+        let said = rig.app().status.clone();
+        assert_eq!(said.contains(&format!("Nothing was heard on input 3 for {name}")), silent, "{said}");
+        rig.h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
+        rig.run(2);
+    }
+}
+
+#[test]
 fn a_sockets_trim_is_kept_for_the_interface_and_heard_and_not_recorded_unless_asked() {
     let mut rig = Rig::new();
     let (track, _) = rig.audio();

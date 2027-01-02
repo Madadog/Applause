@@ -4907,6 +4907,10 @@ an audio strip's **in** button, the Audio Device dialog.
     tempo it is the one nearer the song's, where nothing says which. What rings on after the
     last bar is left off.
   - Everything else is as it was: a hit, a sound, and anything longer than a minute.
+  - **The first one gives the song its tempo.** In a song with no clips, whose tempo nobody
+    has changed, a loop is heard and put down as it is, and the song goes at its tempo from
+    then on, in the same undo step. So does a recording of more than a minute with its tempo
+    in its name (`Night drive 90 BPM`), such as a beat to sing over.
 - **And in its key** — **[GUI]** the switch below that one, on as well. A loop that does not go
   with the song's key is also moved to it, by as few semitones as will do, both as it is played
   in the browser and where it is dropped; the line below and the status line say by how many.
