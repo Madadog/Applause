@@ -523,6 +523,7 @@ impl Mixer<'_> {
         // The master stays in sight at the end, however many strips there are:
         // where they do not all fit they scroll beside it. In a window with no
         // room for one strip as well it scrolls with them.
+        let all = ui.available_rect_before_wrap();
         let n = self.shown.order().len();
         let (room, end) = (ui.available_width(), LINE_W + g.pitch);
         let channels = n as f32 * g.pitch + self.z(ADD_W);
@@ -550,6 +551,25 @@ impl Mixer<'_> {
                 out.absorb(self.end(ui));
             }
         });
+        if pinned && channels + end < room {
+            // What is left beside the strips is for what is about all of them.
+            let mut around = all;
+            around.min.x += channels.min(room - end) + end;
+            let around = ui.interact(around, crate::pane::id("mixer-around"), Sense::click());
+            around.context_menu(|ui| {
+                for (label, verb) in [
+                    ("Set Rough Levels", "mixer.rough-levels"),
+                    ("Save as a Mixer Scene…", "scene.save"),
+                    ("Recall a Mixer Scene…", "scene.recall"),
+                    ("Hear the Other Mix (A/B)", "scene.compare"),
+                    ("Mixer in Its Own Window", "view.detach-mixer"),
+                ] {
+                    if crate::offer::row_on(ui, label, verb) {
+                        out.intents.push(Intent::act(verb));
+                    }
+                }
+            });
+        }
         match self.reset.take() {
             Some(Reset::One(track)) => self.meters.reset(track),
             Some(Reset::All) => self.meters.reset_all(),

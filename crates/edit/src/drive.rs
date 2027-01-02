@@ -1329,6 +1329,25 @@ impl Driver {
                     false => session.edit(applause_model::routing::RoutingCommand::SetMasterGain { db }),
                 }
             }
+            R::RoughLevels => {
+                let loud = session.before_the_faders()?;
+                let made = crate::ops::rough::rough(session.document(), &loud);
+                if made.set == 0 {
+                    return Err("there is no track whose fader could be set".into());
+                }
+                let mut said = match made.cmds.is_empty() {
+                    true => "The faders are at rough levels already".to_string(),
+                    false => format!("Rough levels for {} tracks, a place to begin from", made.set),
+                };
+                if !made.automated.is_empty() {
+                    said += &format!("; left as automated: {}", made.automated.join(", "));
+                }
+                if !made.too_quiet.is_empty() {
+                    said += &format!("; too quiet with the fader at the top: {}", made.too_quiet.join(", "));
+                }
+                done.status = Some(said);
+                session.edit_all(made.cmds)
+            }
             R::RemoveNoise(tracks) => {
                 use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
                 let plugin = PluginRef::Builtin(BuiltinId::NoiseRemover);

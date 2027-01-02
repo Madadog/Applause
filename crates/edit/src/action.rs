@@ -478,6 +478,9 @@ pub enum Request {
     /// Turn the master up or down until this mix is as loud as the other of the two that are
     /// compared.
     EvenMixes,
+    /// Listen to every track, and put the faders where a mix can begin from — see
+    /// [`crate::ops::rough`].
+    RoughLevels,
     /// Listen for the noise that is there all the time on these tracks, and have a noise
     /// remover take it out: the one each has, or a new one before its other effects.
     RemoveNoise(Vec<TrackId>),

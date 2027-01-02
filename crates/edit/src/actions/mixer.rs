@@ -106,6 +106,10 @@ pub fn install(r: &mut Registry) {
         Action::new("master.reset-loudness", "Reset Loudness Meter", t, |_| {
             Outcome::request(Request::ResetLoudness)
         }),
+        Action::new("mixer.rough-levels", "Set Rough Levels", routing, |_| {
+            Outcome::request(Request::RoughLevels)
+        })
+        .when(has_a_song),
         // --- two mixes, and scenes ------------------------------------------
         Action::new("scene.compare", "Hear the Other Mix (A/B)", routing, |_| {
             Outcome::command(RoutingCommand::SwapMix)

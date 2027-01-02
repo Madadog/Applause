@@ -186,8 +186,22 @@ pub fn tracks(doc: &Document, (from, to): (MusicalTime, MusicalTime)) -> Vec<Tra
     doc.tracks.iter().filter(plays).map(|t| t.id).collect()
 }
 
-/// What each track does, by its name first and then by its notes.
+/// What each track does, by its name first and then by its notes, one of them the chords
+/// that everything else can rest on.
 pub fn roles(doc: &Document, tracks: &[TrackId]) -> Vec<Role> {
+    let mut all = known(doc, tracks);
+    // Something has to hold the quiet parts up.
+    if !all.contains(&Chords) {
+        let next = [More, Lead].iter().find_map(|r| all.iter().position(|a| a == r));
+        if let Some(i) = next {
+            all[i] = Chords;
+        }
+    }
+    all
+}
+
+/// The same, with no more said than is known.
+pub fn known(doc: &Document, tracks: &[TrackId]) -> Vec<Role> {
     let heard = crate::harmony::of(doc);
     let mut chords = false;
     let all = tracks.iter().map(|id| {
@@ -206,20 +220,12 @@ pub fn roles(doc: &Document, tracks: &[TrackId]) -> Vec<Role> {
             })
         })
     });
-    let mut all: Vec<Role> = (all.map(|r| r.unwrap_or(More)))
+    (all.map(|r| r.unwrap_or(More)))
         .map(|r| match r {
             Chords if std::mem::replace(&mut chords, true) => More,
             r => r,
         })
-        .collect();
-    // Something has to hold the quiet parts up.
-    if !chords {
-        let next = [More, Lead].iter().find_map(|r| all.iter().position(|a| a == r));
-        if let Some(i) = next {
-            all[i] = Chords;
-        }
-    }
-    all
+        .collect()
 }
 
 /// What a track's name says it does. Words, so that a *Basson* is no bass.

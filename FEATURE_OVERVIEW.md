@@ -154,6 +154,7 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   - in the piano roll the **keys**: which rows, highlighting, the song's chords,
     the computer keyboard, the scale; **Fit**: how much it shows at least;
     the **velocities**: what is shown there, how several move at once.
+  - the **mixer beside its strips**: rough levels, scenes, the other mix, its own window.
   - the **empty space under the tracks**: new tracks, whether they get a random
     colour, what the timeline shows. Whether they do is in a track's *Colour* too.
   - a **project's tab**: whether projects open in new tabs.
@@ -450,6 +451,17 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   at any height. The width is kept in the settings.
 - Loudness (LUFS) — **[GUI]** read-only readout on the master strip; reset is
   **[Menu]**.
+- **Rough levels** — **[GUI]** right-click the mixer beside its strips ▸ *Set Rough Levels*,
+  **[Menu]** Mixer (`mixer.rough-levels`): listens to every track here and there through the
+  song, and puts each fader where a mix can begin from. What a track does is read from its
+  name and then from its notes: a voice in front, a lead a little behind it, the kit, the
+  bass, one that plays chords, and any other layer lowest; backing vocals and the pieces of a kit
+  have places of their own. All of it together is at about -18 LUFS, so the master has room.
+  One step to undo.
+  - A muted track is left, and one whose volume is automated, which is said. So is a track that
+    is too quiet with its fader at the top.
+  - How loud each kind is meant to be is a habit, not a rule (`edit/src/ops/rough.rs`). Buses
+    stay where they are.
 - **Two mixes, A and B** — **[GUI]** *Compare Two Mixes* in the Locations window, **[Menu]**
   Mixer ▸ Two Mixes ▸ *Hear the Other Mix (A/B)* (`scene.compare`). The mix as it is now
   is kept as A, and you go on as B; from then on the same verb, the two letters in that window or the

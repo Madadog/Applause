@@ -1014,6 +1014,7 @@ pub const MENUS: &[Menu] = &[
             // The sends are the mixer's.
             Group::of(&[Category::Routing]).but_not(&[
                 "scene.",
+                "mixer.",
                 "track.send-to-new-",
                 "track.set-send-level",
                 "track.toggle-send-pre",
@@ -1086,7 +1087,7 @@ pub const MENUS: &[Menu] = &[
         label: "Mixer",
         groups: &[
             // The fades are written as a lane: they are under Automation.
-            Group::ids(&["master."]).but_not(&["master.fade-"]),
+            Group::ids(&["mixer.rough-levels", "master."]).but_not(&["master.fade-"]),
             Group::ids(&["track.assign-vca-selected", "track.clear-vca-selected"]),
             Group::ids(&["track.set-low-shelf-", "track.set-high-shelf-"]),
             Group::ids(&["monitor."]),

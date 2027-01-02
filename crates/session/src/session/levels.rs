@@ -17,7 +17,7 @@ use applause_dsp::effects::denoise::{self, Noise};
 use applause_dsp::written::{self, Hit, Melody};
 use applause_dsp::tone::{self, Tone};
 use applause_dsp::tune::hand::Voice;
-use applause_engine::Tap;
+use applause_engine::{NodeId, Tap};
 use applause_model::clip::{AudioClip, AudioSource, ClipCommand, StretchAlgo};
 use applause_model::ids::{ClipId, TrackId};
 use applause_model::routing::RoutingCommand;
@@ -282,6 +282,62 @@ impl Session {
             let skip = ((from - early) as usize).min(l.len());
             heard(&l[skip..], &r[skip..]);
         }
+    }
+
+    /// How loud each track of the song that plays clips is before its fader, in LUFS:
+    /// listened to here and there through the song, and where it plays itself if it does
+    /// not in any of those. Muted ones are not listened to.
+    pub fn before_the_faders(&mut self) -> Result<Vec<(TrackId, f32)>, String> {
+        /// How much of a track is enough to go by, in seconds.
+        const ENOUGH: f32 = 1.5;
+        self.capture_plugins();
+        let rate = self.sample_rate();
+        let mut spots = places(rate, 0, self.samples(self.end()));
+        let doc = self.history.document();
+        let plays = |t: &&Track| {
+            let notes = t.clips.iter().any(|c| !c.muted && !c.notes.is_empty());
+            t.in_song() && !t.mute && (notes || t.audio_clips.iter().any(|c| !c.muted))
+        };
+        let mut ids = Vec::new();
+        for t in doc.tracks.iter().filter(plays) {
+            ids.push(t.id);
+            let notes = t.clips.iter().filter(|c| !c.muted && !c.notes.is_empty());
+            let notes = notes.map(|c| (c.start + c.notes.iter().map(|n| n.start).min().unwrap_or_default(), c.start + c.len));
+            let sounds = t.audio_clips.iter().filter(|c| !c.muted).map(|c| (c.start, c.start + c.len));
+            let clips: Vec<(u64, u64)> = (notes.chain(sounds))
+                .map(|(a, b)| (self.samples(a), self.samples(b)))
+                .collect();
+            let within = |(from, long): &(u64, u64)| -> u64 {
+                let part = |(a, b): &(u64, u64)| (*b).min(from + long).saturating_sub(*from.max(a));
+                clips.iter().map(part).max().unwrap_or(0)
+            };
+            if spots.iter().map(within).sum::<u64>() < (ENOUGH * rate) as u64 {
+                let longest = clips.iter().max_by_key(|(a, b)| b.saturating_sub(*a));
+                spots.extend(longest.map(|(a, b)| (*a, (b - a).min((LONG * rate) as u64))));
+            }
+        }
+        if ids.is_empty() {
+            return Err("there is no track with anything on it".into());
+        }
+        let nodes: Vec<NodeId> = ids.iter().map(|id| NodeId(id.get())).collect();
+        let mut heard: Vec<Heard> = ids.iter().map(|_| Heard::new(rate as u32)).collect();
+        for (from, long) in spots.into_iter().filter(|(_, long)| *long > 0) {
+            let early = from.saturating_sub((LEAD * rate) as u64);
+            let mut skip = (from - early) as usize;
+            self.render_captures(early, from + long, Tap::PreFader, &nodes, |captures| {
+                let had = captures.first().map_or(0, |c| c.l.len());
+                let off = skip.min(had);
+                for (c, h) in captures.iter_mut().zip(&mut heard) {
+                    h.push(&c.l[off..], &c.r[off..]);
+                    c.l.clear();
+                    c.r.clear();
+                }
+                skip -= off;
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(ids.into_iter().zip(heard.iter().map(|h| h.said().0)).collect())
     }
 
     /// How loud the mix that is heard is, and how loud the other of the two that are

@@ -45,6 +45,7 @@ pub mod plugins;
 pub mod points;
 pub mod reach;
 pub mod score;
+pub mod rough;
 pub mod sections;
 pub mod sends;
 pub mod shaped;

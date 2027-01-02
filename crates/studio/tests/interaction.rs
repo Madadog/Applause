@@ -2230,6 +2230,21 @@ fn things_with_a_setting_have_it_in_a_right_click_on_them() {
 }
 
 #[test]
+fn rough_levels_are_in_a_right_click_beside_the_strips() {
+    let mut h = app(App::demo(Shape::demo()));
+    h.run();
+    let gains = |h: &Harness<'static, App>| -> Vec<f32> {
+        h.state().session.document().tracks.iter().map(|t| t.gain_db).collect()
+    };
+    let was = gains(&h);
+    right_click(&mut h, pos2(1150.0, 650.0));
+    h.run();
+    h.get_by_label("Set Rough Levels").click();
+    h.run();
+    assert_ne!(gains(&h), was, "{}", h.state().status);
+}
+
+#[test]
 fn a_track_with_no_notes_says_how_to_begin_and_a_double_click_does() {
     let mut a = App::new();
     a.dispatch(vec![Intent::act("track.add-midi")]);
