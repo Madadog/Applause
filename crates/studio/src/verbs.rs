@@ -154,6 +154,8 @@ verbs! {
     "automation.tool-shape"   => "Lane Tool: Shape",
     "view.toggle-takes"   => "Show Takes",
     "view.toggle-sections" => "Show Song Sections",
+    // Which track plays in which part is a grid, and a grid is a window.
+    "section.make-song"   => "Make a Song of a Loop…",
     "view.toggle-tempo"   => "Show Tempo Lane",
     "view.toggle-harmony" => "Show Chords and Key",
     "view.toggle-overview" => "Show Song Overview",

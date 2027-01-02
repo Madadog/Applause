@@ -403,6 +403,7 @@ impl SectionsLane<'_> {
                 row(ui, "Select This Section", "section.select");
                 row(ui, "Loop This Section", "section.loop");
                 row(ui, "Duplicate Section", "section.duplicate");
+                row(ui, "Make a Song of a Loop…", "section.make-song");
                 row(ui, "Another Key…", "section.change-key");
                 row(ui, "Move Section Earlier", "section.move-earlier");
                 row(ui, "Move Section Later", "section.move-later");
@@ -452,7 +453,7 @@ fn paint(p: &egui::Painter, block: Rect, rect: Rect, s: &Section, picked: bool, 
 
 /// The colour of a name: the same for all of one name, and for *Verse 1* and
 /// *Verse 2*.
-fn tint(name: &str) -> Color32 {
+pub(crate) fn tint(name: &str) -> Color32 {
     let word = name.trim_end_matches(|c: char| !c.is_alphabetic()).to_lowercase();
     // The last of the colours is grey, which is no colour to know one by.
     let colours = &SWATCHES[..SWATCHES.len() - 1];

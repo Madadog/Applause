@@ -153,7 +153,7 @@ impl Overview<'_> {
 
     /// Where the last clip ends, or the last marker is, kept until the song changes.
     fn end(&self, ui: &Ui) -> MusicalTime {
-        let id = strip_id().with("end");
+        let id = strip_id().with(("end", self.version.0));
         type Known = ((u64, u64), MusicalTime);
         if let Some((_, end)) = ui
             .data(|d| d.get_temp::<Known>(id))
@@ -304,7 +304,7 @@ impl Overview<'_> {
     }
 
     fn clips(&self, ui: &Ui, rect: Rect, total: i64) -> Arc<Mesh> {
-        let id = strip_id().with("clips");
+        let id = strip_id().with(("clips", self.version.0));
         let bits = [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(f32::to_bits);
         let key = (
             self.version.0,

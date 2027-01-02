@@ -1270,6 +1270,20 @@ fn the_locations_window_lists_the_loop_the_markers_and_the_scenes() {
 }
 
 #[test]
+fn a_song_is_made_of_a_loop_in_a_grid() {
+    use applause_model::transport::TransportCommand;
+    use applause_time::MusicalTime;
+    let mut app = App::mix();
+    app.mixer = false;
+    let (start, end) = (MusicalTime::ZERO, MusicalTime::BEAT * 16);
+    app.session.edit_all([TransportCommand::SetLoop { start, end }.into()]);
+    app.perform_own("section.make-song");
+    let mut h = harness(app);
+    h.run();
+    snapshot(&mut h, "song-form");
+}
+
+#[test]
 fn two_mixes_have_a_switch_on_the_master() {
     let mut app = App::demo(Shape::demo());
     app.session.edit_all([applause_model::routing::RoutingCommand::SwapMix.into()]);

@@ -18,7 +18,7 @@ impl App {
             playing: now.playing,
             playhead: now.playhead,
             revision: self.session.history().revision(),
-            song: self.session.documents(),
+            song: self.session.identity(),
         };
         let pad = &mut self.notepad;
         let panel = egui::Panel::right("notepad")

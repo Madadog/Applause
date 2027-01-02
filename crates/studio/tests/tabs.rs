@@ -956,3 +956,31 @@ fn a_save_that_fails_on_the_way_out_keeps_the_project() {
         h.state().status
     );
 }
+
+#[test]
+fn the_strip_of_the_whole_song_is_of_the_one_in_front() {
+    use applause_model::clip::ClipCommand;
+    use applause_time::MusicalTime;
+    let mut a = App::new();
+    a.mixer = false;
+    let mut h = app(a);
+    // Both changed as often as each other: a long song, and a short one.
+    let end = |h: &mut Harness<'static, App>, bars: i64| {
+        let ids = h.state_mut().session.ids();
+        let (track, clip) = (ids.track(), ids.clip());
+        let (start, len) = (MusicalTime::note(1) * (bars - 1), MusicalTime::note(1));
+        h.state_mut().dispatch(vec![Intent::Command(vec![
+            TrackCommand::Add { id: track, kind: TrackKind::Midi, name: "One".into() }.into(),
+            ClipCommand::AddMidi { track, clip, start, len }.into(),
+        ])]);
+        h.run();
+        let strip = h.ctx.read_response(applause_studio::overview::strip_id());
+        click(h, strip.expect("it is there").rect.center());
+        h.state().view.origin.beats() / 4.0
+    };
+    assert!(end(&mut h, 400) > 100.0);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run();
+    let origin = end(&mut h, 8);
+    assert!(origin < 20.0, "it was as long as the other: {origin}");
+}

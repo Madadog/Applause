@@ -28,6 +28,7 @@ pub mod duck;
 pub mod external;
 pub mod follow;
 pub mod foreign;
+pub mod form;
 pub mod groove;
 pub mod groups;
 pub mod gestures;

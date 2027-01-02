@@ -393,6 +393,8 @@ pub struct App {
     in_place: Option<in_place::InPlace>,
     /// The Export window — see [`crate::export`].
     pub export: crate::export::Window,
+    /// A song being made of a loop — see [`crate::form`].
+    pub form: crate::form::Window,
     /// A lane being drawn from a sound — see [`crate::sound_lane`].
     pub sound_lane: crate::sound_lane::Window,
     /// What the visualiser is looking at in this project, and how its window
@@ -613,6 +615,7 @@ impl App {
             locations: false,
             in_place: None,
             export: Default::default(),
+            form: Default::default(),
             sound_lane: Default::default(),
             visualiser: Default::default(),
             graph: Default::default(),
@@ -2689,6 +2692,40 @@ impl App {
         Vec::new()
     }
 
+    /// The window that makes a song of a loop, if it is open.
+    fn form_window(&mut self, ui: &mut Ui) {
+        use crate::form::{clock, Asked};
+        let chosen = self.driver.edit.selection.span();
+        let Asked::Make { span, parts, drums } = self.form.show(ui, self.session.document(), chosen)
+        else {
+            return;
+        };
+        let doc = self.session.document().clone();
+        let rate = self.session.config().sample_rate as u32;
+        let samples = |t| doc.tempo.ticks_to_samples(t, rate);
+        let ids = self.session.ids();
+        let cmds = applause_edit::ops::form::build(&doc, span, &parts, &drums, ids, samples);
+        if cmds.is_empty() {
+            return;
+        }
+        // What was selected is not there any more, and the time that was is a
+        // part of the song like any other.
+        let mut sel = self.driver.edit.selection.clone();
+        sel.clear();
+        self.dispatch(vec![
+            Intent::Command(cmds),
+            Intent::cursor(applause_edit::action::Edit::Selection(sel)),
+        ]);
+        let long = applause_edit::ops::form::length(&doc, span.0, &parts);
+        let tempo = &self.session.document().tempo;
+        let seconds = tempo.seconds_at(span.0 + long) - tempo.seconds_at(span.0);
+        let bars: u32 = parts.iter().map(|p| p.bars).sum();
+        self.status = format!("Made a song of {bars} bars, {}", clock(seconds));
+        // All of it is to be seen, and its parts.
+        self.sections_lane = true;
+        self.perform_own("view.zoom-fit");
+    }
+
     /// The Export window, if it is open, and how far an export is.
     fn export_window(&mut self, ui: &mut Ui) {
         use crate::export::{Asked, Live};
@@ -4633,6 +4670,10 @@ impl App {
             "view.detach-piano" => self.roll_detached = !self.roll_detached,
             "audio.preferences" => self.prefs_ui.open = !self.prefs_ui.open,
             "project.recent" => self.recent.toggle(),
+            "section.make-song" => {
+                let span = self.driver.edit.selection.span();
+                self.form.toggle(self.session.document(), span);
+            }
             "project.export-audio" => {
                 let selected = self.driver.edit.selection.span().is_some();
                 self.export.toggle(self.session.document(), selected);
@@ -7038,6 +7079,7 @@ impl App {
         intents.extend(self.locations_window(ui));
         intents.extend(self.history.show(ui, &self.session));
         self.export_window(ui);
+        self.form_window(ui);
         intents.extend(self.sound_lane_window(ui));
         intents.extend(self.visualiser_window(ui));
         intents.extend(self.loop_window(ui));

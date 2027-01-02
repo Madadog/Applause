@@ -189,6 +189,7 @@ per_project! {
         visualiser: crate::visualiser::Visualiser,
         graph: crate::graph::Graph,
         sound_lane: crate::sound_lane::Window,
+        form: crate::form::Window,
         faces: crate::faces::Faces,
     }
     machine: {

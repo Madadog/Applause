@@ -197,6 +197,21 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   - Double-click where there is no section, or further along in one, to begin one at the
     nearest bar line (Alt: just there). A marker after the end of the song is a small flag.
   - A tempo on its way to the next goes on to whatever then follows it.
+  - **Make a Song of a Loop…** (`section.make-song`, in the same menu) — from some good
+    bars to a whole song. The bars are the time selected, else the loop, else everything
+    there is, out to whole bars. A window has the parts along the top and the tracks down
+    the side, with a square for each track in each part: a press goes round plays, comes in
+    half way and is silent, and drawn along it gives the others the same. A part has a name,
+    a length in bars, *Drum stop* (the drums are silent for its last half bar), and a menu to
+    copy, move or remove it.
+    - To begin from: *Pop Song*, *Verse and Hook*, *Club Track*, *Slow Build* and *AABA*.
+      They go by what a track does (drums, bass, chords, more layers, lead, voice), which is
+      read from its name and else from its notes. A recording whose name says nothing counts
+      as one more layer.
+    - The song takes the place of the bars it is made of, with their automation, chords, keys
+      and tempo in every repeat; what came after them comes after it, and the markers in them
+      give way to one for each part. The loop is taken away. One step to undo. Automation goes
+      on where a track is silent, and nothing is varied between the repeats.
   - Transport ▸ Sections and Markers ▸ Show Song Sections puts the lane
     away; it is there again the next time the program starts.
 - Locations — **[GUI]** View ▸ Locations: a window listing the loop (each end
@@ -5467,7 +5482,6 @@ start again, with what was autosaved.
 - An arrangement is one clip per player, not one clip per part.
 - The library's balance and feel have been checked by numbers, not by ear. So
   have the string ensembles and the two large rooms.
-- Automation: a send's lane is left on the track when the send is removed.
 - Playing live into a split kit records every note on the armed track, whichever
   lane it is. Arm one, then move the hits across.
 - Addictive Drums and General MIDI cannot be told apart by a plain beat's notes;

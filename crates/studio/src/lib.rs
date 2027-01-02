@@ -37,6 +37,7 @@
 //! | [`graph`] | a channel's chain, or the project's routing, as boxes and wires. |
 //! | [`visualiser`] | what each track adds to a mix and each plugin does to a track, as pictures. |
 //! | [`export`] | the song as a file: what of it, of what kind, how loud. |
+//! | [`form`] | a song made of a loop: which track plays in which part. |
 //! | [`sound_lane`] | a lane drawn from what a track sounds like. |
 //! | [`locations`] | the loop, every marker and every mixer scene, listed. |
 //! | [`loops`] | the library of drums, bass lines, chords and bands, in the browser, and the window on one of them. |
@@ -144,6 +145,7 @@ pub mod faces;
 pub mod fake;
 pub mod files;
 pub mod foot;
+pub mod form;
 pub mod fixture;
 pub mod gallery;
 pub mod gauges;
