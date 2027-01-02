@@ -187,14 +187,23 @@ struct Measured {
     lead: f32,
     /// What the double line at the end of the piece takes.
     tail: f32,
+    /// How many bars of rest it stands for: 1 for a bar as any other.
+    rests: usize,
 }
+
+/// How wide several bars of rest written as one are.
+const REST_W: f32 = 13.0;
 
 /// How wide a final bar line is, with the thin one before it.
 const END_W: f32 = 0.8;
 
 impl Measured {
     fn least(&self, opens: bool) -> f32 {
-        space::least(&self.cols, self.lead(opens)).max(4.0) + self.tail
+        let own = match self.rests {
+            1 => space::least(&self.cols, self.lead(opens)).max(4.0),
+            _ => self.lead(opens) + REST_W,
+        };
+        own + self.tail
     }
 
     /// What comes before its first note. A line that starts here has the new
@@ -236,6 +245,13 @@ pub struct Placed {
     /// Its left bar line, in points from the left of the canvas.
     pub x: f32,
     pub laid: Arc<Laid>,
+}
+
+impl Placed {
+    /// How many bars of rest it stands for, or 1.
+    pub fn bars(&self) -> usize {
+        self.laid.made_of.rests
+    }
 }
 
 /// One line of music.
@@ -322,6 +338,10 @@ pub struct Plan {
     breaks: Breaks,
     /// How many bars have been inked: what a test counts.
     pub inked: usize,
+    /// Where bars of rest in a row are written as one, as a player's part has
+    /// them: how many, by the first of them. Empty for a score, which shows
+    /// what the others are at meanwhile.
+    rests: BTreeMap<usize, usize>,
 }
 
 #[derive(Default)]
@@ -343,6 +363,36 @@ impl Plan {
             self.laid.clear();
             self.breaks = Breaks::default();
         }
+    }
+
+    /// Write bars of rest in a row as one from now on. What changes in the
+    /// middle of them parts them: a marker, the tempo, the meter or the key.
+    pub fn gather(&mut self, score: &mut Score, frame: &Frame, markers: &[i64]) {
+        self.rests.clear();
+        let mut first: Option<usize> = None;
+        for i in 0..score.music() {
+            let silent = frame.staves.iter().all(|s| {
+                let b = score.bar(s.track, s.index, i);
+                let mut items = b.written.voices.iter().flat_map(|v| &v.items);
+                items.all(|n| n.heads.is_empty() && n.graces.is_empty())
+            });
+            let b = &score.bars()[i];
+            let goes_on = first.is_some()
+                && !b.new_metre
+                && b.was.is_none()
+                && score.bars()[i - 1].bpm == b.bpm
+                && !markers.iter().any(|m| (b.at..b.end()).contains(m));
+            match first.filter(|_| silent && goes_on) {
+                Some(f) => *self.rests.entry(f).or_insert(1) += 1,
+                None => first = silent.then_some(i),
+            }
+        }
+    }
+
+    /// Whether a bar is one of a row of rests, and not the one it is written at.
+    fn within(&self, bar: usize) -> bool {
+        let before = self.rests.range(..bar).next_back();
+        before.is_some_and(|(at, n)| at + n > bar)
     }
 
     fn measure(&mut self, score: &mut Score, frame: &Frame, bar: usize) -> Arc<Measured> {
@@ -370,11 +420,13 @@ impl Plan {
         let b = &score.bars()[bar];
         let time = b.new_metre.then(|| (b.metre.numer, b.metre.denom));
         let key = b.was.map(|was| (b.fifths, was));
-        let tail = if bar + 1 == score.music() { END_W } else { 0.0 };
+        let rests = self.rests.get(&bar).copied().unwrap_or(1);
+        let tail = if bar + rests == score.music() { END_W } else { 0.0 };
         if let Some((of, m)) = self.measured.get_mut(&bar) {
             let same = m.time == time
                 && m.key == key
                 && m.tail == tail
+                && m.rests == rests
                 && m.words == words
                 && (m.staves.iter().zip(&staves)).all(|(a, b)| Arc::ptr_eq(a, b));
             if same {
@@ -396,6 +448,7 @@ impl Plan {
             key_w,
             lead: key_w + time_w,
             tail,
+            rests,
         });
         self.measured.insert(bar, (stamp, m.clone()));
         m
@@ -435,6 +488,12 @@ impl Plan {
                 }
                 if let Some((n, d)) = m.time {
                     engrave::time(n, d, at, &mut i.marks);
+                }
+                if m.rests > 1 {
+                    let over = staff.index == 0;
+                    let (a, b) = (lead + 1.2, w - m.tail - 1.2);
+                    engrave::long_rest(a, b, over.then_some(m.rests), &mut i.marks);
+                    return i;
                 }
                 // The columns of the whole system that this staff has.
                 own.clear();
@@ -550,7 +609,12 @@ impl Plan {
                 let key = b.was.map_or(0.0, |_| b.fifths.abs() as f32 + 1.0);
                 let time = if b.new_metre { 2.5 } else { 0.0 };
                 let words = sung.get(&i).copied().unwrap_or(0.0);
-                rough.push(space::rough(&starts, b.len).max(words) + key + time);
+                let notes = match (self.within(i), self.rests.contains_key(&i)) {
+                    (true, _) => 0.0,
+                    (_, true) => REST_W,
+                    _ => space::rough(&starts, b.len).max(words),
+                };
+                rough.push(notes + key + time);
             }
             let head = (score.bars().iter())
                 .map(|b| frame.head(b.fifths))
@@ -592,16 +656,17 @@ impl Plan {
         };
         let head = frame.head(score.bars()[bars.start].fifths);
         let room = self.breaks.room - head;
-        let measured: Vec<Arc<Measured>> = (bars.clone())
-            .map(|b| self.measure(score, frame, b))
+        let shown: Vec<usize> = bars.clone().filter(|b| !self.within(*b)).collect();
+        let measured: Vec<Arc<Measured>> = (shown.iter())
+            .map(|b| self.measure(score, frame, *b))
             .collect();
         let least: Vec<f32> = (measured.iter().enumerate())
             .map(|(i, m)| m.least(i == 0))
             .collect();
-        let rough = &self.breaks.rough[bars.clone()];
-        let widths = share(&least, rough, room, last);
+        let rough: Vec<f32> = shown.iter().map(|b| self.breaks.rough[*b]).collect();
+        let widths = share(&least, &rough, room, last);
         let mut at = x + head * sp;
-        for (i, bar) in bars.clone().enumerate() {
+        for (i, bar) in shown.into_iter().enumerate() {
             let w = widths[i];
             let next = measured.get(i + 1).map(|n| w + n.first(false));
             let len = score.bars()[bar].len;
@@ -726,6 +791,7 @@ mod tests {
                 key_w: 0.0,
                 lead: 0.0,
                 tail: 0.0,
+                rests: 1,
             }),
             next: None,
             w: 40.0,

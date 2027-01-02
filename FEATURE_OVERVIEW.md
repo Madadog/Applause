@@ -1799,7 +1799,8 @@ Besides the tools (1–4) and the keys above:
   a syllable to a moment, and the notes make room for it.
 - On paper — **[GUI]** **Export** on the sheet: **Score as PDF…** is the whole
   song with its title, **A PDF for Each Player…** a file for every track into a
-  folder, each with that track's music, the chord names and the markers. Also
+  folder, each with that track's music, the chord names and the markers, and bars of
+  rest in a row as one sign with their number. Also
   **[Menu]** File ▸ Export Score as PDF… (`project.export-score-pdf`) and Export
   a PDF for Each Player… (`project.export-parts-pdf`). With the clefs, tracks and
   readings chosen on the sheet, on A4 or US Letter (chosen there too). Lines and
@@ -1833,8 +1834,7 @@ letters only while writing. **[Menu]** Sheet has them all, and Play as Written.
 
 - Limits: two voices to a staff. A respelling cannot be kept: set the key or the
   chord. Keys are named by one pitch, so G♭ major shows as F♯ major. No
-  dynamics or slurs, and the empty bars of a part are written out one by one.
-  What is hidden, the clefs and the layout are kept while the project is open,
+  dynamics or slurs. What is hidden, the clefs and the layout are kept while the project is open,
   not saved in it.
 
 ## The library of loops: drums, bass, chords and bands
@@ -4946,6 +4946,11 @@ an audio strip's **in** button, the Audio Device dialog.
     are brought in. It is one step to undo. The status line names what could not be read.
   - A project opens, and a `.dawproject` is imported, as their menus do it.
   - Let go where nothing takes them, they get tracks of their own at the playhead.
+- **Files named when the program is started** — **[CLI]** `studio song.applause
+  take.wav`, which is also what a file manager says when a file is opened with
+  it. Songs open, a tab each; recordings, MIDI files, banks and a `.dawproject`
+  come in as if they had been dropped. A release's `add-to-menu.sh` puts the
+  program in the desktop's menu and makes it what opens a `.applause` file.
 - **Templates** — **[Menu]** File ▸ *Save as Template…* keeps the whole project
   as it is, recordings and all, in a folder of this machine's; *New from
   Template…* begins a song from one. The song has no file until it is saved, so

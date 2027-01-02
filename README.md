@@ -98,6 +98,9 @@ sudo apt install libasound2t64 liblilv-0-0
 tar -xzf applause-0.1.0-x86_64-linux.tar.gz && ./applause-0.1.0-x86_64-linux/studio
 ```
 
+`add-to-menu.sh` in there puts it in the desktop's menu and makes it what opens
+a `.applause` file, for you alone; `--remove` undoes that.
+
 To make one, set `version` in `Cargo.toml`, commit it with the `Cargo.lock` that
 follows from it, and push a tag of the same name:
 

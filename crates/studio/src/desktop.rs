@@ -84,7 +84,10 @@ fn refuse(args: &[String]) -> Option<(String, i32)> {
     let mut args = args.iter().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
-            let mut usage = String::from("studio [flags]\n\n");
+            let mut usage = String::from(
+                "studio [flags] [files]\n\n\
+                 Songs are opened, a tab each. Recordings, MIDI files and banks go on tracks.\n\n",
+            );
             for (name, value, what) in FLAGS {
                 usage += &format!("  {:<22}{what}\n", format!("{name} {value}"));
             }
@@ -95,6 +98,12 @@ fn refuse(args: &[String]) -> Option<(String, i32)> {
             Some((name, value, _)) => {
                 if args.next().is_none() {
                     return Some((format!("{name} takes {value}\n"), 2));
+                }
+            }
+            // What a file manager says when a file is opened with this program.
+            None if !arg.starts_with('-') => {
+                if !std::path::Path::new(arg).exists() {
+                    return Some((format!("there is no file {arg:?}\n"), 2));
                 }
             }
             None => {
@@ -123,6 +132,7 @@ struct Args {
     act_in: Option<f32>,
     script: Option<String>,
     open: Option<String>,
+    files: Vec<PathBuf>,
     costs: bool,
     /// Run the script in a real window rather than in none.
     show: bool,
@@ -163,11 +173,28 @@ impl Args {
             act_in: seconds("--act-in"),
             script: value("--script"),
             open: value("--open"),
+            files: files(&args),
             costs: flag("--costs"),
             show: flag("--show"),
             scale: seconds("--scale").unwrap_or(1.5).clamp(0.5, 4.0),
         }
     }
+}
+
+/// What is on a command line besides its flags and what they take.
+fn files(args: &[String]) -> Vec<PathBuf> {
+    let mut args = args.iter().skip(1);
+    let mut out = Vec::new();
+    while let Some(arg) = args.next() {
+        match FLAGS.iter().find(|(name, ..)| name == arg) {
+            Some((_, "", _)) => {}
+            Some(_) => drop(args.next()),
+            // Said in full: a song remembers where it is, and so does the list
+            // of recent ones.
+            None => out.push(std::path::absolute(arg).unwrap_or_else(|_| arg.into())),
+        }
+    }
+    out
 }
 
 /// Point every per-user folder the app reads or writes at a fresh one of its
@@ -330,6 +357,7 @@ fn build(
         let open = Intent::act_with("project.open", applause_edit::action::Value::Text(path));
         app.dispatch(vec![open]);
     }
+    app.open_files(args.files.clone());
     if args.devices {
         app.perform_own("audio.settings");
     }
@@ -365,4 +393,27 @@ fn build(
         println!("{}", app.qa_record(secs));
     }
     app
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_told_from_a_flag_and_from_what_a_flag_takes() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("My song.applause");
+        std::fs::write(&song, "").unwrap();
+        let song = song.to_string_lossy().into_owned();
+        let say = |args: &[&str]| {
+            let all = ["studio"].iter().chain(args);
+            all.map(|a| a.to_string()).collect::<Vec<String>>()
+        };
+        let args = say(&["--silent", "--inputs", "4", &song]);
+        assert!(refuse(&args).is_none());
+        assert_eq!(files(&args), [PathBuf::from(&song)]);
+        let gone = refuse(&say(&["nothing.applause"])).expect("refused");
+        assert!(gone.0.contains("there is no file"), "{}", gone.0);
+        assert_eq!(refuse(&say(&["--slient"])).unwrap().1, 2);
+    }
 }

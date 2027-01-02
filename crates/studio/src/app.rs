@@ -3089,6 +3089,29 @@ impl App {
         }
     }
 
+    /// Open what was named when the program was started: every song in a tab of
+    /// its own, the first in front, and the rest on tracks of it.
+    pub fn open_files(&mut self, paths: Vec<PathBuf>) {
+        use crate::sidebar::{FileKind, Onto};
+        let (songs, rest): (Vec<PathBuf>, Vec<PathBuf>) =
+            (paths.into_iter()).partition(|p| FileKind::of(p) == Some(FileKind::Project));
+        let front = self.front();
+        for (i, song) in songs.iter().enumerate() {
+            if i == 0 {
+                let path = Value::Text(song.to_string_lossy().into_owned());
+                self.dispatch(vec![Intent::act_with("project.open", path)]);
+            } else {
+                self.open_tab(song);
+            }
+        }
+        if songs.len() > 1 {
+            self.switch_to(front);
+        }
+        if !rest.is_empty() {
+            self.drop_files(rest, Onto::NewTrack { at: None });
+        }
+    }
+
     /// Several files from another program let go at once. Sounds go one after another on an
     /// audio track, and on a track each anywhere else, which is how a song's stems are
     /// brought in. What goes on a track of notes goes there if it is the only one.

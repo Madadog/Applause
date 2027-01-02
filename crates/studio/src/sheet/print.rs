@@ -73,6 +73,10 @@ pub fn pdf(
     }
     let mut plan = Plan::default();
     plan.on(&frame);
+    if part.is_some() {
+        let markers: Vec<i64> = doc.markers.iter().map(|m| m.at.0).collect();
+        plan.gather(&mut score, &frame, &markers);
+    }
 
     let paper = state.paper.size();
     let each = frame.height * SP;
@@ -176,7 +180,8 @@ fn draw(ctx: &egui::Context, area: Rect, mut with: impl FnMut(&Painter)) -> Vec<
 fn share(lines: usize, each: f32, first: f32, rest: f32) -> Vec<(usize, f32)> {
     let mut out = Vec::new();
     let mut left = lines;
-    let mut before: f32 = 0.0;
+    // A little air, where there is room for it, if there is only one page.
+    let mut before = each * 0.2;
     while left > 0 {
         let tall = if out.is_empty() { first } else { rest };
         let most = ((tall / each + 0.001).floor() as usize).max(1);

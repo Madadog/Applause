@@ -657,3 +657,35 @@ fn the_score_is_printed_with_its_words_and_each_player_has_a_part() {
         }
     }
 }
+
+#[test]
+fn bars_of_rest_in_a_row_are_one_sign_in_a_part_and_written_out_in_the_score() {
+    let mut h = open(App::song());
+    let track = &h.state().session.document().tracks[2];
+    let (id, name, clip) = (track.id, track.name.to_string(), track.clips[1].clone());
+    // Its first eight bars, twenty of nothing, and eight more.
+    let bar = 4 * BEAT;
+    assert_eq!(clip.start.0, 8 * bar);
+    let start = MusicalTime(28 * bar);
+    let moved = applause_model::clip::ClipCommand::Move { track: id, clip: clip.id, start };
+    h.state_mut().dispatch(vec![Intent::Command(vec![moved.into()])]);
+    h.run();
+    let dir = tempfile::tempdir().unwrap();
+    let path = |p: &std::path::Path| applause_edit::Value::Text(p.to_string_lossy().into_owned());
+    let all = dir.path().join("all.pdf");
+    let score = Intent::act_with("project.export-score-pdf", path(&all));
+    let parts = Intent::act_with("project.export-parts-pdf", path(dir.path()));
+    h.state_mut().dispatch(vec![score, parts]);
+    h.run();
+    let part = std::fs::read_dir(dir.path()).unwrap().map(|f| f.unwrap().path());
+    let part = part.into_iter().find(|f| f.to_string_lossy().ends_with(&format!("- {name}.pdf")));
+    let part = part.expect("its part");
+    // The digits of a 2 and a 0, one sign each, as a meter's are.
+    let twenty = "\u{E082}\n\u{E080}";
+    assert!(read_pdf(&part).0.contains(twenty), "{}", read_pdf(&part).0);
+    assert!(!read_pdf(&all).0.contains(twenty));
+    if let Some(keep) = std::env::var_os("KEEP_PDFS") {
+        std::fs::copy(&part, std::path::Path::new(&keep).join("rests.pdf")).unwrap();
+        std::fs::copy(&all, std::path::Path::new(&keep).join("song.pdf")).unwrap();
+    }
+}

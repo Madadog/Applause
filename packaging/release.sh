@@ -25,6 +25,8 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$name/licenses" "$out"
 install -s -m755 "$built"/{studio,applause,tracker} "$stage/$name/"
 install -m644 README.md FEATURE_OVERVIEW.md LICENSE "$stage/$name/"
+install -m755 packaging/add-to-menu.sh "$stage/$name/"
+install -m644 web/icon.svg "$stage/$name/"
 # The program has a font, a dictionary and the numbers of old speech chips in it,
 # and reads voices as other programs do. Each license goes where that goes.
 install -m644 crates/studio/assets/notation-OFL.txt \

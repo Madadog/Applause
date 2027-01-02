@@ -266,7 +266,7 @@ impl Face<'_> {
                 let _ = g.draw(how, &mut pen);
             }
             let wide = n(self.advance(*id));
-            let [a, b, d, e] = pen.within.map_or([0.0; 4], |r| r);
+            let [a, b, d, e] = pen.within.unwrap_or_default();
             let what = format!(
                 "{wide} 0 {} {} {} {} d1\n{}f",
                 n(a), n(b), n(d), n(e), pen.out

@@ -134,8 +134,9 @@ pub fn lines(widths: &[f32], head: f32, room: f32) -> Vec<std::ops::Range<usize>
     let mut from = 0;
     let mut sum = head;
     for (i, w) in widths.iter().enumerate() {
-        // A line may be pressed a little: better than a hole at its end.
-        if i > from && (sum + w) * 0.92 > room {
+        // A line may be pressed a little: better than a hole at its end. What takes
+        // no room is part of what is before it.
+        if i > from && *w > 0.0 && (sum + w) * 0.92 > room {
             out.push(from..i);
             from = i;
             sum = head;

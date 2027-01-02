@@ -966,9 +966,40 @@ pub fn time_width(numer: u8, denom: u8) -> f32 {
     digits as f32 * 1.75 + 0.7
 }
 
+/// How wide the digits of a time signature are.
+const WIDE: [f32; 10] = [1.88, 1.34, 1.78, 1.68, 1.88, 1.61, 1.74, 1.76, 1.74, 1.74];
+
+/// Draw several bars of rest as one: a thick line from `a` to `b` along the
+/// middle of the staff, and over it, if `count` is wanted, how many they are.
+pub fn long_rest(a: f32, b: f32, count: Option<usize>, marks: &mut Vec<Mark>) {
+    let mut pen = Pen {
+        marks,
+        heads: &mut Vec::new(),
+    };
+    for x in [a, b] {
+        pen.line([x, 1.0], [x, 3.0], 0.16);
+    }
+    pen.put(
+        Ink::Beam {
+            a: [a, 1.6],
+            b: [b, 1.6],
+            h: 0.8,
+        },
+        Of::Music,
+    );
+    let text = count.map_or(String::new(), |n| n.to_string());
+    let digits = text.bytes().map(|b| (b - b'0') as usize);
+    let wide: f32 = digits.clone().map(|d| WIDE[d]).sum();
+    let mut at = (a + b - wide) * 0.5;
+    for d in digits {
+        let code = char::from_u32(0xE080 + d as u32).unwrap_or('\u{E080}');
+        pen.glyph(code, at, -1.6, 1.0, Of::Music);
+        at += WIDE[d];
+    }
+}
+
 /// Draw a time signature at `x`.
 pub fn time(numer: u8, denom: u8, x: f32, marks: &mut Vec<Mark>) -> f32 {
-    const WIDE: [f32; 10] = [1.88, 1.34, 1.78, 1.68, 1.88, 1.61, 1.74, 1.76, 1.74, 1.74];
     let room = time_width(numer, denom) - 0.7;
     let mut pen = Pen {
         marks,

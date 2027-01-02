@@ -170,7 +170,7 @@ impl Page<'_> {
             for p in &line.bars {
                 let x = spot.snap(left + p.x + p.laid.w * sp);
                 let at = |x: f32| [pos2(x, top), pos2(x, bottom)];
-                if p.bar + 1 == last {
+                if p.bar + p.bars() == last {
                     // The end: a thin line and a thick one.
                     let [a, b] = at(x - sp * 0.7);
                     pen.line(a, b, thin, c.ink);
@@ -363,14 +363,26 @@ impl Page<'_> {
         let (Some(a), Some(z)) = (line.bars.first(), line.bars.last()) else {
             return;
         };
-        let (from, to) = (bars[a.bar].at, bars[z.bar].end());
+        let (from, to) = (bars[a.bar].at, bars[z.bar + z.bars() - 1].end());
         let chords = &self.heard.chords;
         let first = chords.partition_point(|c| (c.at + c.len).0 <= from);
         let left = spot.canvas.min.x;
         let mut free = f32::MIN;
         for c in chords[first..].iter().take_while(|c| c.at.0 < to) {
             // One that began on the line before is named again on this one.
-            let at = c.at.0.max(from);
+            let mut at = c.at.0.max(from);
+            // And nobody needs one while they rest, but for the one they come
+            // back to.
+            let rest = line.bars.iter().filter(|p| p.bars() > 1).find(|p| {
+                let over = bars[p.bar].at..bars[p.bar + p.bars() - 1].end();
+                over.contains(&at)
+            });
+            if let Some(p) = rest {
+                at = bars[p.bar + p.bars() - 1].end();
+                if at >= (c.at + c.len).0 {
+                    continue;
+                }
+            }
             let Some(x) = line.x_of(at, bars, spot.sp) else {
                 continue;
             };
