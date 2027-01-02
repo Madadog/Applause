@@ -32,6 +32,8 @@ pub struct Marks {
     chosen: Vec<PluginRef>,
     /// The outputs instruments from elsewhere have besides their first.
     pub offers: Offers,
+    /// The song's tracks by name: what an effect could listen to.
+    pub tracks: Vec<(applause_model::ids::TrackId, String)>,
 }
 
 impl Marks {
@@ -41,6 +43,7 @@ impl Marks {
             every: session.apart().every(),
             chosen: session.apart().chosen().to_vec(),
             offers: session.offers().clone(),
+            tracks: session.document().tracks.iter().map(|t| (t.id, t.name.clone())).collect(),
         }
     }
 

@@ -31,6 +31,7 @@ use applause_session::speech::params::param;
 use applause_session::speech::{script::Script, throat::FROM_FILE};
 
 use super::*;
+use crate::ops::duck;
 use crate::ops::plugins::{carry, Dest};
 use crate::action::{Action, ActionParam, Ctx, Outcome, Picking, Registry, Request, Value};
 
@@ -351,6 +352,18 @@ pub fn install(r: &mut Registry) {
             prompt: "Slot, source track",
             default: None,
         }),
+        Action::new("plugin.duck-under", "Duck Under Another Track…", p, duck_under)
+            .when(|c| c.strip().is_some() && c.doc.tracks.len() > 1)
+            .asking(ActionParam::Text {
+                prompt: "The track to make room for",
+                default: Some(|c| {
+                    let other = |t: &&applause_model::track::Track| Some(t.id) != c.strip();
+                    let kit = |t: &&applause_model::track::Track| duck::by_its_kick(t);
+                    let mut all = c.doc.tracks.iter().filter(other);
+                    let first = all.clone().find(kit).or_else(|| all.next());
+                    first.map_or(String::new(), |t| t.name.clone())
+                }),
+            }),
         Action::new(
             "plugin.clear-sidechain-selected",
             "Clear Side-chain…",
@@ -724,6 +737,29 @@ fn set_oversampling(c: &mut Ctx) -> Outcome {
         }
         _ => Outcome::refused("1, 2, 4 or 8 times"),
     }
+}
+
+/// Have the selected tracks make room for another one.
+fn duck_under(c: &mut Ctx) -> Outcome {
+    let name = c.text().unwrap_or_default().to_string();
+    let Some(source) = track_named(c.doc, &name) else {
+        return Outcome::refused(format!("no track called `{name}`"));
+    };
+    let mut tracks: Vec<TrackId> = c.edit.selection.tracks().sorted().collect();
+    if tracks.is_empty() {
+        tracks.extend(c.strip());
+    }
+    if tracks == [source] {
+        return Outcome::refused("a track cannot make room for itself");
+    }
+    let under = |t: TrackId| duck::under(c.doc, c.ids, t, source);
+    let cmds: Vec<Command> = tracks.into_iter().flat_map(under).collect();
+    let Some(s) = c.doc.track(source) else { return Outcome::nothing() };
+    if cmds.is_empty() {
+        return Outcome::refused(format!("that makes room for {} already", s.name));
+    }
+    let what = if duck::by_its_kick(s) { "the kick of " } else { "" };
+    Outcome::commands(cmds).saying(format!("It makes room for {what}{} now: how much is in its Compressor", s.name))
 }
 
 fn set_sidechain(c: &mut Ctx) -> Outcome {

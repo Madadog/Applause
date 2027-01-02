@@ -2468,6 +2468,13 @@ lane with points is in charge for the whole song, not only under its clips.
   Reset, Type a Value, automate and MIDI learn. "Sliders" at the top right goes
   to the list of every parameter, for that kind of effect, until it is pressed
   again. At rest and in silence a face draws nothing.
+- Duck under another track — **[GUI]** right-click a track ▸ *Duck Under* ▸ the other
+  one, or *Duck Under Another Track…* under Track ▸ Plugins: it is turned down each time
+  the other sounds, as a bass makes room for a kick. That is a Compressor at the end of
+  its effects with its side-chain set, to be opened and turned like any other, and one
+  undo step for all the selected tracks. Of a track that plays a whole drum kit **only
+  the lows** are listened to, and the row says *The Kick of Drums*: on the built-in kit
+  the kick takes the bass down by 11 dB, the snare by 3 and the hats not at all.
 - Chains of effects — **[GUI]** several effects put on a track **at once**, as one
   undo step: *Chains*, beside *Effects* at the top of the window that "+ insert"
   opens, or *Insert a Chain of Effects…* under Track ▸ Plugins. **Twenty-two come

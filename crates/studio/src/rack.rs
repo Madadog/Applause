@@ -771,13 +771,24 @@ pub(crate) fn slot_rows(
             out.extend(crate::plate::oversampling_rows(ui, id, slot, i));
         });
     }
-    // The side-chain verb takes a track *name*, so it goes through the
-    // registry's prompt.
-    let listens = i.plugin.hears_another();
-    if listens && ui.button("Set Side-chain Source…").clicked() {
-        out.push(picked());
-        out.push(Intent::act("plugin.set-sidechain-selected"));
-        ui.close();
+    if i.plugin.hears_another() {
+        let others = || marks.tracks.iter().filter(|(t, _)| *t != id);
+        let now = others().find(|(t, _)| i.sidechain == Some(*t));
+        let name = now.map_or("Listens to".into(), |(_, n)| format!("Listens to {n}"));
+        ui.menu_button(name, |ui| {
+            for (source, name) in others() {
+                let on = i.sidechain == Some(*source);
+                if ui.selectable_label(on, name).clicked() {
+                    let (track, source) = (id, *source);
+                    out.push(Intent::Command(vec![
+                        PluginCommand::SetSidechain { track, slot, source }.into()
+                    ]));
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text("Its side-chain: the track it goes by instead of its own");
     }
     if i.plugin.shapes_notes() && !i.bypass && !track.clips.is_empty() {
         let row = ui.button("Write Down What It Plays").on_hover_text(

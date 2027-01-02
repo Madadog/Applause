@@ -969,6 +969,7 @@ fn typed(id: &str) -> Option<Value> {
         "scene.recall" | "scene.delete" => text("Rough"),
         "scene.rename" => text("Rough, Final"),
         "plugin.set-sidechain-selected" => text("fx 1, gtr"),
+        "plugin.duck-under" => text("bus"),
         "harmony.set-chord" => text("Am7"),
         "harmony.set-key" => text("D minor"),
         // Another than the one it is in.

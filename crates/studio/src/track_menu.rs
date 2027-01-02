@@ -13,6 +13,7 @@ use applause_edit::action::{Edit, Value};
 use applause_edit::actions::harmony::usage_name;
 use applause_edit::actions::track::SWATCHES;
 use applause_edit::harmony::{TrackVerdict, Use};
+use applause_edit::ops;
 use applause_edit::{Focus, Selection};
 use applause_model::routing::Route;
 use applause_model::track::{Track, TrackKind};
@@ -64,6 +65,24 @@ pub fn show(
         ui.menu_button(plugins, |ui| {
             out.intents.extend(slots.rows(ui, t, sel));
         });
+        let others: Vec<_> = doc.tracks.iter().filter(|o| o.id != t.id && !o.reference).collect();
+        if !others.is_empty() {
+            let menu = ui.menu_button("Duck Under", |ui| {
+                for o in others {
+                    let says = match ops::duck::by_its_kick(o) {
+                        true => format!("The Kick of {}", o.name),
+                        false => o.name.clone(),
+                    };
+                    let on = ops::duck::made(t, o.id).is_some();
+                    if ui.add_enabled(!on, egui::Button::new(says)).clicked() {
+                        let value = Value::Text(format!("#{}", o.id.0));
+                        run(&mut out, Intent::act_with("plugin.duck-under", value));
+                        ui.close();
+                    }
+                }
+            });
+            menu.response.on_hover_text("Turned down each time another track sounds: a bass that makes room for the kick");
+        }
         if crate::outs::any(t, &slots.marks.offers) {
             ui.menu_button("Tracks of Their Own", |ui| {
                 out.intents.extend(crate::outs::rows(ui, doc, t, &slots.marks.offers));

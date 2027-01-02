@@ -24,6 +24,7 @@ pub mod bends;
 pub mod chords;
 pub mod clips;
 pub mod drums;
+pub mod duck;
 pub mod external;
 pub mod follow;
 pub mod foreign;
