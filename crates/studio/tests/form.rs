@@ -64,4 +64,11 @@ fn a_press_drawn_along_gives_the_rest_the_same() {
         s.h.get_by_label(&format!("Keys in {part}: comes in half way"));
     }
     s.h.get_by_label("Keys in Chorus 3: plays");
+    // And it is as it was left when it is made again.
+    s.h.get_by_label("Make the Song").click();
+    s.h.run_steps(3);
+    s.undo();
+    s.h.state_mut().perform_own("section.make-song");
+    s.h.run_steps(3);
+    s.h.get_by_label("Keys in Verse 2: comes in half way");
 }

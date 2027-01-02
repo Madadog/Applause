@@ -202,15 +202,20 @@ typing a number into a prompt is [Menu] even though the result is drawn.
     there is, out to whole bars. A window has the parts along the top and the tracks down
     the side, with a square for each track in each part: a press goes round plays, comes in
     half way and is silent, and drawn along it gives the others the same. A part has a name,
-    a length in bars, *Drum stop* (the drums are silent for its last half bar), and a menu to
-    copy, move or remove it.
+    a length in bars, what the drums do at its end, and a menu to copy, move or remove it.
+    - At the end of a part the drums go on, stop for the last half bar, or play a **fill** in
+      the last bar. The fills are those of the library loop the drums came from, or else of
+      the one most like them, as loud as they are and a different one each time. Each is a
+      clip of its own that *Edit Loop…* opens. Drums that are not one kit in notes (a
+      recording, or a track for each drum) stop instead.
     - To begin from: *Pop Song*, *Verse and Hook*, *Club Track*, *Slow Build* and *AABA*.
       They go by what a track does (drums, bass, chords, more layers, lead, voice), which is
       read from its name and else from its notes. A recording whose name says nothing counts
       as one more layer.
     - The song takes the place of the bars it is made of, with their automation, chords, keys
       and tempo in every repeat; what came after them comes after it, and the markers in them
-      give way to one for each part. The loop is taken away. One step to undo. Automation goes
+      give way to one for each part. The loop is taken away. One step to undo, and the
+      window is then as it was left, to change something and make it again. Automation goes
       on where a track is silent, and nothing is varied between the repeats.
   - Transport ▸ Sections and Markers ▸ Show Song Sections puts the lane
     away; it is there again the next time the program starts.

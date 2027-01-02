@@ -368,7 +368,7 @@ pub fn place(
 /// Notes of the timeline as notes of a clip that starts at `start`, on the
 /// drums `track` has. Two drums that are one on this kit are struck once. `how`
 /// is what is done to each, or empty.
-fn landed(
+pub(crate) fn landed(
     notes: &[PatternNote],
     how: &[Expression],
     start: MusicalTime,
@@ -393,7 +393,7 @@ fn landed(
     out
 }
 
-fn fill(track: TrackId, clip: ClipId, notes: &[Note]) -> Vec<Command> {
+pub(crate) fn fill(track: TrackId, clip: ClipId, notes: &[Note]) -> Vec<Command> {
     let mut out = Vec::with_capacity(notes.len());
     for n in notes {
         out.push(

@@ -53,20 +53,31 @@ impl Plays {
     }
 }
 
+/// What the drums do at the end of a part, to lead into the next one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum End {
+    #[default]
+    On,
+    /// They stop for the last half bar, so that the next one lands.
+    Stop,
+    /// A fill in the last bar. Where the drums are not one kit that it can be
+    /// played on, they stop.
+    Fill,
+}
+
 /// One part of the song.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Part {
     pub name: String,
     pub bars: u32,
-    /// The drums stop for its last half bar, so that the next one lands.
-    pub breath: bool,
+    pub end: End,
     /// A say for each track, in the order of [`tracks`].
     pub plays: Vec<Plays>,
 }
 
 /// A part of a form: its name, its bars, who plays, who comes in half way, and
-/// whether it ends in a breath.
-type Plan = (&'static str, u32, &'static [Role], &'static [Role], bool);
+/// what the drums do at its end.
+type Plan = (&'static str, u32, &'static [Role], &'static [Role], End);
 
 /// A way to lay a song out.
 pub struct Form {
@@ -75,6 +86,7 @@ pub struct Form {
     parts: &'static [Plan],
 }
 
+use End::{Fill, On, Stop};
 use Role::{Bass, Chords, Drums, Lead, More, Voice};
 const ALL: &[Role] = &[Drums, Bass, Chords, More, Lead, Voice];
 
@@ -83,65 +95,65 @@ pub static FORMS: &[Form] = &[
         name: "Pop Song",
         says: "Verses and choruses, a bridge before the last chorus",
         parts: &[
-            ("Intro", 4, &[Chords], &[Drums], false),
-            ("Verse 1", 8, &[Drums, Bass, Chords, Voice], &[], true),
-            ("Chorus 1", 8, ALL, &[], false),
-            ("Verse 2", 8, &[Drums, Bass, Chords, Voice], &[Lead], true),
-            ("Chorus 2", 8, ALL, &[], false),
-            ("Bridge", 8, &[Chords, More, Voice], &[Bass], false),
-            ("Chorus 3", 16, ALL, &[], false),
-            ("Outro", 4, &[Chords, Lead], &[], false),
+            ("Intro", 4, &[Chords], &[Drums], Fill),
+            ("Verse 1", 8, &[Drums, Bass, Chords, Voice], &[], Fill),
+            ("Chorus 1", 8, ALL, &[], Fill),
+            ("Verse 2", 8, &[Drums, Bass, Chords, Voice], &[Lead], Fill),
+            ("Chorus 2", 8, ALL, &[], On),
+            ("Bridge", 8, &[Chords, More, Voice], &[Bass], Fill),
+            ("Chorus 3", 16, ALL, &[], On),
+            ("Outro", 4, &[Chords, Lead], &[], On),
         ],
     },
     Form {
         name: "Verse and Hook",
         says: "Long verses over drums and bass, with the whole beat in the hooks",
         parts: &[
-            ("Intro", 4, &[Chords, Lead], &[], true),
-            ("Hook 1", 8, ALL, &[], false),
-            ("Verse 1", 16, &[Drums, Bass, Voice], &[Chords], true),
-            ("Hook 2", 8, ALL, &[], false),
-            ("Verse 2", 16, &[Drums, Bass, Voice], &[Chords], true),
-            ("Hook 3", 8, ALL, &[], false),
-            ("Outro", 4, &[Chords], &[], false),
+            ("Intro", 4, &[Chords, Lead], &[], Stop),
+            ("Hook 1", 8, ALL, &[], Fill),
+            ("Verse 1", 16, &[Drums, Bass, Voice], &[Chords], Stop),
+            ("Hook 2", 8, ALL, &[], Fill),
+            ("Verse 2", 16, &[Drums, Bass, Voice], &[Chords], Stop),
+            ("Hook 3", 8, ALL, &[], On),
+            ("Outro", 4, &[Chords], &[], On),
         ],
     },
     Form {
         name: "Club Track",
         says: "Drums alone to mix in and out of, and two drops after breaks",
         parts: &[
-            ("Intro", 16, &[Drums], &[More], false),
-            ("Build", 16, &[Drums, Bass], &[Chords], true),
-            ("Break 1", 16, &[Chords, Voice], &[Lead], false),
-            ("Drop 1", 16, ALL, &[], false),
-            ("Groove", 16, &[Drums, Bass, More], &[Chords], true),
-            ("Break 2", 8, &[Chords, Lead, Voice], &[], false),
-            ("Drop 2", 16, ALL, &[], false),
-            ("Outro", 16, &[Drums], &[], false),
+            ("Intro", 16, &[Drums], &[More], On),
+            ("Build", 16, &[Drums, Bass], &[Chords], Stop),
+            ("Break 1", 16, &[Chords, Voice], &[Lead], On),
+            ("Drop 1", 16, ALL, &[], On),
+            ("Groove", 16, &[Drums, Bass, More], &[Chords], Fill),
+            ("Break 2", 8, &[Chords, Lead, Voice], &[], On),
+            ("Drop 2", 16, ALL, &[], On),
+            ("Outro", 16, &[Drums], &[], On),
         ],
     },
     Form {
         name: "Slow Build",
         says: "One thing after another comes in, all of it at once, and away again",
         parts: &[
-            ("Alone", 8, &[Chords], &[], false),
-            ("Joined", 8, &[Chords, Lead], &[More], false),
-            ("Deeper", 8, &[Chords, Lead, More, Bass], &[], false),
-            ("Moving", 8, &[Drums, Bass, Chords, More], &[Voice], true),
-            ("Everything", 16, ALL, &[], false),
-            ("Gone", 8, &[Chords, Lead], &[], false),
+            ("Alone", 8, &[Chords], &[], On),
+            ("Joined", 8, &[Chords, Lead], &[More], On),
+            ("Deeper", 8, &[Chords, Lead, More, Bass], &[], On),
+            ("Moving", 8, &[Drums, Bass, Chords, More], &[Voice], Fill),
+            ("Everything", 16, ALL, &[], On),
+            ("Gone", 8, &[Chords, Lead], &[], On),
         ],
     },
     Form {
         name: "AABA",
         says: "A tune twice, something else, and the tune again, as the old songs go",
         parts: &[
-            ("Intro", 4, &[Chords], &[Bass], false),
-            ("A 1", 8, &[Drums, Bass, Chords, Voice], &[], false),
-            ("A 2", 8, &[Drums, Bass, Chords, Voice, Lead], &[], true),
-            ("B", 8, &[Bass, Chords, More, Voice], &[], true),
-            ("A 3", 8, ALL, &[], false),
-            ("Ending", 4, &[Chords, Lead], &[], false),
+            ("Intro", 4, &[Chords], &[Bass], On),
+            ("A 1", 8, &[Drums, Bass, Chords, Voice], &[], Fill),
+            ("A 2", 8, &[Drums, Bass, Chords, Voice, Lead], &[], Fill),
+            ("B", 8, &[Bass, Chords, More, Voice], &[], Fill),
+            ("A 3", 8, ALL, &[], On),
+            ("Ending", 4, &[Chords, Lead], &[], On),
         ],
     },
 ];
@@ -241,7 +253,7 @@ impl Form {
     pub fn parts(&self, roles: &[Role]) -> Vec<Part> {
         let there = |set: &[Role]| roles.iter().any(|r| set.contains(r));
         (self.parts.iter())
-            .map(|(name, bars, on, late, breath)| {
+            .map(|(name, bars, on, late, end)| {
                 let mut on = on.to_vec();
                 if !there(&on) {
                     // Whoever there is, the quieter first.
@@ -264,8 +276,7 @@ impl Form {
                         plays[i] = Plays::No;
                     }
                 }
-                let breath = *breath;
-                Part { name: name.to_string(), bars: *bars, breath, plays }
+                Part { name: name.to_string(), bars: *bars, end: *end, plays }
             })
             .collect()
     }
@@ -281,8 +292,8 @@ fn bar(doc: &Document, from: MusicalTime) -> MusicalTime {
     doc.tempo.next_bar(from) - from
 }
 
-/// Put a song of these parts where the loop is. `drums` are the tracks that stop
-/// for a breath.
+/// Put a song of these parts where the loop is. `drums` are the tracks that do
+/// what a part has at its [`End`].
 pub fn build(
     doc: &Document,
     (from, to): (MusicalTime, MusicalTime),
@@ -298,6 +309,7 @@ pub fn build(
     }
     let mut b = Batch::new(doc);
     let mut at = to;
+    let (kit, mut nth) = (fills::Kit::of(doc, (from, to), drums), 0);
     for part in parts.iter().filter(|p| p.bars > 0) {
         let (start, long) = (at, bar * i64::from(part.bars));
         // As often as it takes, and the last time as much of it as is left.
@@ -326,11 +338,19 @@ pub fn build(
                 Plays::Late => Some((start, start + bar * i64::from(part.bars / 2))),
                 Plays::Yes => None,
             };
-            let stops = part.breath && drums.contains(track);
+            let stops = drums.contains(track)
+                && (part.end == Stop || (part.end == Fill && kit.is_none()));
             let breath = stops.then(|| (at - MusicalTime(bar.0 / 2), at));
             for over in quiet.into_iter().chain(breath) {
                 silence(&mut b, *track, over, ids, &source_samples);
             }
+        }
+        if let Some(kit) = kit.as_ref().filter(|_| part.end == Fill) {
+            let over = (at - bar, at);
+            silence(&mut b, kit.track, over, ids, &source_samples);
+            let cmds = kit.fill(&b.scratch, over, nth, ids);
+            b.extend(cmds);
+            nth += 1;
         }
     }
     let cmds = time::delete(&b.scratch, from, len, ids, &source_samples);
@@ -355,6 +375,8 @@ fn silence(
         b.push(ClipCommand::Remove { track, clip });
     }
 }
+
+pub mod fills;
 
 #[cfg(test)]
 mod tests {
@@ -424,7 +446,7 @@ mod tests {
         let part = |name: &str, bars, plays: [Plays; 2]| Part {
             name: name.into(),
             bars,
-            breath: false,
+            end: End::On,
             plays: plays.to_vec(),
         };
         let parts = [
@@ -443,13 +465,92 @@ mod tests {
     fn a_breath_stops_the_drums_and_nobody_else() {
         let (mut d, mut ids) = band(&["Drums", "Bass"]);
         let plays = vec![Plays::Yes; 2];
-        let parts = [Part { name: "A".into(), bars: 4, breath: true, plays }];
+        let parts = [Part { name: "A".into(), bars: 4, end: End::Stop, plays }];
         make(&mut d, &mut ids, &parts);
         let end = |t: usize| {
             let clips = d.tracks[t].clips.iter().filter(|c| c.start < BAR * 4);
             clips.map(|c| c.start + c.len).max().unwrap()
         };
         assert_eq!((end(0), end(1)), (MusicalTime(BAR.0 * 7 / 2), BAR * 4));
+    }
+
+    /// A kit that plays a plain beat in `d`'s first track, and four bars of it
+    /// to a clip.
+    fn beat(d: &mut Document, ids: &mut IdAlloc) {
+        let t = &d.tracks[0];
+        let (track, clip) = (t.id, t.clips[0].id);
+        for bar in 0..4 {
+            for eighth in 0..8 {
+                let mut hit = |pitch, velocity| {
+                    let start = BAR * bar + MusicalTime(eighth * applause_time::PPQN / 2);
+                    let (note, len) = (ids.note(), MusicalTime(applause_time::PPQN / 4));
+                    d.apply(NoteCommand::Add { track, clip, note, pitch, start, len, velocity });
+                };
+                hit(42, 0.5);
+                match eighth {
+                    0 | 4 | 5 => hit(36, 0.6),
+                    2 | 6 => hit(38, 0.6),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_fill_is_played_on_the_kit_in_the_last_bar_and_the_next_is_another() {
+        let (mut d, mut ids) = band(&["Drums", "Bass"]);
+        beat(&mut d, &mut ids);
+        let part = |name: &str, end| Part {
+            name: name.into(),
+            bars: 4,
+            end,
+            plays: vec![Plays::Yes; 2],
+        };
+        let parts = [part("A", End::Fill), part("B", End::Fill), part("C", End::On)];
+        make(&mut d, &mut ids, &parts);
+        let fills: Vec<_> = (d.tracks[0].clips.iter())
+            .filter(|c| c.name.as_deref() == Some("Fill"))
+            .collect();
+        assert_eq!(fills.iter().map(|c| c.start.0 / BAR.0).collect::<Vec<_>>(), [3, 7]);
+        for c in &fills {
+            assert_eq!(c.len, BAR);
+            assert!(c.notes.len() >= 4, "{:?}", c.notes);
+            assert!(c.notes.iter().all(|n| n.start >= MusicalTime::ZERO && n.start < BAR));
+            let loud = c.notes.iter().map(|n| n.velocity).sum::<f32>() / c.notes.len() as f32;
+            assert!((0.3..0.95).contains(&loud), "{loud}");
+        }
+        let notes = |c: &applause_model::clip::Clip| {
+            c.notes.iter().map(|n| (n.start, n.pitch)).collect::<Vec<_>>()
+        };
+        assert_ne!(notes(fills[0]), notes(fills[1]));
+        assert_eq!(d.tracks[1].clips.iter().filter(|c| c.name.as_deref() == Some("Fill")).count(), 0);
+    }
+
+    #[test]
+    fn a_drummer_from_the_library_plays_fills_of_their_own() {
+        let (mut d, mut ids) = band(&["Drums"]);
+        beat(&mut d, &mut ids);
+        let (track, clip) = (d.tracks[0].id, d.tracks[0].clips[0].id);
+        let own = applause_music::grooves::library().iter().rfind(|g| {
+            g.meter == (4, 4) && g.parts_of(applause_music::grooves::PartKind::Fill).count() > 0
+        });
+        let recipe = crate::loops::Recipe::new(&own.unwrap().id);
+        let made = applause_model::recipe::Made::new(recipe, MusicalTime::ZERO, &[]);
+        d.apply(ClipCommand::SetRecipe { track, clip, made: Some(Box::new(made)) });
+        let plays = vec![Plays::Yes];
+        make(&mut d, &mut ids, &[Part { name: "A".into(), bars: 8, end: End::Fill, plays }]);
+        let fill = d.tracks[0].clips.iter().find(|c| c.name.as_deref() == Some("Fill"));
+        let made = fill.and_then(|c| c.made.as_ref()).expect("it says what it is of");
+        assert_eq!(made.recipe.id, own.unwrap().id);
+    }
+
+    #[test]
+    fn without_a_whole_kit_they_stop_in_place_of_a_fill() {
+        let (mut d, mut ids) = band(&["Kick", "Bass"]);
+        let plays = vec![Plays::Yes; 2];
+        make(&mut d, &mut ids, &[Part { name: "A".into(), bars: 4, end: End::Fill, plays }]);
+        let clips = d.tracks[0].clips.iter().filter(|c| c.start < BAR * 4);
+        assert_eq!(clips.map(|c| c.start + c.len).max(), Some(MusicalTime(BAR.0 * 7 / 2)));
     }
 
     #[test]

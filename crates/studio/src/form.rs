@@ -7,7 +7,7 @@
 
 use egui::{pos2, vec2, Align2, CornerRadius, FontId, Rect, RichText, Sense, Ui};
 
-use applause_edit::ops::form::{self, Part, Plays, Role, FORMS};
+use applause_edit::ops::form::{self, End, Part, Plays, Role, FORMS};
 use applause_model::document::Document;
 use applause_model::ids::TrackId;
 use applause_time::MusicalTime;
@@ -28,7 +28,7 @@ pub enum Asked {
     Make {
         span: (MusicalTime, MusicalTime),
         parts: Vec<Part>,
-        /// The tracks that stop for a breath.
+        /// The tracks that stop or play a fill at the end of a part.
         drums: Vec<TrackId>,
     },
 }
@@ -47,12 +47,17 @@ pub struct Window {
 }
 
 impl Window {
-    /// Open it on the tracks of what there is to make a song of, or close it.
+    /// Open it on the tracks of what there is to make a song of, or close it. The
+    /// parts are as they were left, so that a song can be undone and made again
+    /// with something in it changed.
     pub fn toggle(&mut self, doc: &Document, chosen: Option<(MusicalTime, MusicalTime)>) {
         self.open = !self.open;
         if self.open {
+            let was = std::mem::take(&mut self.tracks);
             self.look(doc, form::stretch(doc, chosen));
-            self.begin();
+            if self.parts.is_empty() || self.tracks != was {
+                self.begin();
+            }
         }
     }
 
@@ -248,7 +253,7 @@ enum Change {
     Later,
 }
 
-/// The name of a part, how long it is, and whether the drums stop at its end.
+/// The name of a part, how long it is, and what the drums do at its end.
 fn head(ui: &mut Ui, part: &mut Part, (i, many): (usize, usize), drums: bool) -> Option<Change> {
     let mut change = None;
     ui.allocate_ui(vec2(PART, 74.0), |ui| {
@@ -292,8 +297,28 @@ fn head(ui: &mut Ui, part: &mut Part, (i, many): (usize, usize), drums: bool) ->
             ui.horizontal(|ui| {
                 ui.add_space(2.0);
                 ui.spacing_mut().item_spacing.x = 3.0;
-                ui.add_enabled(drums, egui::Checkbox::new(&mut part.breath, "Drum stop"))
-                    .on_hover_text("The drums are silent for its last half bar, so that what comes next lands");
+                let name = |end| match end {
+                    End::On => "No change",
+                    End::Stop => "Drum stop",
+                    End::Fill => "Drum fill",
+                };
+                ui.add_enabled_ui(drums, |ui| {
+                    ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+                    egui::ComboBox::from_id_salt("end")
+                        .selected_text(name(part.end))
+                        .width(PART - 8.0)
+                        .show_ui(ui, |ui| {
+                            for (end, says) in [
+                                (End::On, "The drums go on as they are"),
+                                (End::Stop, "The drums are silent for its last half bar, so that what comes next lands"),
+                                (End::Fill, "A fill in its last bar, also where the drums are silent till then. Played by the loop's own drummer, or else by the one in the library most like it. Drums that are not one kit in notes stop instead"),
+                            ] {
+                                ui.selectable_value(&mut part.end, end, name(end)).on_hover_text(says);
+                            }
+                        })
+                        .response
+                        .on_hover_text("What the drums do at its end, to lead into what comes next");
+                });
             });
         });
     });
