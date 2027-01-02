@@ -66,6 +66,14 @@ pub struct Browsing {
     pub saved: Option<BTreeMap<String, Vec<String>>>,
 }
 
+impl Browsing {
+    /// Whether the window of what is chosen can open. Not where it is put among others
+    /// in the window of a split or of a graph, which would make way for it.
+    pub fn opens(&self) -> bool {
+        self.within.is_none() && self.nth.is_none()
+    }
+}
+
 /// A sound in the list.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Found {
@@ -257,6 +265,8 @@ pub fn show(
     on: &str,
     catalogue: &Catalogue,
     scan: &PluginScan,
+    // Whether the window of what is chosen opens.
+    opens: &mut bool,
 ) -> Chosen {
     let mut out = Chosen::Nothing;
     let mut open = true;
@@ -425,9 +435,14 @@ pub fn show(
             }
         }
 
+        if !browsing.chains && browsing.opens() {
+            ui.separator();
+            ui.checkbox(opens, "Open Its Window")
+                .on_hover_text("Show the knobs of what is chosen here as soon as it is in its place");
+        }
+
         // An instrument can also be a file the scan did not find.
         if browsing.slot == PluginSlot::Instrument {
-            ui.separator();
             if ui
                 .button("SoundFont file…")
                 .on_hover_text("Play a SoundFont (.sf2, .sf3) from anywhere on disk")

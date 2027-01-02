@@ -157,3 +157,14 @@ fn two_clicks_before_the_first_section_ask_what_that_part_is_called() {
     s.click(at, PointerButton::Primary, 2, Modifiers::NONE);
     assert!(s.app().palette.is_open());
 }
+
+#[test]
+fn a_loop_drawn_near_the_lines_of_bars_is_of_whole_bars() {
+    let mut s = Song::new();
+    s.h.state_mut().view.px_per_beat = 8.0;
+    s.h.run_steps(2);
+    // Three points off, where the grid has lines of its own in between.
+    let (from, to) = (pos2(s.x(4.0) + 3.0, 69.0), pos2(s.x(12.0) - 3.0, 69.0));
+    s.drag(from, to, Modifiers::ALT);
+    assert_eq!(s.doc().loop_region.map(|(a, b)| (a.beats(), b.beats())), Some((4.0, 12.0)));
+}

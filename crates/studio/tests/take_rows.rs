@@ -89,3 +89,21 @@ fn along_the_one_that_is_heard_already_nothing_changes() {
     s.drag(from, to, Modifiers::NONE);
     assert_eq!((heard(&s), s.depth()), (vec![(8.0, 4.0, 502)], depth));
 }
+
+#[test]
+fn a_press_on_a_takes_name_has_all_of_it_heard() {
+    let mut s = passes();
+    let (from, to) = (on(&s, 0, 9.0), on(&s, 0, 11.0));
+    s.drag(from, to, Modifiers::NONE);
+    assert_eq!(heard(&s).len(), 3);
+    let depth = s.depth();
+    // Of the best of two, one is heard from end to end again.
+    for (k, source) in [(1, 501), (2, 502)] {
+        let y = on(&s, k, 9.0).y;
+        s.click(egui::pos2(60.0, y), egui::PointerButton::Primary, 1, Modifiers::NONE);
+        s.h.run_steps(30);
+        assert!(heard(&s).iter().all(|c| c.2 == source), "{:?}", heard(&s));
+        assert_eq!(heard(&s).iter().map(|c| c.1).sum::<f64>(), 4.0);
+    }
+    assert_eq!(s.depth(), depth + 2);
+}

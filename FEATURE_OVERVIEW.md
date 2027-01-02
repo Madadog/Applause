@@ -151,7 +151,9 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   *Quantize Notes*, *Transpose*, *Set Velocity*, *Louder* and *Softer*, *Legato*,
   *Remove Overlaps* and *Humanize* are for every note of the selected clips.
 - Loop — **[GUI]** 🔁 toggle, a bar along the bottom of the ruler with two ends
-  to drag, and alt-drag anywhere on the ruler to draw a region. Right-click the
+  to drag, and alt-drag anywhere on the ruler to draw a region, which says where it is
+  beside the hand. Loops and punches catch on the line of a bar that is a few points away,
+  however fine the grid (Alt lets go of an end). Right-click the
   toggle for **automatic loop region**, where it follows the selection until a
   hand moves it. Toggling off and on returns to the region you had. The engine
   wraps the transport on it, sample-accurately, also when the tempo is changed
@@ -863,7 +865,8 @@ Limits:
   is heard lit. **Drag along a take and that part of it is heard**, to the grid
   (Alt lets go of it): the others are cut there, and a take cut in pieces stays on
   its one row, so the best of several is put together a phrase at a time and can
-  be read off the rows. Click a take, or a piece of one, to hear all of it. Each is
+  be read off the rows. Click a take, or a piece of one, to hear all of it; click its name
+  at the left to hear that take wherever the track has one of it. Each is
   one undo step. Right-click to use or delete it. Also **[Menu]** Show Takes, and
   Take Next / Previous / Delete Stashed. Recording makes these with *Takes*
   beside ⏺.
@@ -2531,7 +2534,9 @@ lane with points is in charge for the whole song, not only under its clips.
   machine actually has, tagged by format. Its title says which track it is for. What is typed there finds a built-in by what
   it is used for as well as by its name ("voice", "rhodes", "echo", "ducking"), and from
   three letters on the **sounds** that come with the built-ins, by name or heading, under
-  the plugins: picking one puts the plugin there with that sound, as one undo.
+  the plugins: picking one puts the plugin there with that sound, as one undo. Its window
+  opens as it is put in; *Open Its Window* at the foot of the picker turns that off. (A
+  chain opens none, nor does what is put in from the window of a split or a graph.)
 - Duplicate an effect — **[GUI]** its slot's right-click menu; also **[Menu]**
   "Duplicate Plugin…". The copy goes straight after it with the same
   parameters, state, bypass and side-chain.

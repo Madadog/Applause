@@ -604,6 +604,8 @@ pub struct Settings {
     /// Whether a recording that is stretched for the first time keeps its pitch, or goes
     /// lower and higher like a tape: what was chosen last.
     pub keep_pitch: bool,
+    /// Whether the window of a plugin opens when it is put in from the picker.
+    pub open_new_plugins: bool,
     /// What sheet music is printed on, if it has been chosen: what the country uses
     /// if not.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -789,6 +791,7 @@ impl Default for Settings {
             scale: 1.0,
             roll_tools: Tools::default(),
             keep_pitch: true,
+            open_new_plugins: true,
             paper: None,
             default_instrument: Some(PluginRef::Builtin(BuiltinId::PolySynth)),
             colour_new_tracks: true,
@@ -1245,6 +1248,7 @@ mod tests {
             default_instrument: None,
             colour_new_tracks: false,
             keep_pitch: false,
+            open_new_plugins: false,
             monitor_inputs: true,
             plugin_columns: false,
             keep_windows_above: false,

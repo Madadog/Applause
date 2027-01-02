@@ -168,6 +168,7 @@ per_project! {
         editors: Vec<ProcessorId>,
         in_hand: Option<super::in_hand::InHand>,
         trying: Vec<ProcessorId>,
+        fresh: Vec<ProcessorId>,
         stopped: Vec<ProcessorId>,
         native: crate::native::Windows,
         strips: crate::over::Strips,

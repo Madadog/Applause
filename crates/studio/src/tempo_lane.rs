@@ -93,7 +93,7 @@ struct Typing {
 }
 
 /// How near to the line of a bar, in points, a press is meant for the bar.
-const BAR_NEAR: f32 = 9.0;
+pub(crate) const BAR_NEAR: f32 = 9.0;
 
 impl Typing {
     /// A field for `field` at `at`, suggesting what is in force there.

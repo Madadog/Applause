@@ -750,14 +750,11 @@ fn stage(desk: &mut Desk<'_, '_>, ui: &mut Ui, rect: Rect, state: &mut State) {
         }
     }
     if !any {
-        let says = "No harmony yet: choose what a voice sings";
-        small(
-            &painter,
-            rect.center(),
-            Align2::CENTER_CENTER,
-            says,
-            theme::text_dim(),
-        );
+        let says = "No harmony yet: choose what a voice sings".to_string();
+        let font = FontId::proportional(NAME);
+        let says = painter.layout(says, font, theme::text_dim(), rect.width() - 12.0);
+        let at = rect.center() - says.size() * 0.5;
+        painter.galley(at, says, theme::text_dim());
     }
     plot::rim(&painter, rect);
 }

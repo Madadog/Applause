@@ -73,7 +73,7 @@ use crate::rename;
 use crate::rows::{Band, Row, Rows};
 use crate::settings::Tools;
 use crate::sections_lane::{SectionsLane, SECTIONS_H};
-use crate::tempo_lane::{TempoLane, TEMPO_H};
+use crate::tempo_lane::{TempoLane, BAR_NEAR, TEMPO_H};
 use crate::theme;
 use crate::view::{Ticks, View};
 
@@ -981,6 +981,47 @@ impl<'a> Arrange<'a> {
             }
         }
         out
+    }
+
+    /// The name of a row of takes: pressed, that take is heard all along the track.
+    fn take_header(&mut self, ui: &mut Ui, r: Rect, t: &Track, row: usize) -> Vec<Intent> {
+        let all = crate::takes::in_row(t, row);
+        let whole = all.iter().all(|(_, live)| *live);
+        let id = ui.id().with(("take-header", t.id, row));
+        let resp = ui.interact(r, id, Sense::click());
+        crate::a11y::button(&resp, format!("Hear take {} of {}", row + 1, t.name));
+        let p = ui.painter();
+        p.rect_filled(r, 2.0, theme::lane());
+        if resp.hovered() {
+            p.rect_filled(r, 2.0, theme::text().gamma_multiply(0.07));
+        }
+        p.text(
+            r.left_center() + vec2(14.0, 0.0),
+            Align2::LEFT_CENTER,
+            format!("take {}", row + 1),
+            FontId::proportional(11.0),
+            if whole { theme::text() } else { theme::text_dim() },
+        );
+        let says = match whole {
+            true => "this is the take that is heard",
+            false => "click to hear this take wherever there is one of it",
+        };
+        if !resp.on_hover_text(says).clicked() || whole {
+            return Vec::new();
+        }
+        let (Some(from), Some(to)) = (
+            all.iter().map(|(a, _)| a.start()).min(),
+            all.iter().map(|(a, _)| a.start() + a.len()).max(),
+        ) else {
+            return Vec::new();
+        };
+        let takes: Vec<_> = all.iter().filter(|(_, live)| !live).map(|(a, _)| a.id()).collect();
+        let rate = self.doc.rate(self.rate);
+        let cmds = ops::takes::choose_part(self.doc, t.id, &takes, (from, to), self.ids, rate);
+        match cmds.is_empty() {
+            true => Vec::new(),
+            false => vec![Intent::Command(cmds)],
+        }
     }
 
     /// A drag along a row of takes: what it goes over is what is heard there from
@@ -3214,14 +3255,7 @@ impl<'a> Arrange<'a> {
             let selected = self.sel.has_strip(t.id);
 
             if let Row::Take { row, .. } = b.row {
-                p.rect_filled(r, 2.0, theme::lane());
-                p.text(
-                    r.left_center() + vec2(14.0, 0.0),
-                    Align2::LEFT_CENTER,
-                    format!("take {}", row + 1),
-                    FontId::proportional(11.0),
-                    theme::text_dim(),
-                );
+                out.extend(self.take_header(ui, r, t, row));
                 continue;
             }
             if let Row::Lane { lane, .. } = b.row {
@@ -4000,7 +4034,7 @@ impl<'a> Arrange<'a> {
         let key = ui.id().with("ruler-menu-at");
         if ruler.secondary_clicked() {
             if let Some(pos) = ruler.interact_pointer_pos() {
-                let at = self.snap.nearest(self.view.tick_at(pos.x - rect.min.x));
+                let at = self.on_bars(self.snap, pos.x - rect.min.x);
                 ui.data_mut(|d| d.insert_temp(key, at.0.max(0)));
             }
         }
@@ -4143,7 +4177,7 @@ impl<'a> Arrange<'a> {
         p: &egui::Painter,
     ) -> Vec<Intent> {
         let mut out = Vec::new();
-        let tick = |x: f32| self.snap.nearest(self.view.tick_at(x - rect.min.x));
+        let tick = |x: f32| self.on_bars(self.snap, x - rect.min.x);
         let x_of = |t: MusicalTime| rect.min.x + self.view.x_of(t);
         // Along the bottom edge, under the bar numbers and the marker chips.
         let (top, bottom) = (rect.max.y - LOOP_BAR_H, rect.max.y);
@@ -4256,6 +4290,7 @@ impl<'a> Arrange<'a> {
                         let (start, end) = (now.min(other), now.max(other));
                         if end > start {
                             out.push(self.set_loop(ui, id, start, end));
+                            self.say_loop(ui, rect, pos, (start, end));
                         }
                     }
                 }
@@ -4269,7 +4304,7 @@ impl<'a> Arrange<'a> {
         // Alt is what draws it, so it is on the grid with Alt held.
         let mut snap = self.snap;
         snap.suspended = false;
-        let tick = |x: f32| snap.nearest(self.view.tick_at(x - rect.min.x));
+        let tick = |x: f32| self.on_bars(snap, x - rect.min.x);
         let id = ui.id().with("loop-draw");
         if ruler.drag_started() && ui.input(|i| i.modifiers.alt) {
             // `press_origin`, not the pointer, which has already moved past
@@ -4284,6 +4319,7 @@ impl<'a> Arrange<'a> {
             let (start, end) = (a.min(b), a.max(b));
             if ruler.dragged() && end > start {
                 out.push(self.set_loop(ui, id, start, end));
+                self.say_loop(ui, rect, pos, (start, end));
             }
             if ruler.drag_stopped() {
                 ui.data_mut(|d| d.remove_temp::<i64>(ui.id().with("loop-from")));
@@ -4291,6 +4327,23 @@ impl<'a> Arrange<'a> {
             }
         }
         out
+    }
+
+    /// On the grid, or on the line of a bar that is a few points away: a loop and a
+    /// punch are of whole bars nearly always, and the grid can be much finer.
+    fn on_bars(&self, snap: Snap, x: f32) -> MusicalTime {
+        let (map, at) = (&self.doc.tempo, self.view.tick_at(x));
+        let bar = map.start_of_bar(map.bar_beat_at(at).bar);
+        let near = |bar: &MusicalTime| (self.view.x_of(*bar) - x).abs() < BAR_NEAR;
+        let bar = [bar, map.next_bar(at)].into_iter().filter(near);
+        let bar = bar.min_by_key(|bar| (*bar - at).0.abs());
+        bar.filter(|_| snap.active()).unwrap_or_else(|| snap.nearest(at))
+    }
+
+    /// Where the loop is, beside the hand that draws it.
+    fn say_loop(&self, ui: &Ui, rect: Rect, at: egui::Pos2, span: (MusicalTime, MusicalTime)) {
+        let words = format!("loop {}", in_words(&self.doc.tempo, span));
+        crate::beside::show(ui, rect, at, &words);
     }
 
     /// One frame of a loop drag: the first is an undo entry, the rest join it.

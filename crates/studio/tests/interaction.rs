@@ -3520,6 +3520,25 @@ fn the_picker_inserts_what_is_chosen_where_it_was_opened() {
         h.state().browsing.is_none(),
         "the picker stayed open after choosing"
     );
+    // Its knobs are there at once, unless the picker was told otherwise.
+    h.run();
+    assert_eq!(h.state().editors, [h.state().session.document().tracks[1].fx[before].id]);
+}
+
+#[test]
+fn what_is_chosen_stays_shut_if_the_picker_is_told_so() {
+    use applause_model::plugin::PluginSlot;
+    let mut h = app(App::demo(Shape::demo()));
+    let t = &h.state().session.document().tracks[1];
+    let (track, n) = (t.id, t.fx.len());
+    h.state_mut().settings.open_new_plugins = false;
+    h.state_mut().browsing = Some(applause_studio::browser::Browsing::new(track, PluginSlot::Fx(n)));
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.run();
+    assert_eq!(h.state().session.document().tracks[1].fx.len(), n + 1);
+    assert!(h.state().editors.is_empty());
 }
 
 #[test]

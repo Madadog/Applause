@@ -252,6 +252,8 @@ pub struct App {
     /// The plugins whose own editor is being tried out in another process
     /// before it is opened in this one (`applause_session::trial`).
     pub(crate) trying: Vec<ProcessorId>,
+    /// Those put in from the picker just now, whose window is to open.
+    fresh: Vec<ProcessorId>,
     /// Processors whose process has ended, and the user has been told.
     stopped: Vec<ProcessorId>,
     /// The windows lent to plugins drawing their *own* editors — see
@@ -568,6 +570,7 @@ impl App {
             editors: Vec::new(),
             in_hand: None,
             trying: Vec::new(),
+            fresh: Vec::new(),
             stopped: Vec::new(),
             native: crate::native::Windows::default(),
             strips: Default::default(),
@@ -5269,7 +5272,7 @@ impl App {
             };
         }
         self.status = match showing {
-            true => "Takes shown — click one to hear it instead".into(),
+            true => "Takes shown: press one to hear it instead, or drag along it to hear only that part".into(),
             false => "Takes hidden".into(),
         };
     }
@@ -5767,6 +5770,12 @@ impl App {
         for processor in std::mem::take(&mut self.trying) {
             self.open_editor(processor);
         }
+        for processor in std::mem::take(&mut self.fresh) {
+            if crate::inspector::site(self.session.document(), processor).is_some() {
+                self.open_editor(processor);
+                self.pick_up(processor);
+            }
+        }
         let ticks = self.session.pump_plugin_guis();
         let out = self.absorb_editors(ticks);
         // Made again, in another process or after a crash: a new editor, in a new
@@ -6250,7 +6259,13 @@ impl App {
             }
             let on = self.session.document().track(browsing.track);
             let on = on.map_or("the Master".into(), |t| t.name.clone());
-            match browser::show(ui, &mut browsing, &on, self.session.catalogue(), &scan) {
+            let mut opens = self.settings.open_new_plugins;
+            let chosen = browser::show(ui, &mut browsing, &on, self.session.catalogue(), &scan, &mut opens);
+            if opens != self.settings.open_new_plugins {
+                self.settings.open_new_plugins = opens;
+                self.save_settings();
+            }
+            match chosen {
                 browser::Chosen::Nothing => self.browsing = Some(browsing),
                 browser::Chosen::Closed => {}
                 browser::Chosen::KeepChain => self.keep_chain(browsing.track),
@@ -6336,14 +6351,18 @@ impl App {
                     if there {
                         cmds.push(PluginCommand::Remove { track, slot }.into());
                     }
+                    // Minted here, where the plugin is chosen; the id travels on
+                    // the command so every client folds the same one.
+                    let id = self.session.ids().processor();
+                    if opens && browsing.opens() {
+                        // Once it is there, which is after this frame.
+                        self.fresh.push(id);
+                    }
                     cmds.push(
                         PluginCommand::Insert {
                             track,
                             slot,
-                            // Minted here, where the plugin is chosen; the id
-                            // travels on the command so every client folds the
-                            // same one.
-                            id: self.session.ids().processor(),
+                            id,
                             plugin,
                         }
                         .into(),

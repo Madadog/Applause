@@ -520,6 +520,7 @@ fn the_plugin_picker_over_the_slot_it_is_filling() {
                 "Bass",
                 &catalogue,
                 &applause_session::PluginScan::Idle,
+                &mut true,
             );
         });
     app::setup(&h.ctx);
