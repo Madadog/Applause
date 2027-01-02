@@ -166,7 +166,8 @@ const OPUS: Sizes = [
 /// What was chosen for one is not always to be had for the other.
 fn nearest(sizes: Sizes, kbps: u32) -> u32 {
     let sizes = sizes.map(|s| s.0);
-    sizes.into_iter().min_by_key(|s| s.abs_diff(kbps)).unwrap_or(kbps)
+    // Of two that are as near, the better one.
+    sizes.into_iter().min_by_key(|s| (s.abs_diff(kbps), u32::MAX - s)).unwrap_or(kbps)
 }
 
 /// What the window reads.

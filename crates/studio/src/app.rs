@@ -1503,6 +1503,7 @@ impl App {
                     // What the status line said was about an edit that is
                     // about to be taken back: it says so instead of standing.
                     let depth = self.session.history().depth();
+                    let played = self.session.transient().playing;
                     let ran = self.run(&id, value);
                     let now = self.session.history().depth();
                     match (id.as_str(), depth != now) {
@@ -1513,6 +1514,12 @@ impl App {
                         // What stands there was said about something else.
                         (_, true) => self.status.clear(),
                         _ => {}
+                    }
+                    // The button shows that it plays, and nothing moves.
+                    if self.session.device().is_none() && !played && self.session.transient().playing {
+                        self.status = "No audio device is open, so the song stands still: choose one \
+                                       with \u{201c}no audio\u{201d}, top right"
+                            .into();
                     }
                     ran
                 } {
@@ -2150,15 +2157,23 @@ impl App {
             .show(ui.ctx(), |ui| {
                 ui.label("Applause closed without saving this work:");
                 ui.add_space(4.0);
-                egui::Grid::new("recoverable")
+                let room = (screen.height() - 160.0).max(80.0);
+                let list = egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room);
+                list.show(ui, |ui| egui::Grid::new("recoverable")
                     .num_columns(3)
                     .show(ui, |ui| {
                         for (i, found) in self.recovering.iter().enumerate() {
-                            ui.label(format!(
-                                "{} — autosaved {}",
-                                recovered_name(found),
-                                crate::autosave::ago(found.when)
-                            ));
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                                ui.label(format!(
+                                    "{} — autosaved {}",
+                                    recovered_name(found),
+                                    crate::autosave::ago(found.when)
+                                ));
+                                let holds = crate::autosave::holds(&found.tracks);
+                                ui.label(egui::RichText::new(holds).small().color(theme::text_dim()));
+                            });
                             let recover = ui
                                 .add_enabled(!busy, egui::Button::new("Recover"))
                                 .on_disabled_hover_text(
@@ -2173,7 +2188,7 @@ impl App {
                             }
                             ui.end_row();
                         }
-                    });
+                    }));
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if ui

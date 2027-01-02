@@ -8562,6 +8562,9 @@ fn recovering_a_crashed_session_brings_its_work_back_unsaved() {
     let mut h = app(App::new());
     h.state_mut().recovering = vec![found.clone()];
     h.run();
+    // One never saved has no name but those of its tracks.
+    let first = found.tracks.first().expect("it has tracks").clone();
+    assert!(h.query_by_label_contains(&first).is_some(), "{first} is not named");
 
     h.get_by_label("Recover").click();
     h.run();

@@ -3773,6 +3773,20 @@ pub struct Recoverable {
     pub project: Option<PathBuf>,
     /// When it was last written.
     pub when: std::time::SystemTime,
+    /// What the tracks in it are called: one never saved has no other name.
+    pub tracks: Vec<String>,
+}
+
+/// A song written down longer than this is not read for the names in it alone.
+const LONGEST_TO_NAME: u64 = 16 << 20;
+
+/// The names of the tracks in a project's file, as far as they can be read.
+fn track_names(doc: &Path) -> Option<Vec<String>> {
+    if std::fs::metadata(doc).ok()?.len() > LONGEST_TO_NAME {
+        return None;
+    }
+    let (song, _) = applause_model::file::read(doc).ok()?;
+    Some(song.tracks.iter().map(|t| t.name.clone()).collect())
 }
 
 impl Recoverable {
@@ -3784,6 +3798,7 @@ impl Recoverable {
             dir: dir.to_path_buf(),
             project: recovered_home(dir).map(|h| h.path),
             when,
+            tracks: track_names(&doc).unwrap_or_default(),
         })
     }
 }

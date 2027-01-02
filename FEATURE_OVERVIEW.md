@@ -28,6 +28,8 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 ## Transport & timing
 
 - Play / stop / return to start — **[GUI]** transport-bar buttons (Space, Home).
+  With no audio device open the song stands still, and the line at the foot says so and
+  where to choose one.
 - Record — **[GUI]** the red **⏺ Record** button on the transport bar (or `R`), filled
   while it is on; what a pass makes and the count-in are beside it. If no track is
   armed it arms the selected one, or the only one there is, and says so; switching it
@@ -5229,7 +5231,9 @@ an audio strip's **in** button, the Audio Device dialog.
   the document and its recordings, not copies of imported audio). Saving, New
   or a normal quit clears it; after a crash the next start offers it back —
   Recover (as unsaved work that saves to its original file), Discard, or
-  Later, and where there are several **Discard All…**, which asks once more. A copy counts as left by a crash when the lock its window held is free,
+  Later, and where there are several **Discard All…**, which asks once more. Each
+  is listed with the names of its tracks, which is all that tells one that was never saved
+  from another. A copy counts as left by a crash when the lock its window held is free,
   so it is found after a restart of the machine as well.
 - A recording is on the disk as it is made — into the autosave's folder, a
   fraction of a second behind, and after a crash it is back on its track: sound,

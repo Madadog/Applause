@@ -289,6 +289,26 @@ fn alive(root: &Path, dir: &Path, pid: u32) -> bool {
     }
 }
 
+/// What is in a copy, by the names of its `tracks`: as many as a line has room for.
+pub fn holds(tracks: &[String]) -> String {
+    const ROOM: usize = 44;
+    if tracks.is_empty() {
+        return "no tracks".into();
+    }
+    let mut said = String::new();
+    for (k, name) in tracks.iter().enumerate() {
+        let next = match k {
+            0 => name.chars().take(ROOM).collect(),
+            _ => format!("{said}, {name}"),
+        };
+        if k > 0 && next.chars().count() > ROOM {
+            return format!("{said} and {} more", tracks.len() - k);
+        }
+        said = next;
+    }
+    said
+}
+
 /// "3 minutes ago", for the list a copy is offered from.
 pub fn ago(when: SystemTime) -> String {
     let secs = SystemTime::now()
@@ -307,6 +327,16 @@ pub fn ago(when: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_is_known_by_its_tracks() {
+        let of = |names: &[&str]| holds(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        assert_eq!(of(&[]), "no tracks");
+        assert_eq!(of(&["Guitar", "Voice"]), "Guitar, Voice");
+        let many = of(&["Lead Vocal", "Backing Vocals", "Acoustic Guitar", "Bass", "Drums"]);
+        assert_eq!(many, "Lead Vocal, Backing Vocals, Acoustic Guitar and 2 more");
+    }
+
     use applause_model::track::{TrackCommand, TrackKind};
     use applause_session::Config;
 
