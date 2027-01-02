@@ -4,10 +4,11 @@
 //! playhead is in — see [`crate::ops::sections`].
 
 use applause_model::command::Category;
+use applause_model::ids::{ClipId, TrackId};
 use applause_model::transport::TransportCommand;
 use applause_time::MusicalTime;
 
-use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry};
+use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Request};
 use crate::ops::sections::{self, Section};
 use crate::selection::Selection;
 
@@ -46,11 +47,35 @@ pub fn install(r: &mut Registry) {
             .needs(|c| here(c).is_some_and(|(_, i)| i > 0), "It is the first section"),
         Action::new("section.move-later", "Move Section Later", m, |c| go(c, true))
             .needs(|c| here(c).is_some_and(|(all, i)| i + 1 < all.len()), "It is the last section"),
+        Action::new("section.songs-in-a-row", "Songs in a Row…", m, |c| {
+            let Some(gap) = c.number() else {
+                return Outcome::refused("no gap given");
+            };
+            Outcome::request(Request::InARow { clips: songs(c), gap: gap.clamp(0.0, 60.0) })
+        })
+        .needs(|c| songs(c).len() > 1, "Select the songs first: two audio clips or more")
+        .asking(ActionParam::Number {
+            prompt: "Seconds between one song and the next",
+            default: Some(|_| 2.0),
+        }),
         Action::new("section.delete", "Delete Section and Its Time", m, delete).needs(there, "Put a marker where a section of the song begins first"),
     ]);
 }
 
 const NONE: &str = "put a marker where a section of the song begins first";
+
+/// The audio clips that are selected, or where that is not several the only ones of their
+/// tracks, which finished songs are when they have just been brought in.
+fn songs(c: &Ctx) -> Vec<(TrackId, ClipId)> {
+    let tracks = || c.doc.tracks.iter().filter(|t| t.in_song() && !t.audio_clips.is_empty());
+    let all = tracks().flat_map(|t| t.audio_clips.iter().map(|a| (t.id, a.id)));
+    let chosen: Vec<_> = all.clone().filter(|(_, id)| c.edit.selection.clips().contains(*id)).collect();
+    match chosen.len() > 1 {
+        true => chosen,
+        false if tracks().all(|t| t.audio_clips.len() == 1) => all.collect(),
+        false => Vec::new(),
+    }
+}
 
 fn there(c: &Ctx) -> bool {
     here(c).is_some()

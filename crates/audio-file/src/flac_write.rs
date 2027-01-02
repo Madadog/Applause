@@ -325,6 +325,8 @@ pub(crate) struct Flac {
     sizes: (u32, u32),
     /// What is said of the song, each with its name and a `=` before it.
     pub words: Vec<String>,
+    /// The cover, as it is in a block of its own.
+    pub picture: Option<Vec<u8>>,
     sum: Md5,
 }
 
@@ -340,6 +342,7 @@ impl Flac {
             frames: 0,
             sizes: (u32::MAX, 0),
             words: Vec::new(),
+            picture: None,
             sum: Md5::new(),
         }
     }
@@ -364,7 +367,9 @@ impl Flac {
         // Whose hand it is, and what is said of the song.
         let by = b"Applause";
         let said: u32 = self.words.iter().map(|w| 4 + w.len() as u32).sum();
-        b.out.push(0x84);
+        // The last block says that it is.
+        let last = |kind: u8, is: bool| if is { kind | 0x80 } else { kind };
+        b.out.push(last(4, self.picture.is_none()));
         b.out
             .extend((8 + by.len() as u32 + said).to_be_bytes().into_iter().skip(1));
         b.out.extend((by.len() as u32).to_le_bytes());
@@ -373,6 +378,11 @@ impl Flac {
         for word in &self.words {
             b.out.extend((word.len() as u32).to_le_bytes());
             b.out.extend(word.as_bytes());
+        }
+        if let Some(picture) = &self.picture {
+            b.out.push(last(6, true));
+            b.out.extend((picture.len() as u32).to_be_bytes().into_iter().skip(1));
+            b.out.extend(picture);
         }
         b.out
     }

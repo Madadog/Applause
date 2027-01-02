@@ -304,3 +304,49 @@ fn the_line_stays_with_the_sound_when_the_clip_is_cut_glued_or_turned_round() {
     let far = worst(&whole[100..191_900], &turned[100..191_900]);
     assert!(far < 0.01, "{far}");
 }
+
+/// Finished songs become a record: what is silent round them goes, they are so far apart, and
+/// each has its name.
+#[test]
+fn songs_are_put_in_a_row_and_keep_their_length_at_another_tempo() {
+    let second = 48_000;
+    let song = |silent: usize, long: usize, after: usize| {
+        let mut all = vec![0.0; silent];
+        all.extend((0..long).map(|i| (i as f32 * 0.05).sin() * 0.4));
+        all.extend(vec![0.0; after]);
+        all
+    };
+    let beats = |samples: usize| (samples * 2 / second) as i64;
+    let one = song(second, second * 6, second * 2);
+    let two = song(0, second * 4, 0);
+    let three = song(second / 2, second * 5, second / 2);
+    let long = [beats(one.len()), beats(two.len()), beats(three.len())];
+    let mut desk = Desk::new(&[(one, 0, long[0], 0), (two, 0, long[1], 0), (three, 40, long[2], 0)]);
+    // From the eighth second on it goes half as fast.
+    desk.s.edit(applause_model::tempo::TempoCommand::SetSegment { at: BEAT * 16, bpm: 60.0 });
+    desk.select();
+    desk.run("section.songs-in-a-row", Some(1.5)).unwrap();
+
+    let doc = desk.s.document();
+    let at = |t| doc.tempo.seconds_at(t);
+    let clips: Vec<(f64, f64)> = desk.clips().iter().map(|c| (at(c.start), at(c.start + c.len))).collect();
+    // A breath is left after each, and a little before.
+    let near = |a: f64, b: f64| (a - b).abs() < 0.15;
+    assert!(clips[0].0 == 0.0 && near(clips[0].1, 6.0), "{clips:?}");
+    for (pair, long) in clips.windows(2).zip([4.0, 5.0]) {
+        assert!((pair[1].0 - pair[0].1 - 1.5).abs() < 0.002, "{clips:?}");
+        assert!(near(pair[1].1 - pair[1].0, long), "{clips:?}");
+    }
+    let begins: Vec<_> = doc.markers.iter().map(|m| m.at).collect();
+    assert_eq!(begins, desk.clips().iter().map(|c| c.start).collect::<Vec<_>>());
+
+    // Again with another gap they only move, and the markers go with them.
+    desk.run("section.songs-in-a-row", Some(0.0)).unwrap();
+    let doc = desk.s.document();
+    assert_eq!(doc.markers.len(), 3);
+    let clips = desk.clips();
+    assert!((doc.tempo.seconds_at(clips[1].start) - doc.tempo.seconds_at(clips[0].start + clips[0].len)).abs() < 0.002);
+    desk.s.undo();
+    desk.s.undo();
+    assert!(desk.s.document().markers.is_empty());
+}

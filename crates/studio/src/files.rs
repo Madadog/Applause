@@ -89,6 +89,8 @@ pub struct Files {
     pub unpack: Option<PathBuf>,
     /// The song is to be written there — see [`crate::export`].
     pub export: Option<applause_session::Export>,
+    /// It is the cover of what is exported.
+    pub cover: bool,
     /// Whether what is saved in the browser is downloaded as well.
     #[cfg(target_os = "emscripten")]
     download: bool,
@@ -146,6 +148,7 @@ impl Files {
             ask: None,
             unpack: None,
             export: None,
+            cover: false,
             #[cfg(target_os = "emscripten")]
             download: true,
         };

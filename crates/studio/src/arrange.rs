@@ -1489,6 +1489,7 @@ impl<'a> Arrange<'a> {
                         row(ui, "Set Gain…", "clip.set-gain-selected");
                         row(ui, "Normalise…", "clip.normalise-selected");
                         row(ui, "Even Out Loudness", "clip.even-out-selected");
+                        row(ui, "Songs in a Row…", "section.songs-in-a-row");
                         ui.menu_button("Volume Line", |ui| {
                             row(ui, "Even Out Inside…", "clip.ride-levels");
                             row(ui, "Clear", "clip.clear-levels");

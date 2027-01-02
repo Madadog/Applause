@@ -102,6 +102,15 @@ fn the_sections_of_the_song_are_a_file_each() {
     let made = h.state().export.came.clone().unwrap().unwrap();
     assert_eq!(made.paths.len(), 2);
     assert_eq!(made.paths[0], dir.path().join("01-Section A.mp3"));
+    // How loud each is, and which of them it is.
+    assert_eq!(made.each.len(), 2);
+    assert_eq!(made.each[0].name, "Section A");
+    let whole: f64 = made.each.iter().map(|m| m.seconds).sum();
+    assert!((whole - made.seconds).abs() < 0.001);
+    h.get_by_label("1  Section A");
+    let bytes = std::fs::read(&made.paths[1]).unwrap();
+    let number: Vec<u8> = "2/2".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    assert!(bytes[..400].windows(6).any(|w| w == number));
 }
 
 #[test]
@@ -134,6 +143,13 @@ fn an_mp3_says_what_it_is() {
         h.run();
     }
     h.snapshot("export-mp3");
+    // A picture that is none is said before anything is asked.
+    let cover = dir.path().join("front.jpg");
+    std::fs::write(&cover, b"no picture").unwrap();
+    h.state_mut().settings.export.cover = Some(cover.clone());
+    press(&mut h, "Export…");
+    h.get_by_label("a cover has to be a JPEG or a PNG");
+    std::fs::write(&cover, b"\xff\xd8\xff and so on").unwrap();
     assert_eq!(h.state().export.title.as_deref(), Some("Blue Hour"));
     h.state_mut().settings.folders.exports = Some(dir.path().to_path_buf());
     press(&mut h, "Export…");
@@ -147,5 +163,6 @@ fn an_mp3_says_what_it_is() {
         let s: Vec<u8> = s.encode_utf16().flat_map(u16::to_le_bytes).collect();
         bytes.windows(s.len()).any(|w| w == s)
     };
+    assert!(bytes[..600].windows(13).any(|w| w == b"\xff\xd8\xff and so on"));
     assert!(has("Blue Hour") && has("The Applause") && has("First"));
 }

@@ -1131,6 +1131,9 @@ impl Driver {
                          Stretch ▸ Set the Song's Tempo from It, on the drums, brings the two together"
                     );
                 }
+                if stems.songs {
+                    said += ". Right-click ▸ Songs in a Row puts them one after another, for a record";
+                }
                 if stems.sides > 0 {
                     said += ". What is called L or R is on its side";
                 }
@@ -1181,6 +1184,20 @@ impl Driver {
                     }
                     _ => format!("{n} clips are as loud as one another"),
                 });
+                session.edit_all(cmds)
+            }
+            R::InARow { clips, gap } => {
+                let (cmds, seconds) = session.in_a_row(&clips, gap)?;
+                let seconds = seconds.round() as u64;
+                done.status = Some(format!(
+                    "{} in a row, {}:{:02} in all. Even Out Loudness makes them as loud as one \
+                     another, and Export Audio has a file from each section",
+                    many(clips.len(), "song"),
+                    seconds / 60,
+                    seconds % 60
+                ));
+                // What the next thing is done with.
+                clips.iter().for_each(|(track, clip)| self.edit.selection.add_clip(*track, *clip));
                 session.edit_all(cmds)
             }
             R::RideClips { clips, much } => {

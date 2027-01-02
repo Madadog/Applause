@@ -33,6 +33,8 @@ pub struct Together {
     pub goes: Option<f64>,
     /// What they go at, where the song was left alone.
     pub sound_like: Option<f64>,
+    /// They are songs, and not the tracks of one.
+    pub songs: bool,
     /// How many were put to one side.
     pub sides: usize,
 }
@@ -43,6 +45,11 @@ pub(super) fn are_one_song(seconds: &[f64]) -> bool {
     let longest = seconds.iter().fold(0.0, |a: f64, b| a.max(*b));
     let as_long = seconds.iter().filter(|s| **s > longest * 0.95).count();
     longest > own_tempo::LONGEST && as_long >= 2 && as_long * 2 >= seconds.len()
+}
+
+/// Whether files of these lengths are songs, each by itself.
+pub(super) fn are_songs(seconds: &[f64]) -> bool {
+    !are_one_song(seconds) && seconds.iter().all(|s| *s > own_tempo::LONGEST)
 }
 
 /// The tempo of these, played together, and when the first beat is.
@@ -135,6 +142,8 @@ mod tests {
     fn several_songs_are_not_one() {
         assert!(are_one_song(&[200.0, 200.0, 199.0, 31.0]));
         assert!(!are_one_song(&[200.0, 143.0, 251.0]));
+        assert!(are_songs(&[200.0, 143.0, 251.0]));
+        assert!(!are_songs(&[200.0, 143.0, 31.0]));
         assert!(!are_one_song(&[8.0, 8.0]), "loops");
         assert!(!are_one_song(&[200.0]));
     }

@@ -37,7 +37,7 @@ mod source;
 mod stored;
 mod table;
 mod write;
-pub use about::About;
+pub use about::{About, Cover};
 pub use kind::{is_sound, Kind, ENDINGS, KINDS};
 pub use marks::{marks, Loop, Marks};
 pub use reader::{encode, Codec, WavInfo, WavReader};

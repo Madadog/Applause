@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use applause_audio_file::{About, Format, SoundWriter, WavReader};
+use applause_audio_file::{About, Cover, Format, SoundWriter, WavReader};
 
 const RATE: u32 = 48_000;
 
@@ -189,6 +189,10 @@ fn a_file_says_what_it_is() {
         title: "Größer 音".into(),
         artist: "  ".into(),
         album: "One of two".into(),
+        year: "2027".into(),
+        number: Some((3, 11)),
+        // Longer than a page of an Opus holds.
+        cover: Some(Cover::of([&[0xff, 0xd8, 0xff][..], &[7; 200_000]].concat()).unwrap().into()),
     };
     let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
     for format in [Format::Wav24, Format::WavFloat, Format::Flac16, Format::Mp3(192), Format::Opus(96)] {
@@ -208,6 +212,13 @@ fn a_file_says_what_it_is() {
         };
         assert!(has(names[0].as_bytes()) && has(&title), "{format:?}");
         assert!(!has(names[1].as_bytes()), "{format:?} says nothing of what was not said");
+        let (numbered, covered) = match format.ending() {
+            "mp3" => (utf16("3/11"), b"image/jpeg\0\x03\0\xff\xd8\xff\x07".to_vec()),
+            "wav" => (b"ITRK\x02\0\0\x003\0".to_vec(), b"ICRD\x05\0\0\x002027\0".to_vec()),
+            "flac" => (b"TRACKTOTAL=11".to_vec(), vec![7; 200_000]),
+            _ => (b"TRACKNUMBER=3".to_vec(), b"METADATA_BLOCK_PICTURE=AAAAAwAAAAppbWFnZS9qcGVn".to_vec()),
+        };
+        assert!(has(&numbered) && has(&covered), "{format:?}");
         if format.ending() == "wav" {
             assert_eq!(bytes[4..8], (bytes.len() as u32 - 8).to_le_bytes());
         }

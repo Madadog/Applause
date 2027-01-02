@@ -77,7 +77,7 @@ pub mod thumbs;
 pub mod trial;
 
 pub use applause_dsp::even::Hand;
-pub use applause_audio_file::{About, Format as SoundFormat};
+pub use applause_audio_file::{About, Cover, Format as SoundFormat};
 pub use audio::{
     input_devices, midi_ports, output_devices, Device, DeviceRequest, EngineCell, InputRequest,
     Player, STALL,
@@ -100,7 +100,7 @@ pub use session::lost::Lost;
 /// The highest peak a file made as loud as asked is given, in dB.
 pub use session::CEILING;
 pub use session::{
-    Audition, Beat, Block, ClipLevel, Export, Exported, Gauge, Growing, Hit, HowLoud, Level, Listen, LoopAsk, LoopNow, Melody, Sung,
+    Audition, Beat, Block, ClipLevel, Export, Exported, Gauge, Growing, Hit, HowLoud, Measured, Level, Listen, LoopAsk, LoopNow, Melody, Sung,
     LoopTake, Overheard, Part, PluginScan, Point, Progress, Recoverable, Sampled, Saved, Session, Signal,
     TrackLevels, Tweak, Waveforms,
 };

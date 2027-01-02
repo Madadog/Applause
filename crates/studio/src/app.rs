@@ -2015,6 +2015,10 @@ impl App {
         {
             self.sidebar.refresh();
         }
+        // All of the record, most of which would be out of sight.
+        if id == "section.songs-in-a-row" && done.as_ref().is_some_and(|d| !d.events.is_empty()) {
+            self.perform_own("view.zoom-fit");
+        }
         if id.starts_with("master.fade-") {
             self.show_fade(id == "master.fade-out");
         }
@@ -2918,6 +2922,14 @@ impl App {
                 self.status = "cancelled".into();
             }
             Asked::Export(export) => self.export_where(export),
+            Asked::Cover => {
+                let picking = Picking::open("Use This Picture", &["jpg", "jpeg", "png"]);
+                let near = choice.cover.clone().or_else(|| self.session.path().map(Into::into));
+                let mut files = Files::new("", "Cover", picking, near.as_deref(), "");
+                files.places = self.places();
+                files.cover = true;
+                self.files = Some(files);
+            }
         }
         if choice != self.settings.export {
             self.settings.export = choice;
@@ -3934,6 +3946,11 @@ impl App {
                     Ok(begun) => self.samples_out = Some(begun),
                     Err(why) => self.status = why,
                 }
+                Vec::new()
+            }
+            Chose::Path(path) if files.cover => {
+                self.settings.export.cover = Some(path);
+                self.save_settings();
                 Vec::new()
             }
             Chose::Path(path) if files.export.is_some() => {

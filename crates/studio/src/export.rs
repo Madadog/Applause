@@ -7,11 +7,13 @@
 //! until it is the window shows how far that is and nothing else can be done:
 //! the export has the engine, and would be called off by whatever needs it.
 
+use std::sync::Arc;
+
 use egui::{Color32, RichText, Ui};
 use serde::{Deserialize, Serialize};
 
 use applause_model::document::Document;
-use applause_session::{About, Export, Exported, HowLoud, Progress, SoundFormat, CEILING};
+use applause_session::{About, Cover, Export, Exported, HowLoud, Measured, Progress, SoundFormat, CEILING};
 use applause_time::MusicalTime;
 
 use crate::theme;
@@ -107,6 +109,9 @@ pub struct Choice {
     /// time.
     pub artist: String,
     pub album: String,
+    pub year: String,
+    /// The picture on the cover, a JPEG or a PNG.
+    pub cover: Option<std::path::PathBuf>,
 }
 
 impl Default for Choice {
@@ -122,6 +127,8 @@ impl Default for Choice {
             ring_out: true,
             artist: String::new(),
             album: String::new(),
+            year: String::new(),
+            cover: None,
         }
     }
 }
@@ -192,6 +199,8 @@ pub enum Asked {
     Nothing,
     /// Ask where to, and begin. The path in it is still to be said.
     Export(Export),
+    /// Ask for the picture on the cover.
+    Cover,
     Cancel,
 }
 
@@ -281,6 +290,7 @@ impl Window {
             self.part = Part::Song;
         }
         let before = (choice.clone(), self.part, self.title.clone());
+        let mut asked = Asked::Nothing;
         ui.spacing_mut().item_spacing.y = 8.0;
 
         row(ui, "What", |ui| {
@@ -515,6 +525,25 @@ impl Window {
         });
         say(ui, "Artist", &mut choice.artist);
         say(ui, "Album", &mut choice.album);
+        say(ui, "Year", &mut choice.year);
+        ui.add_enabled_ui(choice.kind_now() != Kind::Wav, |ui| {
+            row(ui, "Cover", |ui| {
+                let name = (choice.cover.as_deref().and_then(|p| p.file_name()))
+                    .map_or("Choose…".into(), |n| n.to_string_lossy().into_owned());
+                let pick = egui::Button::new(name).truncate();
+                let pick = ui.add_sized([210.0, 20.0], pick);
+                if pick
+                    .on_hover_text("A JPEG or a PNG that goes into the file, for whatever plays it to show")
+                    .on_disabled_hover_text("A WAV has no place for a picture")
+                    .clicked()
+                {
+                    asked = Asked::Cover;
+                }
+                if choice.cover.is_some() && ui.small_button("×").on_hover_text("No cover").clicked() {
+                    choice.cover = None;
+                }
+            });
+        });
         ui.separator();
 
         if before != (choice.clone(), self.part, self.title.clone()) {
@@ -544,7 +573,6 @@ impl Window {
             ui.label(RichText::new("The song is empty").color(theme::text_dim()));
         }
 
-        let mut asked = Asked::Nothing;
         ui.horizontal(|ui| {
             let again = self.came.as_ref().is_some_and(|c| c.is_ok());
             let label = if again {
@@ -556,7 +584,13 @@ impl Window {
                 .add_enabled(stretch.is_some(), egui::Button::new(label))
                 .clicked()
             {
-                if let Some((from, until)) = stretch {
+                let cover = (choice.cover.as_deref())
+                    .filter(|_| choice.kind_now() != Kind::Wav)
+                    .map(|path| Cover::read(path).map(Arc::new))
+                    .transpose();
+                if let Err(why) = &cover {
+                    self.came = Some(Err(why.clone()));
+                } else if let Some((from, until)) = stretch {
                     asked = Asked::Export(Export {
                         from,
                         until,
@@ -574,6 +608,9 @@ impl Window {
                             title: self.title.clone().unwrap_or_else(|| live.name.into()),
                             artist: choice.artist.clone(),
                             album: choice.album.clone(),
+                            year: choice.year.clone(),
+                            number: None,
+                            cover: cover.ok().flatten(),
                         },
                     });
                 }
@@ -643,6 +680,9 @@ fn report(ui: &mut Ui, came: &Result<Exported, String>, choice: &Choice) {
         said += &format!(", turned {way} by {:.1} dB", made.gain.abs());
     }
     ui.label(RichText::new(said).color(theme::text_dim()));
+    if !made.each.is_empty() {
+        each(ui, &made.each);
+    }
     let warn = |ui: &mut Ui, text: &str| {
         let colour: Color32 = theme::meter_hot();
         ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap());
@@ -652,6 +692,29 @@ fn report(ui: &mut Ui, came: &Result<Exported, String>, choice: &Choice) {
     } else if peak > 0.0 && choice.format() != SoundFormat::WavFloat {
         warn(ui, "It went over full scale and is cut off there. Turn the master down, or choose a loudness.");
     }
+}
+
+/// How loud each of several came out, to see whether they sit together.
+fn each(ui: &mut Ui, all: &[Measured]) {
+    egui::ScrollArea::vertical().max_height(190.0).show(ui, |ui| {
+        egui::Grid::new("exported-each").num_columns(4).spacing([14.0, 3.0]).show(ui, |ui| {
+            for name in ["", "Long", "LUFS", "Peak"] {
+                ui.label(RichText::new(name).color(theme::text_dim()).small());
+            }
+            ui.end_row();
+            for (n, m) in (1..).zip(all) {
+                let size = egui::vec2(190.0, 16.0);
+                ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_width(size.x);
+                    ui.add(egui::Label::new(format!("{n}  {}", m.name)).truncate());
+                });
+                ui.label(clock(m.seconds));
+                ui.label(if m.loud > -69.0 { tenth(m.loud) } else { "–".into() });
+                ui.label(tenth(m.peak));
+                ui.end_row();
+            }
+        });
+    });
 }
 
 /// A name, and room to write what it is after it. Whether something was written.

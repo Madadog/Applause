@@ -5242,7 +5242,9 @@ an audio strip's **in** button, the Audio Device dialog.
     from each section of the song (the mix, cut where the markers are, in one of the kinds of
     file below; played in a row they have no gap, and all are turned up by the same). Those
     are numbered and have the section's name, `02-Chorus.flac`, for the songs of a record
-    made in one project.
+    made in one project (*Songs in a Row*, below, puts finished ones there). Each file
+    says which of how many it is, and the window afterwards how long and how loud each
+    came out and its highest peak.
     **Part**: the whole song, the loop, or the stretch of time that is selected. It
     opens on the last of those there is.
   - **File**: WAV (16 or 24 bits, or 32-bit float), FLAC (16 or 24 bits; the same
@@ -5250,9 +5252,10 @@ an audio strip's **in** button, the Audio Device dialog.
     or Opus (96, 160 or 256 kbit/s), which is better for its size. Neither of the last two
     is for a file from each track. **Rate**: the project's, or 44.1, 48 or 96 kHz; an MP3
     has one of the first two, and an Opus 48.
-  - **Title, Artist, Album** go into the file, for whatever plays it to show. The title is
+  - **Title, Artist, Album, Year** go into the file, for whatever plays it to show, and
+    a **Cover**, a JPEG or a PNG of up to 8 MB (not in a WAV, which has no place for one). The title is
     the project's name until you write another, and the track's name for a file from each
-    track; the other two are there again the next time. In a WAV few programs look for them.
+    track; the others are there again the next time. In a WAV few programs look for them.
   - An MP3 is as long as the song to the sample, where what plays it reads what the file
     says of that, so that a loop stays a loop.
   - **Loudness**: as it is, the highest peak at −1 dB, or −14, −16 or −23 LUFS. Only
@@ -5265,6 +5268,14 @@ an audio strip's **in** button, the Audio Device dialog.
     loud it is, its highest peak and what it was turned up by. While it is written there
     is a bar and a Cancel, the song is silent and nothing else can be done. Called off,
     it leaves the file that was there as it was. What was chosen is there the next time.
+- **Songs in a Row…** — **[GUI]** right-click on a recording, **[Menu]** Transport ▸ Sections
+  and Markers (`section.songs-in-a-row`): finished songs become a record. The selected
+  recordings, or with fewer than two selected the one on each track, are put one after
+  another as many seconds apart as you say; what is silent before and after each is cut
+  off, and each is a section with its name. They stay on their own tracks, where each can
+  have its own effects, and they are selected, for *Even Out Loudness*. Again with another
+  number the gaps are another. Another order: *Move Section Earlier* and *Later*. Several
+  long stereo files brought in at once are told of it.
 - Bounce to WAV — **[Menu]**: the whole project, or the loop region when one
   is set, in 16 bits. *Bounce to 32-bit WAV…* (`file.export-wav-float`) is every
   sample as it was rendered, over full scale too, for going on with elsewhere.

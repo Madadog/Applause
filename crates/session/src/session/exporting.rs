@@ -67,7 +67,8 @@ pub struct Export {
     pub level: HowLoud,
     /// Go on after the end until it has died away.
     pub ring_out: bool,
-    /// What the file says it is. Of several, the title is the track's or the section's name.
+    /// What the file says it is. Of several, the title is the track's or the section's name,
+    /// and a section has its number.
     pub about: About,
 }
 
@@ -80,10 +81,23 @@ pub struct Exported {
     /// Of the mix: how loud it is as written, in LUFS, and its highest peak in
     /// dB.
     pub measured: Option<(f32, f32)>,
+    /// The same of every file, and its seconds, where the mix was cut into several.
+    pub each: Vec<Measured>,
     /// How many dB it was turned up by.
     pub gain: f32,
     /// It would have been louder, but for its peaks.
     pub held_back: bool,
+}
+
+/// One of several files the mix was cut into.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Measured {
+    pub name: String,
+    pub seconds: f64,
+    /// In LUFS.
+    pub loud: f32,
+    /// In dB.
+    pub peak: f32,
 }
 
 /// How far an export is.
@@ -335,7 +349,7 @@ impl Work {
         let whole = self.cuts.is_empty();
         let straight = whole && to.level == HowLoud::AsItIs && rate == self.rate;
         let mut file = match straight {
-            true => Some(self.create(&to.to, rate, &to.about.title)?),
+            true => Some(self.create(&to.to, rate, &to.about.title, None)?),
             false => None,
         };
         let mut heard = Heard::new(self.rate);
@@ -404,7 +418,7 @@ impl Work {
         let mut files = self
             .stems
             .iter()
-            .map(|(_, path, name)| Ok((self.create(path, self.rate, name)?, path.clone())))
+            .map(|(_, path, name)| Ok((self.create(path, self.rate, name, None)?, path.clone())))
             .collect::<Result<Vec<_>>>()?;
         let nodes: Vec<NodeId> = self.stems.iter().map(|(node, ..)| *node).collect();
         run.capture(Tap::PostFader, &nodes);
@@ -448,9 +462,10 @@ impl Work {
         pieces.filter(|(.., piece)| !piece.is_empty()).collect()
     }
 
-    fn create(&self, path: &Path, rate: u32, title: &str) -> Result<SoundWriter> {
+    fn create(&self, path: &Path, rate: u32, title: &str, number: Option<(u32, u32)>) -> Result<SoundWriter> {
         let about = About {
             title: title.into(),
+            number,
             ..self.export.about.clone()
         };
         SoundWriter::create_about(path, 2, rate, self.export.format, about)
@@ -480,6 +495,7 @@ enum Made {
 impl Made {
     fn write(self, work: &Work) -> Result<Exported> {
         work.going()?;
+        let mut each = Vec::new();
         let (files, frames, rate, measured, gain, held_back) = match self {
             Made::Written {
                 files,
@@ -503,11 +519,24 @@ impl Made {
                 let by = 10f32.powf(gain / 20.0);
                 l.iter_mut().chain(&mut r).for_each(|s| *s *= by);
                 let mut files = Vec::new();
-                for (path, title, piece) in work.pieces(rate, l.len()) {
-                    let mut file = work.create(path, rate, title)?;
+                let pieces = work.pieces(rate, l.len());
+                let of = pieces.len() as u32;
+                for (n, (path, title, piece)) in (1..).zip(pieces) {
+                    let several = !work.cuts.is_empty();
+                    let mut file = work.create(path, rate, title, several.then_some((n, of)))?;
                     // A second at a time, as packing it takes longer than rendering it may have.
                     let second = rate as usize;
                     let (l, r) = (&l[piece.clone()], &r[piece]);
+                    if several {
+                        let mut heard = Heard::new(rate);
+                        heard.push(l, r);
+                        each.push(Measured {
+                            name: title.into(),
+                            seconds: l.len() as f64 / f64::from(rate),
+                            loud: heard.said().0,
+                            peak: decibels(between(l).max(between(r))),
+                        });
+                    }
                     for (l, r) in l.chunks(second).zip(r.chunks(second)) {
                         work.going()?;
                         file.write(&[l, r]).map_err(|e| work.unwritten(e))?;
@@ -531,6 +560,7 @@ impl Made {
             seconds: frames as f64 / f64::from(rate),
             bytes,
             measured,
+            each,
             gain,
             held_back,
         })

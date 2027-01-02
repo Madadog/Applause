@@ -431,6 +431,12 @@ pub enum Request {
         clips: Vec<(TrackId, applause_model::ids::ClipId)>,
         to: applause_session::ClipLevel,
     },
+    /// Put these clips one after another as the songs of a record, so many seconds apart —
+    /// see `Session::in_a_row`.
+    InARow {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+        gap: f64,
+    },
     /// Draw the volume lines of these clips by what is heard of them, so that all of it is
     /// as loud as the rest: so much of the way, 1 being all of it. See `Session::ridden`.
     RideClips {

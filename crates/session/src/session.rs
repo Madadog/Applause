@@ -52,6 +52,7 @@ mod filing;
 mod glue;
 mod growing;
 mod handover;
+mod in_a_row;
 mod in_place;
 mod hearing;
 mod key;
@@ -69,7 +70,7 @@ mod sampling;
 mod song_preview;
 mod writing;
 
-pub use exporting::{Export, Exported, HowLoud, Progress, CEILING};
+pub use exporting::{Export, Exported, HowLoud, Measured, Progress, CEILING};
 pub use growing::{Growing, Part};
 pub use hearing::{Listen, Overheard};
 pub use applause_dsp::beat::Beat;
@@ -1572,6 +1573,7 @@ impl Session {
             cmds.extend(sides);
             let seconds = |s: &Arc<applause_engine::Source>| s.channel(0).len() as f64 / f64::from(rate);
             let long: Vec<f64> = heard.iter().map(seconds).collect();
+            together.songs = stems::are_songs(&long) && heard.iter().all(|s| s.channels() > 1);
             let song = self.history.document();
             let free = given.is_none() && fit != Fit::No && own_tempo::is_free(song);
             if free && stems::are_one_song(&long) {

@@ -124,6 +124,7 @@ impl SoundWriter {
                 let mut flac = Box::new(Flac::new(channels, rate, bits));
                 let words = about.words().into_iter();
                 flac.words = words.map(|(name, what)| format!("{name}={what}")).collect();
+                flac.picture = about.picture();
                 (bits as u16, How::Flac(flac, Quantizer::new()))
             }
             Format::Mp3(k) => (16, How::Mp3(Box::new(Mp3::new(rate, k)))),
@@ -203,8 +204,8 @@ impl SoundWriter {
                     bitrate: *bits,
                     ..Default::default()
                 };
-                for (name, what) in self.about.words() {
-                    options.tags.push(name, what);
+                for (name, what) in self.about.words().into_iter().chain(self.about.picture_word()) {
+                    options.tags.push(name, &what);
                 }
                 let packed = ruopus::ogg::OggOpusStreamEncoder::new(Vec::new(), channels, &options)
                     .and_then(|mut to| {
