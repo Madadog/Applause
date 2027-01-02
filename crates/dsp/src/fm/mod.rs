@@ -75,9 +75,12 @@ pub mod presets;
 pub mod quick;
 mod read;
 mod round;
+mod vary;
 #[cfg(test)]
 mod tests;
 pub mod voice;
+
+pub use self::vary::vary;
 
 use std::sync::Arc;
 

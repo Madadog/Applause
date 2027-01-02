@@ -2,6 +2,7 @@
 //! sounds there are, the one before and the one after. The sounds somebody has
 //! saved stand first in the list, before the ones that come with it.
 
+use applause_model::plugin::PluginRef;
 use egui::{RichText, Ui};
 
 use super::controls::NAME;
@@ -91,6 +92,38 @@ pub fn row(desk: &mut Desk<'_, '_>, ui: &mut Ui, of: &Listed<'_>) {
         desk.was = Some(name.clone());
         desk.out.push(Intent::Preset(Preset::Load(desk.instance.id, name)));
     }
+}
+
+/// The button that turns every knob there is a use for a little, by chance.
+/// `varied` is its own, for it to be another sound each time.
+pub fn another(desk: &mut Desk<'_, '_>, ui: &mut Ui, varied: &mut u32) {
+    let id = desk.id_of("vary");
+    let resp = desk.press(ui, id, "Vary", "Another sound like this one", false);
+    let mut much = None;
+    // It stays open, for another and another.
+    let list = egui::Popup::menu(&resp);
+    let list = list.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    list.show(|ui| {
+        for (name, by) in [("A little", 0.2), ("More", 0.5), ("A lot", 1.0)] {
+            if ui.button(name).clicked() {
+                much = Some(by);
+            }
+        }
+    });
+    resp.on_hover_text(
+        "Another sound like this one: in tune, as loud, and with the same things in it. Undo goes back to the one before",
+    );
+    let (Some(much), PluginRef::Builtin(of)) = (much, &desk.instance.plugin) else {
+        return;
+    };
+    // Another each time, and nothing depends on which.
+    let time = ui.input(|i| i.time).to_bits();
+    let seed = varied.wrapping_add((time ^ time >> 32) as u32);
+    *varied = seed.wrapping_mul(0x9e37_79b9) | 1;
+    let state = desk.instance.state.as_deref();
+    let at = |id: u32| desk.value(id);
+    let sets = applause_session::another::another(*of, state, &at, much, *varied);
+    desk.set(&sets);
 }
 
 /// The saved ones alone, at the top of a list that is drawn some other way.

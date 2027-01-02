@@ -48,6 +48,8 @@ pub use self::osc::drawn;
 pub mod param;
 mod plain;
 pub mod presets;
+mod vary;
+pub use self::vary::vary;
 mod voice;
 mod wave;
 pub use self::voice::strewn;

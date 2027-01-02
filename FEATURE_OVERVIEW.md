@@ -4455,6 +4455,10 @@ lane with points is in charge for the whole song, not only under its clips.
     things are set (positions, warps, filters, times, how far things are moved) and
     leaves the modules, the tables, what is connected to what and the tuning alone.
     Its list stays open for another and another; each is one undo.
+    In PolySynth and FM too. What comes of it is played first, where nobody hears
+    it, and its volume set so that it is about as loud as the one before; one that
+    would be silent is not offered. In FM the operators' ratios and who pushes whom
+    stay, in PolySynth the waves go at most some way towards the next one.
   - An oscillator is — **[GUI]** picked from the list beside its number:
     - *Wavetable*: 79 tables, or one of your own; the frames run into one another
       or step. Two warps one after the other, each from the list: *Bend, Pinch,

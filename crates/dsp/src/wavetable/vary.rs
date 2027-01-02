@@ -6,8 +6,6 @@
 //! connected to what, whatever decides the note, and how loud it all is. So a bass is
 //! still a bass, and in tune.
 
-use applause_plugin::ParamInfo;
-
 use super::board::{board, dest, source};
 use super::params::{
     envelope, filter, hiss, info, knob, lfo, moving_of, osc, side, sub, turns, Module, ENVS,
@@ -17,17 +15,12 @@ use super::rack;
 use super::warps::Kind;
 use crate::parts::env::knob as env;
 use crate::parts::routes::Measure;
-use crate::synth::fast::chance;
+use crate::parts::vary::Turned;
 
 /// What to put which knobs at, the knobs being where `at` says. `much` is how far
 /// they may go, 0 to 1, and another `seed` is another sound.
 pub fn vary(at: &dyn Fn(u32) -> f32, much: f32, seed: u32) -> Vec<(u32, f32)> {
-    let mut out = Out {
-        at,
-        much: much.clamp(0.0, 1.0),
-        seed,
-        sets: vec![],
-    };
+    let mut out = Turned::new(info, at, much, seed);
     let on = |id: u32| at(id) >= 0.5;
     let slots: Vec<_> = (0..SLOTS as u32)
         .filter_map(|n| Some((n, board().slot(n, at)?)))
@@ -103,10 +96,7 @@ pub fn vary(at: &dyn Fn(u32) -> f32, much: f32, seed: u32) -> Vec<(u32, f32)> {
         if pitch || frequency || [dest::VIBRATO, dest::VOLUME].contains(&route.to) {
             continue;
         }
-        // Further or less far, and never the other way.
-        let id = board().amount(*n);
-        let by = 1.0 + 0.8 * out.much * out.draw(id);
-        out.put(id, at(id) * by);
+        out.scale(board().amount(*n), 0.8);
     }
     let own = |n: usize, k: usize| rack::own(n, k);
     for id in rack::MOVED {
@@ -116,51 +106,6 @@ pub fn vary(at: &dyn Fn(u32) -> f32, much: f32, seed: u32) -> Vec<(u32, f32)> {
         }
     }
     out.sets
-}
-
-struct Out<'a> {
-    at: &'a dyn Fn(u32) -> f32,
-    much: f32,
-    seed: u32,
-    sets: Vec<(u32, f32)>,
-}
-
-impl Out<'_> {
-    /// −1 to 1, and more often near nothing.
-    fn draw(&self, id: u32) -> f32 {
-        let one = |k: u32| chance(self.seed.wrapping_mul(0x2545_f491) ^ (id << 1 | k));
-        0.5 * (one(0) + one(1))
-    }
-
-    /// Turn it by up to `far` of the way it goes.
-    fn turn(&mut self, id: u32, far: f32) {
-        let Some(info) = info(id) else { return };
-        let now = info.travel((self.at)(id));
-        let by = self.much * far * self.draw(id);
-        self.put(id, value(info, now + by));
-    }
-
-    /// Up to so many octaves more or less of it: for what is counted in seconds or
-    /// in turns a second.
-    fn stretch(&mut self, id: u32, octaves: f32) {
-        let by = self.much * octaves * self.draw(id);
-        self.put(id, (self.at)(id) * by.exp2());
-    }
-
-    fn keep(&mut self, id: u32) {
-        self.sets.retain(|s| s.0 != id);
-    }
-
-    fn put(&mut self, id: u32, value: f32) {
-        self.keep(id);
-        if let Some(info) = info(id) {
-            self.sets.push((id, value.clamp(info.min, info.max)));
-        }
-    }
-}
-
-fn value(info: &ParamInfo, along: f32) -> f32 {
-    info.at(along.clamp(0.0, 1.0))
 }
 
 #[cfg(test)]

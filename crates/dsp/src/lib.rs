@@ -33,6 +33,7 @@
 use applause_one_build as _;
 
 pub mod analog;
+pub mod another;
 pub mod beat;
 pub mod crowd;
 pub mod drums;

@@ -121,6 +121,8 @@ pub struct State {
     pub chosen: u8,
     /// The slot of the cord the pointer is on the tag of.
     lit: Option<u32>,
+    /// How the last sound that came by chance was drawn.
+    varied: u32,
     top: spectra::Top,
     l: Vec<f32>,
     r: Vec<f32>,
@@ -156,6 +158,7 @@ pub fn head(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut super::State) {
             height: 520.0,
         };
         chooser::row(desk, ui, &of);
+        chooser::another(desk, ui, &mut state.varied);
     });
 }
 

@@ -23,6 +23,7 @@
 //! | [`boxes`] | those effects |
 //! | [`patch`] | the same run, for eight notes at a time |
 //! | [`routes`] | what moves what: a list of sources, a list of things to move, and slots |
+//! | `vary` | another sound like the one there is, by chance |
 
 pub mod bank;
 pub(crate) mod boxes;
@@ -41,5 +42,6 @@ pub mod read;
 pub mod routes;
 pub mod stretch;
 pub mod tables;
+pub(crate) mod vary;
 pub mod whole;
 pub mod wide;

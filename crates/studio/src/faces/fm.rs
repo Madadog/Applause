@@ -66,6 +66,8 @@ pub struct State {
     pulled: Option<(usize, bool)>,
     /// The slot of the wire the pointer is on the tag of.
     lit: Option<u32>,
+    /// How the last sound that came by chance was drawn.
+    varied: u32,
     top: spectra::Top,
     scope: Scope,
 }
@@ -100,6 +102,7 @@ fn head(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut super::State) {
             height: 520.0,
         };
         chooser::row(desk, ui, &of);
+        chooser::another(desk, ui, &mut state.varied);
     });
 }
 

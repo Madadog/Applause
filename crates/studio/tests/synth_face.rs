@@ -527,3 +527,28 @@ fn the_box_that_is_clicked_says_where_it_goes() {
     rig.click(rig.at("Take out the wire to Amp"));
     assert_eq!(rig.goes(OSC_1), [FILTER]);
 }
+
+#[test]
+fn another_sound_like_this_one_is_a_click_and_an_undo() {
+    let mut rig = Rig::new();
+    rig.click(rig.at("Which sound"));
+    rig.h.get_by_label("Warm Pad").click();
+    rig.h.run_steps(4);
+    let all = applause_session::synth::presets::all();
+    let sets = &all.iter().find(|p| p.name == "Warm Pad").unwrap().sets;
+    let here = |rig: &Rig| sets.iter().all(|s| rig.set(s.0).is_some_and(|v| v as f32 == s.1));
+    assert!(here(&rig));
+    rig.click(rig.at("Another sound like this one"));
+    rig.h.get_by_label("More").click();
+    rig.h.run_steps(4);
+    let cutoff = rig.set(p::CUTOFF);
+    assert!(!here(&rig));
+    // The menu stays open, for another.
+    rig.h.get_by_label("A lot").click();
+    rig.h.run_steps(4);
+    assert_ne!(rig.set(p::CUTOFF), cutoff);
+    rig.undo();
+    assert_eq!(rig.set(p::CUTOFF), cutoff);
+    rig.undo();
+    assert!(here(&rig) && rig.touched() == sets.len());
+}

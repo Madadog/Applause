@@ -36,7 +36,7 @@ use applause_session::wavetable::own::Own;
 use applause_session::wavetable::params::{
     self, cell, knob, way, Module, Way, LFOS, MACROS, OSCS, PUSHED, PUSHERS,
 };
-use applause_session::wavetable::{board, dest, presets, source, told, vary, warps, FAMILIES};
+use applause_session::wavetable::{board, dest, presets, source, told, warps, FAMILIES};
 use egui::{vec2, Align, Layout, Rect, RichText, Sense, Ui};
 
 use super::chooser::{self, Listed};
@@ -46,7 +46,6 @@ use super::scope::Scope;
 use super::signal::{Heard, Live};
 use super::wires::Wires;
 use super::{note_graph, places, spectra, wires, Head};
-use crate::intent::Intent;
 use crate::theme;
 
 pub const WIDTH: f32 = 900.0;
@@ -157,36 +156,7 @@ fn sounds(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State) {
         height: 560.0,
     };
     chooser::row(desk, ui, &of);
-    another(desk, ui, state);
-}
-
-/// The button that turns every knob there is a use for a little, by chance.
-fn another(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State) {
-    let id = desk.id_of("vary");
-    let resp = desk.press(ui, id, "Vary", "Another sound like this one", false);
-    let mut much = None;
-    // It stays open, for another and another.
-    let list = egui::Popup::menu(&resp);
-    let list = list.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    list.show(|ui| {
-        for (name, by) in [("A little", 0.2), ("More", 0.5), ("A lot", 1.0)] {
-            if ui.button(name).clicked() {
-                much = Some(by);
-            }
-        }
-    });
-    resp.on_hover_text(
-        "Another sound like this one, in tune and with the same things in it. Undo goes back to the one before",
-    );
-    let Some(much) = much else { return };
-    // Another each time, and nothing depends on which.
-    let time = ui.input(|i| i.time).to_bits();
-    let seed = state.varied.wrapping_add((time ^ time >> 32) as u32);
-    state.varied = seed.wrapping_mul(0x9e37_79b9) | 1;
-    let sets = vary(&|id| desk.value(id), much, state.varied);
-    let own = Own::clone(&state.kept.read(desk));
-    let command = state.kept.put(desk, own, &sets);
-    desk.out.push(Intent::Command(vec![command]));
+    chooser::another(desk, ui, &mut state.varied);
 }
 
 pub fn show(
