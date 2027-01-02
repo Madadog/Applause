@@ -73,7 +73,8 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Tempo map — **[GUI]** the **tempo lane** under the ruler: a chip per change
   reading its tempo, and its meter where that changes. Double-click the lane to
   type a tempo change there; right-click it to add a tempo or a time-signature
-  change; drag a chip sideways to move it, or up or down to change its tempo
+  change (near the line of a bar it is for that bar, otherwise on the grid; the field says
+  where); drag a chip sideways to move it, or up or down to change its tempo
   (one undo entry each); double-click a chip or use its menu to retype it or
   remove it. The value is typed where it goes, never at the playhead, so it can
   be done while the transport rolls. The first change is the map's start: its
@@ -5161,6 +5162,7 @@ an audio strip's **in** button, the Audio Device dialog.
   as it is, recordings and all, in a folder of this machine's; *New from
   Template…* begins a song from one. The song has no file until it is saved, so
   the template cannot be written over by Save.
+- An empty song lists the last six under *Go on with*; a press opens one — **[GUI]**.
 - Open Recent — **[GUI]** File ▸ Open Recent…, Ctrl+Shift+O: every project
   opened or saved on this machine (the last 40), with a search over names and
   folders and columns for when each was modified, created and last opened.
@@ -5320,7 +5322,8 @@ an audio strip's **in** button, the Audio Device dialog.
   the name and colour of the one it left. A take not saved yet is written to a
   file, so the copy plays, saves and reopens. Positions are musical: an audio
   clip starts on the same bar and plays as much of the recording, so at another
-  tempo it covers a different number of beats.
+  tempo it covers a different number of beats. A song with nothing in it yet, whose
+  tempo nobody has set, goes at the tempo and meter of the one that was copied from.
 - Limits: automation of a plugin's parameter is left out of a clip pasted into
   another project (the status line says so), but goes with a whole track. A
   clip cannot be dragged from one pane to the other. The split and the open

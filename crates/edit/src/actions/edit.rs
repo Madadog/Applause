@@ -545,7 +545,47 @@ fn can_paste(c: &Ctx) -> bool {
 
 /// Paste into the focused surface; the clipboard type chooses the operation
 /// only after focus has chosen the editor.
+/// Paste what was copied. A song with nothing in it, whose tempo nobody has set either, goes
+/// at the tempo of the song this is from: it is the same music, begun somewhere else.
 fn paste(c: &mut Ctx) -> Outcome {
+    use crate::Clipboard;
+    use applause_model::tempo::TempoCommand;
+    let music = matches!(c.edit.clipboard, Clipboard::Clips(_) | Clipboard::Tracks(_));
+    let free = music && applause_session::own_tempo::is_free(c.doc);
+    let theirs = c.from.map(|from| &from.tempo);
+    let Some(tempo) = theirs.filter(|t| free && t.segments().len() == 1 && **t != c.doc.tempo) else {
+        return paste_here(c);
+    };
+    let mut doc = c.doc.clone();
+    doc.tempo = tempo.clone();
+    let mut there = Ctx {
+        doc: &doc,
+        transient: c.transient.clone(),
+        prefs: c.prefs.clone(),
+        value: c.value.clone(),
+        ids: &mut *c.ids,
+        ..*c
+    };
+    let mut out = paste_here(&mut there);
+    if !out.commands.is_empty() {
+        let s = &tempo.segments()[0];
+        let (at, bpm, numer, denom) = (MusicalTime::ZERO, s.bpm, s.numer, s.denom);
+        let set = [
+            TempoCommand::SetSegment { at, bpm },
+            TempoCommand::SetTimeSignature { at, numer, denom },
+        ];
+        out.commands.splice(0..0, set.map(Into::into));
+        let bpm = (bpm * 100.0).round() / 100.0;
+        let goes = format!("The song goes at {bpm} bpm now, as the one it was copied from");
+        out.status = Some(match out.status.take() {
+            Some(said) => format!("{goes}; {said}"),
+            None => goes,
+        });
+    }
+    out
+}
+
+fn paste_here(c: &mut Ctx) -> Outcome {
     use crate::Clipboard;
     match (c.edit.focus.scope(), &c.edit.clipboard) {
         (Scope::Arrange, Clipboard::Clips(_)) => super::clip::paste_clipboard(c),

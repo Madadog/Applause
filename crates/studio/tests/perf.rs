@@ -93,6 +93,7 @@ fn arrange_over(
         egui::CentralPanel::default().show(ui, |ui| {
             Arrange {
                 saved_tracks: None,
+                recent: &[],
                 doc,
                 sel: &sel,
                 transient: &transient,

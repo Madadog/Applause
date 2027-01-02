@@ -575,3 +575,35 @@ fn a_song_begun_from_a_template_is_nobodys_yet() {
     on_file(&mut d, "project.open", &song);
     assert!(loudness(&mut d.here) > 0.1);
 }
+
+#[test]
+fn an_empty_song_goes_at_the_tempo_of_the_one_it_is_begun_from() {
+    use applause_model::tempo::TempoCommand;
+    let mut desk = Desk::new();
+    let at = MusicalTime::ZERO;
+    desk.here.edit(TempoCommand::Set { bpm: 92.0 });
+    desk.here.edit(TempoCommand::SetTimeSignature { at, numer: 3, denom: 4 });
+    let (track, clip) = desk.take("Voice");
+    let len = |s: &Session| {
+        let mut all = s.document().tracks.iter().flat_map(|t| t.audio_clips.iter());
+        all.next_back().unwrap().len
+    };
+    let was = len(&desk.here);
+    desk.select(|s| s.select_clip(track, clip));
+    desk.act("edit.copy");
+    desk.cross();
+    let (empty, steps) = (desk.here.document().clone(), desk.here.history().depth().0);
+    let said = desk.act("edit.paste").unwrap();
+    assert!(said.contains("92 bpm"), "{said}");
+    let first = desk.here.document().tempo.segments()[0];
+    assert_eq!((first.bpm, first.numer), (92.0, 3));
+    assert_eq!(len(&desk.here), was, "as many beats of the same");
+    assert_eq!(desk.here.history().depth().0, steps + 1);
+    desk.act("edit.undo");
+    assert_eq!(*desk.here.document(), empty);
+    // A song that is begun keeps its own.
+    desk.synth("Keys");
+    desk.act("edit.paste");
+    assert_eq!(desk.here.document().tempo.segments()[0].bpm, 120.0);
+    assert_ne!(len(&desk.here), was);
+}

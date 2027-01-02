@@ -946,7 +946,8 @@ fn a_save_that_fails_on_the_way_out_keeps_the_project() {
     close_requested(&mut h);
     h.run();
     h.get_by_label("Save").click();
-    h.run();
+    // It is written at once or takes a moment, and is drawn meanwhile.
+    h.run_steps(4);
     written(&mut h);
     assert!(!h.state().leaving());
     assert!(h.state().session.is_dirty());

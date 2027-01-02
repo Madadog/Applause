@@ -92,6 +92,9 @@ struct Typing {
     focused: bool,
 }
 
+/// How near to the line of a bar, in points, a press is meant for the bar.
+const BAR_NEAR: f32 = 9.0;
+
 impl Typing {
     /// A field for `field` at `at`, suggesting what is in force there.
     fn open(map: &TempoMap, at: MusicalTime, field: Field) -> Self {
@@ -146,7 +149,15 @@ impl TempoLane<'_> {
             Stroke::new(1.0, theme::grid()),
         );
         let x_of = |t: MusicalTime| rect.min.x + self.view.x_of(t);
-        let tick = |x: f32| self.snap.nearest(self.view.tick_at(x - rect.min.x));
+        // A tempo or a meter is nearly always for a bar: near the line of one, it is that.
+        let tick = |x: f32| {
+            let at = self.view.tick_at(x - rect.min.x);
+            let bar = self.map.start_of_bar(self.map.bar_beat_at(at).bar);
+            let near = |bar: &MusicalTime| (x_of(*bar) - x).abs() < BAR_NEAR;
+            let bar = [bar, self.map.next_bar(at)].into_iter().filter(near);
+            let bar = bar.min_by_key(|bar| (*bar - at).0.abs());
+            bar.filter(|_| self.snap.active()).unwrap_or_else(|| self.snap.nearest(at))
+        };
         let typing_key = ui.id().with("tempo-typing");
         let menu_key = ui.id().with("tempo-menu-at");
 
@@ -432,6 +443,8 @@ impl TempoLane<'_> {
                             Field::Meter => "Time signature",
                             Field::Gradual => "From, to, and over how long",
                         });
+                        let place = crate::punch::place(self.map, typing.at);
+                        ui.label(egui::RichText::new(place).color(theme::text_dim()));
                         let wide = match typing.field {
                             Field::Gradual => 156.0,
                             _ => 56.0,

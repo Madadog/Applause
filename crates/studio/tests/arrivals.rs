@@ -292,3 +292,25 @@ fn silence_is_shown_before_it_is_cut() {
     assert_eq!(h.state().session.document().track(track).unwrap().audio_clips.len(), 3);
     assert_eq!(h.state().driver.edit.selection.clips().len(), 3);
 }
+
+/// An empty song lists the last ones, and a press opens one.
+#[test]
+fn an_empty_song_offers_to_go_on_with_the_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Harbour.applause");
+    let mut made = applause_session::Session::new(Default::default());
+    made.edit(applause_model::track::TrackCommand::Add {
+        id: applause_model::ids::TrackId(7),
+        kind: TrackKind::Audio,
+        name: "Oboe".into(),
+    });
+    made.save(&path).unwrap();
+    let mut h = empty();
+    assert!(h.query_by_label_contains("Go on with").is_none());
+    h.state_mut().settings.remember_project(&path, std::time::SystemTime::now());
+    h.run_steps(2);
+    h.get_by_label("Go on with Harbour").click();
+    h.run_steps(5);
+    assert_eq!(h.state().session.document().tracks.iter().next().unwrap().name, "Oboe");
+    assert!(h.query_by_label_contains("Go on with").is_none());
+}

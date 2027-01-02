@@ -462,6 +462,7 @@ impl App {
             out.extend(
                 Arrange {
                     saved_tracks: saved_tracks.as_deref(),
+                    recent: &self.settings.recent_projects,
                     doc: self.session.document(),
                     sel: &self.driver.edit.selection,
                     transient: self.session.transient(),

@@ -195,6 +195,8 @@ pub struct Arrange<'a> {
     pub doc: &'a Document,
     /// The folder with the tracks that were saved for other songs.
     pub saved_tracks: Option<&'a std::path::Path>,
+    /// The songs that were opened last, the latest first.
+    pub recent: &'a [crate::settings::RecentProject],
     pub sel: &'a Selection,
     pub transient: &'a Transient,
     /// The tracks another one's solo is silencing.
@@ -302,6 +304,9 @@ enum Under {
     /// Under the last of the tracks.
     Nothing,
 }
+
+/// How many of the last songs an empty one lists.
+const LAST_SONGS: usize = 6;
 
 /// What an empty project's canvas says. Every line names something that is
 /// really there: `the_welcome_names_only_what_exists` holds the quoted labels
@@ -617,7 +622,7 @@ impl<'a> Arrange<'a> {
         }
         crate::calm::here(ui, headers);
         if self.doc.tracks.is_empty() {
-            Self::paint_welcome(ui, canvas);
+            out.extend(self.welcome(ui, canvas));
         }
         out.extend(self.paint_headers(ui, headers, &rows));
         // After the headers, since their keys are in that column.
@@ -1579,7 +1584,8 @@ impl<'a> Arrange<'a> {
     /// An empty project says how to stop being one. Drawn over the grid, in
     /// the canvas a new user is already looking at: the two controls that add
     /// a track are a small "+" each, and nothing else on screen is a next step.
-    fn paint_welcome(ui: &Ui, canvas: Rect) {
+    /// Under it are the last songs, for whoever came to go on with one.
+    fn welcome(&self, ui: &Ui, canvas: Rect) -> Option<Intent> {
         let p = ui.painter_at(canvas);
         let at = pos2(canvas.min.x + 28.0, canvas.min.y + 26.0);
         p.text(
@@ -1600,6 +1606,37 @@ impl<'a> Arrange<'a> {
             );
             y += 20.0;
         }
+        if self.recent.is_empty() {
+            return None;
+        }
+        let small = FontId::proportional(12.5);
+        y += 12.0;
+        p.text(pos2(at.x, y), Align2::LEFT_TOP, "Go on with", small.clone(), theme::text());
+        let mut open = None;
+        for r in self.recent.iter().take(LAST_SONGS) {
+            y += 20.0;
+            let name = r.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let text = p.layout_no_wrap(name.clone(), small.clone(), theme::text_dim());
+            let rect = Rect::from_min_size(pos2(at.x, y), text.size()).expand2(vec2(5.0, 2.0));
+            if !canvas.contains_rect(rect) {
+                break;
+            }
+            let resp = ui.interact(rect, crate::pane::id(("go-on-with", &r.path)), Sense::click());
+            crate::a11y::button(&resp, format!("Go on with {name}"));
+            let colour = match resp.hovered() {
+                true => {
+                    p.rect_filled(rect, 3.0, theme::selected().gamma_multiply(0.3));
+                    theme::text()
+                }
+                false => theme::text_dim(),
+            };
+            p.galley_with_override_text_color(pos2(at.x, y), text, colour);
+            if resp.on_hover_text(r.path.display().to_string()).clicked() {
+                let path = applause_edit::action::Value::Text(r.path.to_string_lossy().into_owned());
+                open = Some(Intent::act_with("project.open", path));
+            }
+        }
+        open
     }
 
     /// Everything that is a press rather than a drag.
