@@ -102,8 +102,13 @@ debug = "line-tables-only"
 # finds them as well.
 rpath = true
 
+# What others wrote is optimised too, and built once: laying out text, filling
+# shapes and comparing pictures were two thirds of the time of the GUI's tests.
+# The GUI itself is not: its tests would take half as long again less, and every
+# edit of it three times as long to build.
 [profile.dev.package."*"]
 debug = false
+opt-level = 2
 
 # The derive is built two ways: as a workspace member (`cargo build`), and as a
 # compiler plugin of `applause-model` (`cargo test`, where it is nobody's root).

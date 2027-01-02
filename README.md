@@ -50,7 +50,14 @@ cargo run --release -p applause-studio -- --demo     # …opened on a demo proje
 cargo run -p applause-cli -- render song.applause -o song.wav
 cargo run -p applause-tracker                        # the terminal tracker
 cargo test --workspace                               # no hardware needed
+./test.py                                            # the tests your changes touch, without the slow ones
 ```
+
+[`test.py`](test.py) runs the tests in parts: `./test.py sizes piano` by name,
+`--affected` all that the changes since `main` touch, `--failed` what failed last
+time, `--all` everything. Several programs go at once, and those that measure time
+go by themselves. The whole takes long only for the sweeps of `applause-dsp`, which
+play every sound of every instrument; a change above it does not need them.
 
 Linux only for now, or [a browser](#in-a-browser). Plugin hosting covers CLAP, VST3 and LV2, each behind a
 cargo feature of `applause-hosts` that the GUI turns on. Screen-reader support
