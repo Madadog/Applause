@@ -104,8 +104,8 @@ rpath = true
 
 # What others wrote is optimised too, and built once: laying out text, filling
 # shapes and comparing pictures were two thirds of the time of the GUI's tests.
-# The GUI itself is not: its tests would take half as long again less, and every
-# edit of it three times as long to build.
+# The GUI itself is not: its tests would take a third less, and building it after
+# an edit three times as long.
 [profile.dev.package."*"]
 debug = false
 opt-level = 2

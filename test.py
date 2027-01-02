@@ -10,6 +10,7 @@
 
     --since REF             changes since another commit
     -k WORD                 only the tests with this in their names
+    --without NAME          not the programs with this in their names (again for more)
     --pictures              write the pictures of the snapshot tests anew
     --list                  say what would be run, and run nothing
 
@@ -89,15 +90,21 @@ def touched(files):
 def build(names):
     """Build the programs; all features as the whole workspace has them, or cargo
     would build everything a second time for a few of them."""
+    # A name can begin with its crate's, as they are written here.
+    here = "|".join(d.name for d in (ROOT / "crates").iterdir())
+    names = [re.sub(rf"^({here})-", "", n) for n in names]
     picks = [a for n in names for a in ("--test", f"*{n}*")]
-    if picks:
+    if any(re.fullmatch(here, n) for n in names):
+        picks = []
+    elif picks:
         picks.append("--lib")
     args = ["test", "--workspace", "--no-run", "--message-format=json-render-diagnostics", *picks]
     with open(OUT / "build.log", "w") as log:
         made = subprocess.run(["cargo", *args], cwd=ROOT, stdout=subprocess.PIPE, stderr=log, text=True)
     if made.returncode:
         said = (OUT / "build.log").read_text()
-        print(said[said.find("error"):], file=sys.stderr)
+        said = said[said.find("error"):]
+        print(said.split("\nhelp: available")[0], file=sys.stderr)
         sys.exit(made.returncode)
     out = []
     for line in made.stdout.splitlines():
@@ -143,6 +150,7 @@ def main():
         ask.add_argument(flag, action="store_true")
     ask.add_argument("--since", default="origin/main")
     ask.add_argument("-k", metavar="WORD")
+    ask.add_argument("--without", metavar="NAME", action="append", default=[])
     args = ask.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     began, took = time.time(), read("times.json")
@@ -163,12 +171,14 @@ def main():
                 and (p["crate"], p["name"]) not in single
             left = [p for p in programs if slow(p)]
             programs = [p for p in programs if not slow(p)]
+    left += [p for p in programs if any(n in p["id"] for n in args.without)]
+    programs = [p for p in programs if p not in left]
     programs.sort(key=lambda p: -took.get(p["id"], 5))
     alone = [p for p in programs if ALONE.search(p["name"])]
     together = [p for p in programs if not ALONE.search(p["name"])]
     print(f"{len(programs)} programs, built in {time.time() - began:.0f} s", flush=True)
     if left:
-        print("left out as slow: " + " ".join(sorted(p["id"] for p in left)), flush=True)
+        print("left out: " + " ".join(sorted(p["id"] for p in left)), flush=True)
     if args.list:
         print("\n".join(p["id"] for p in programs))
         return 0
