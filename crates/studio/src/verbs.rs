@@ -122,6 +122,7 @@ verbs! {
     "project.chord-sheet" => "Chord Sheet…",
     // What kind of file, how loud and how much of the song: a window.
     "project.export-audio" => "Export Audio…",
+    "project.export-sounds" => "Export Each Sound as a File…",
     // Several projects open at once is something a window does — see
     // `app/projects.rs`.
     "project.new-tab"     => "New Tab",

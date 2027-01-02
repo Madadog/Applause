@@ -15,7 +15,7 @@ use applause_model::track::{TrackCommand, TrackKind};
 use applause_model::transport::TransientCommand;
 use applause_model::Command;
 use applause_plugin::BuiltinId;
-use applause_session::{Export, HowLoud, Session, SoundFormat as Format, CEILING};
+use applause_session::{Export, Exported, OneSound, HowLoud, Session, SoundFormat as Format, CEILING};
 use applause_time::MusicalTime;
 
 fn song() -> Session {
@@ -64,9 +64,12 @@ fn export(s: &Session, to: &Path) -> Export {
         to: to.to_path_buf(),
         each_track: false,
         sections: Vec::new(),
+        sounds: Vec::new(),
         format: Format::WavFloat,
         rate: None,
         level: HowLoud::AsItIs,
+        level_each: false,
+        mono: false,
         ring_out: false,
         about: Default::default(),
     }
@@ -269,4 +272,61 @@ fn called_off_it_leaves_what_was_there() {
     assert!(l.iter().any(|s| s.abs() > 0.01));
     assert_eq!(std::fs::read(&to).unwrap(), b"what was there");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+/// A file from each sound has the sound alone: without the silence after it, with what rings on
+/// after its clips, and never with any of the next. Each can be as loud as asked by itself.
+#[test]
+fn a_file_from_each_sound() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = song();
+    let beat = MusicalTime::BEAT;
+    let whole = dir.path().join("whole.wav");
+    s.begin_export(export(&s, &whole)).unwrap();
+    s.finish_export().unwrap().unwrap();
+    let (whole, rate) = read(&whole);
+    let tempo = s.document().tempo.clone();
+    let at = |t: MusicalTime| tempo.ticks_to_samples(t, rate) as usize;
+    let (one, two, four) = (at(beat), at(beat * 2), at(beat * 4));
+    let sound = |name: &str, from: i64, until: i64, next: Option<i64>| OneSound {
+        name: name.into(),
+        from: beat * from,
+        until: beat * until,
+        next: next.map(|n| beat * n),
+    };
+    let to = dir.path().join("sounds");
+    let sounds = vec![sound("Step", 0, 1, Some(1)), sound("v1.2 Door", 1, 2, Some(3)), sound("step", 3, 8, None)];
+    let cut = Export { sounds, ..export(&s, &to) };
+    let names = |made: &Exported| -> Vec<String> {
+        let name = |p: &std::path::PathBuf| p.file_name().unwrap().to_string_lossy().into_owned();
+        made.paths.iter().map(name).collect()
+    };
+    s.begin_export(Export { until: beat * 8, ..cut.clone() }).unwrap();
+    let made = s.finish_export().unwrap().unwrap();
+    assert_eq!(names(&made), ["Step_01.wav", "v1_2 Door.wav", "step_02.wav"]);
+    let first = read(&made.paths[0]).0;
+    assert_eq!(first[0].len(), one);
+    // All but the last of it, which is made to end softly.
+    assert!(first[0][..one - 200] == whole[0][..one - 200]);
+    assert_eq!(read(&made.paths[1]).0[0].len(), two - one);
+
+    // To where it is over.
+    s.begin_export(Export { until: beat * 8, ring_out: true, ..cut.clone() }).unwrap();
+    let made = s.finish_export().unwrap().unwrap();
+    assert_eq!(read(&made.paths[0]).0[0].len(), one, "the next begins there");
+    let last = read(&made.paths[2]).0;
+    assert!(last[0].len() < at(beat * 8) - at(beat * 3), "{}", last[0].len());
+    assert!(last[0].len() > four - at(beat * 3));
+
+    // Each by itself, and in one channel.
+    let each = Export { until: beat * 8, level: HowLoud::Peak(-6.0), level_each: true, mono: true, ..cut };
+    s.begin_export(each).unwrap();
+    let made = s.finish_export().unwrap().unwrap();
+    for (path, m) in made.paths.iter().zip(&made.each) {
+        let (sides, _) = read(path);
+        assert_eq!(sides.len(), 1);
+        let peak = 20.0 * peak(&sides).log10();
+        assert!((peak + 6.0).abs() < 0.3, "{path:?} {peak}");
+        assert!((m.peak + 6.0).abs() < 0.01);
+    }
 }

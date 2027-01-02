@@ -1461,6 +1461,7 @@ impl<'a> Arrange<'a> {
                     row(ui, "Glue Clips", "clip.merge-selected");
                     row(ui, "Duplicate", "edit.duplicate");
                     row(ui, "Repeat to the End", "clip.repeat-to-end");
+                    row(ui, "Make Variations…", "clip.vary");
                     if midi {
                         row(ui, "Duplicate as Linked", "clip.duplicate-linked");
                         if !self.doc.linked(clip).is_empty() {
@@ -1484,6 +1485,7 @@ impl<'a> Arrange<'a> {
                     };
                     row(ui, mute, "clip.toggle-mute-selected");
                     row(ui, "Rename…", "clip.rename-selected");
+                    row(ui, "Export as a File…", "project.export-sounds");
                     if midi {
                         row(ui, "Save as MIDI Snippet…", "clip.save-snippet");
                         row(ui, "Copy the Groove", "clip.copy-groove");
@@ -1493,24 +1495,27 @@ impl<'a> Arrange<'a> {
                     let mut lines = false;
                     if !midi {
                         row(ui, "Reverse", "clip.toggle-reverse-selected");
-                        row(ui, "Set Gain…", "clip.set-gain-selected");
-                        row(ui, "Normalise…", "clip.normalise-selected");
-                        row(ui, "Even Out Loudness", "clip.even-out-selected");
                         row(ui, "Songs in a Row…", "section.songs-in-a-row");
-                        ui.menu_button("Volume Line", |ui| {
+                        ui.menu_button("Level", |ui| {
+                            row(ui, "Set Gain…", "clip.set-gain-selected");
+                            row(ui, "Normalise…", "clip.normalise-selected");
+                            row(ui, "Even Out Loudness", "clip.even-out-selected");
+                            ui.separator();
                             row(ui, "Even Out Inside…", "clip.ride-levels");
-                            row(ui, "Clear", "clip.clear-levels");
+                            row(ui, "Clear the Volume Line", "clip.clear-levels");
                             ui.separator();
                             let mut on = self.levels.on;
-                            lines = ui.checkbox(&mut on, "Show the Lines, to Draw Them").clicked();
+                            lines = ui.checkbox(&mut on, "Show Volume Lines, to Draw Them").clicked();
                             if lines {
                                 ui.close();
                             }
                         });
                         row(ui, "Crossfade", "clip.crossfade-selected");
-                        row(ui, "Cut Out Silence…", "clip.cut-silence-selected");
-                        row(ui, "Shorten Pauses…", "clip.shorten-pauses");
-                        row(ui, "Take Out Steady Noise", "clip.remove-noise");
+                        ui.menu_button("Silence and Noise", |ui| {
+                            row(ui, "Cut Out Silence…", "clip.cut-silence-selected");
+                            row(ui, "Shorten Pauses…", "clip.shorten-pauses");
+                            row(ui, "Take Out Steady Noise", "clip.remove-noise");
+                        });
                         ui.menu_button("Write as Notes", |ui| {
                             row(ui, "Melody", "clip.melody-to-notes");
                             row(ui, "Drums", "clip.drums-to-notes");

@@ -760,7 +760,7 @@ Limits:
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
   Split at Playhead, Glue Clips, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
   the row says what it will do), Rename…, Reverse, Set Gain…,
-  Normalise…, Even Out Loudness, Volume Line, Crossfade, Cut Out Silence…, Write as Notes,
+  Level (gain, Normalise…, Even Out Loudness, the volume line), Crossfade, Silence and Noise, Write as Notes,
   Stretch and Resampling (audio), Delete. A clip outside the selection is selected first;
   inside it, the menu acts on the whole selection. Right-clicking an empty
   stretch of a track offers **Paste Here**, a paste at the playhead, all the
@@ -792,6 +792,12 @@ Limits:
 - What is done to recordings — **[Menu]** Recording and **[GUI]** a clip's own
   menu, on every selected audio clip, one undo step each. Only settings of the
   clips change, never the recording:
+  - **Make Variations…** (`clip.vary`, also for MIDI clips): more of a sound, each a little
+    different, so that a step or a hit that is heard all the time does not sound like a
+    machine. Recordings are up to two semitones higher or lower, and with that quicker or
+    slower, and up to 3.5 dB softer; notes are struck a little harder or softer. Of several
+    clips that make one sound each varies by itself too. They go one after another where
+    nothing is on any track, and stay selected with the first, to be exported.
   - **Normalise…** (`clip.normalise-selected`): each clip's gain is set so its
     highest peak is at the level typed, −1 dB unless told otherwise. What counts
     is what the clip plays, not the rest of its file.
@@ -811,14 +817,14 @@ Limits:
     dragging either fade away from the other's length takes it apart.
   - **A volume line inside each clip**: how loud the recording is from one moment to the
     next, before every effect of the track, so that a compressor is given an even voice.
-    - **Drawn for you** — *Volume Line* inside Clip, and in a right-click on the clip:
+    - **Drawn for you** — *Volume Line* inside Clip, and *Level* in a right-click on the clip:
       **Even Out Inside Clips…** (`clip.ride-levels`) listens to every
       phrase and draws a line that brings the soft ones up and the loud ones down, by 12 dB
       at the most. It asks how much of the way to go: 100 % makes all of it as loud, 70 %
       leaves some of the playing. Silence and breath between the phrases are not brought
       up. The selected clips of one track are listened to together.
     - **By hand** — *Volume lines of recordings, to draw them* under **Show** in the
-      toolbar, or *Volume Line* ▸ *Show the Lines, to Draw Them* in a right-click on the
+      toolbar, or *Level* ▸ *Show Volume Lines, to Draw Them* in a right-click on the
       clip. Press on the line and drag to make a point, drag a point up, down or along
       between its neighbours, double-click it to remove it. A plate says how many decibels:
       a third of the way down is as recorded, the top is +12 dB and the bottom is silent.
@@ -5259,8 +5265,16 @@ an audio strip's **in** button, the Audio Device dialog.
     made in one project (*Songs in a Row*, below, puts finished ones there). Each file
     says which of how many it is, and the window afterwards how long and how loud each
     came out and its highest peak.
-    **Part**: the whole song, the loop, or the stretch of time that is selected. It
-    opens on the last of those there is.
+  - **A file from each sound** (also *Export as a File…* on the right-click of a clip, and
+    *Export Each Sound as a File…* in the File menu, `project.export-sounds`): many short
+    sounds in one project, for a game or a film. Every clip that stands by itself is a file with
+    the clip's name, or its track's if it has none, as the mix has it, and clips that overlap,
+    on any track, are one sound, called what the topmost is. Several of one name are
+    `Step_01`, `Step_02` and so on. With *Let the end ring out* each is as long as it is
+    heard: on after its clips until the reverb is gone or the next sound begins, and no longer
+    where a clip ends in silence. Without, it is as long as its clips.
+  - **Part**: the whole song, the loop, the stretch of time that is selected, or the
+    selected clips. It opens on the loop or the selected time if there is one.
   - **File**: WAV (16 or 24 bits, or 32-bit float), FLAC (16 or 24 bits; the same
     sound in about half the room), MP3 (128, 192 or 320 kbit/s), which everything plays,
     or Opus (96, 160 or 256 kbit/s), which is better for its size. Neither of the last two
@@ -5273,12 +5287,15 @@ an audio strip's **in** button, the Audio Device dialog.
   - **The sections are its chapters**: an MP3, a FLAC or an Opus of the mix lists the song's
     sections by name and time, and a player that knows of chapters, as those for podcasts
     do, goes from one to the next.
+  - **Channels**: stereo, or both sides in one channel, in half the room. Not for an MP3, and
+    not for a file from each track.
   - An MP3 is as long as the song to the sample, where what plays it reads what the file
     says of that, so that a loop stays a loop.
   - **Loudness**: as it is, the highest peak at −1 dB, or −14, −16 or −23 LUFS. Only
     the level is changed, and no peak goes over −1 dB, counting what is between the
     samples: where peaks are in the way the file is quieter than was asked, and the
-    window says so.
+    window says so. Several files are turned up by the same, so that a quiet one stays quieter,
+    or with **Each file that loud by itself** each by what it needs.
   - **Let the end ring out** goes on after the last note until echoes and reverb have
     died away, for at most half a minute.
   - The window says beforehand how long and how large it will be, and afterwards how

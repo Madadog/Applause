@@ -13,7 +13,9 @@ use egui::{Color32, RichText, Ui};
 use serde::{Deserialize, Serialize};
 
 use applause_model::document::Document;
-use applause_session::{About, Chapter, Cover, Export, Exported, HowLoud, Measured, Progress, SoundFormat, CEILING};
+use applause_edit::id_set::IdSet;
+use applause_model::ids::ClipId;
+use applause_session::{About, Chapter, Cover, Export, Exported, HowLoud, Measured, OneSound, Progress, SoundFormat, CEILING};
 use applause_time::MusicalTime;
 
 use crate::theme;
@@ -26,6 +28,9 @@ pub enum Part {
     Loop,
     /// The stretch of time that is selected.
     Selected,
+    /// From the first of the selected clips to the end of the last. Of files of a sound each,
+    /// those that one of them is in.
+    Clips,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +94,12 @@ impl Loud {
     }
 }
 
+/// Whether there is a file from each track, each section, each sound.
+const MIX: (bool, bool, bool) = (false, false, false);
+const TRACKS: (bool, bool, bool) = (true, false, false);
+const SECTIONS: (bool, bool, bool) = (false, true, false);
+const SOUNDS: (bool, bool, bool) = (false, false, true);
+
 /// What was chosen last, kept with this machine's settings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -96,6 +107,8 @@ pub struct Choice {
     pub each_track: bool,
     /// The mix, cut where the sections of the song begin. Not where there are none.
     pub each_section: bool,
+    /// Each sound there is, which goes before sections.
+    pub each_sound: bool,
     pub kind: Kind,
     /// Of a WAV: 16, 24, or 32 for float. A FLAC has one of the first two.
     pub bits: u32,
@@ -104,6 +117,10 @@ pub struct Choice {
     /// `None` is the project's own.
     pub rate: Option<u32>,
     pub loud: Loud,
+    /// Each of several files is that loud by itself.
+    pub loud_each: bool,
+    /// Both sides in one channel.
+    pub mono: bool,
     pub ring_out: bool,
     /// Who the songs are by and the record they are on, which are seldom another the next
     /// time.
@@ -121,11 +138,14 @@ impl Default for Choice {
         Self {
             each_track: false,
             each_section: false,
+            each_sound: false,
             kind: Kind::Wav,
             bits: 24,
             kbps: 160,
             rate: None,
             loud: Loud::AsItIs,
+            loud_each: false,
+            mono: false,
             ring_out: true,
             artist: String::new(),
             album: String::new(),
@@ -186,6 +206,7 @@ pub struct Live<'a> {
     /// Where the last thing in the song ends.
     pub end: MusicalTime,
     pub selected: Option<(MusicalTime, MusicalTime)>,
+    pub clips: &'a IdSet<ClipId>,
     /// The rate of the project's sound.
     pub rate: u32,
     pub progress: Option<Progress>,
@@ -233,6 +254,15 @@ impl Window {
         };
     }
 
+    /// Open it to make a file of each sound the selected clips are in, or of every one where
+    /// none is selected.
+    pub fn open_for_sounds(&mut self, choice: &mut Choice, clips: bool) {
+        self.open = true;
+        self.came = None;
+        (choice.each_track, choice.each_sound) = (false, true);
+        self.part = if clips { Part::Clips } else { Part::Song };
+    }
+
     pub fn show(&mut self, ui: &Ui, live: &Live<'_>, choice: &mut Choice) -> Asked {
         if self.titled != live.project {
             (self.titled, self.title) = (live.project.into(), None);
@@ -268,6 +298,7 @@ impl Window {
             Part::Song => Some((MusicalTime::ZERO, live.end)),
             Part::Loop => live.doc.loop_region,
             Part::Selected => live.selected,
+            Part::Clips => applause_edit::ops::apart::extent(live.doc, live.clips),
         }
         .filter(|(from, until)| until > from)
     }
@@ -285,6 +316,13 @@ impl Window {
             None => ("Beginning".into(), s.start.max(from)),
         });
         named.collect()
+    }
+
+    /// The sounds there are in the part of it that is chosen.
+    fn sounds(&self, live: &Live<'_>) -> Vec<OneSound> {
+        let only = (self.part == Part::Clips).then_some(live.clips);
+        let stretch = self.stretch(live, self.part);
+        stretch.map_or_else(Vec::new, |s| applause_edit::ops::apart::sounds(live.doc, s, only))
     }
 
     /// The sections as chapters, in seconds from where the file begins, if they are to be.
@@ -313,34 +351,49 @@ impl Window {
 
         row(ui, "What", |ui| {
             let some = self.sections(live).len() > 1;
-            // Which of them: tracks, sections.
-            let was = (choice.each_track, choice.each_section && !choice.each_track && some);
+            let sounds = self.sounds(live).len();
+            // Which of them: tracks, sections, sounds.
+            let was = match choice {
+                _ if choice.each_track => TRACKS,
+                _ if choice.each_sound && sounds > 0 => SOUNDS,
+                _ if choice.each_section && some => SECTIONS,
+                _ => MIX,
+            };
             let mut now = was;
             pick(
                 ui,
                 &mut now,
-                (false, false),
+                MIX,
                 "The mix",
                 "One file, as you hear it",
             );
             pick(
                 ui,
                 &mut now,
-                (true, false),
+                TRACKS,
                 "A file from each track",
                 "Every track and bus by itself, after its fader and effects and without the \
                  master's. Together they are the mix, for going on with in another program",
             );
             ui.add_enabled_ui(some, |ui| {
-                ui.selectable_value(&mut now, (false, true), "A file from each section")
+                ui.selectable_value(&mut now, SECTIONS, "A file from each section")
                     .on_hover_text(
                         "The mix, cut where the sections of the song begin: the songs of a \
                          record, say. Played in a row they have no gap between them",
                     )
                     .on_disabled_hover_text("There is only one section there: each begins at a marker");
             });
+            ui.add_enabled_ui(sounds > 0, |ui| {
+                ui.selectable_value(&mut now, SOUNDS, "A file from each sound")
+                    .on_hover_text(
+                        "Every clip that stands by itself, with the clip's name and as the mix has \
+                         it: short sounds for a game or a film, say. Clips that overlap, on any \
+                         track, are one sound. Of several with one name each has a number",
+                    )
+                    .on_disabled_hover_text("There are no clips there");
+            });
             if now != was {
-                (choice.each_track, choice.each_section) = now;
+                (choice.each_track, choice.each_section, choice.each_sound) = now;
             }
         });
         row(ui, "Part", |ui| {
@@ -356,6 +409,7 @@ impl Window {
                     "The selected time",
                     "Nothing is selected: drag over an empty stretch of the timeline",
                 ),
+                (Part::Clips, "The selected clips", "No clip is selected"),
             ] {
                 let there = self.stretch(live, part);
                 let said = match there {
@@ -452,6 +506,19 @@ impl Window {
                 }
             }),
         }
+        let sounds = match choice.each_sound && !choice.each_track {
+            true => self.sounds(live),
+            false => Vec::new(),
+        };
+        let mut cuts = match choice.each_section && !choice.each_track && sounds.is_empty() {
+            true => self.sections(live),
+            false => Vec::new(),
+        };
+        if cuts.len() == 1 {
+            cuts.clear();
+        }
+        let apart = !sounds.is_empty();
+        let several = apart || !cuts.is_empty();
         // What only the mix can be given.
         ui.add_enabled_ui(!choice.each_track, |ui| {
             row(ui, "Rate", |ui| match choice.kind_now() {
@@ -484,6 +551,23 @@ impl Window {
                     }
                 }
             });
+            row(ui, "Channels", |ui| {
+                let some = choice.kind_now() != Kind::Mp3;
+                let was = choice.mono && some;
+                let mut now = was;
+                pick(ui, &mut now, false, "Stereo", "");
+                ui.add_enabled_ui(some, |ui| {
+                    ui.selectable_value(&mut now, true, "Mono")
+                        .on_hover_text(
+                            "Both sides in one channel, in half the room: for sounds that a game \
+                             puts somewhere itself, and for speech",
+                        )
+                        .on_disabled_hover_text("An MP3 from here is always stereo");
+                });
+                if now != was {
+                    choice.mono = now;
+                }
+            });
             row(ui, "Loudness", |ui| {
                 let (_, now, tip) = Loud::ALL[Loud::ALL
                     .iter()
@@ -511,24 +595,31 @@ impl Window {
             });
             row(ui, "", |ui| {
                 ui.add_enabled(
-                    self.part == Part::Song,
+                    self.part == Part::Song || apart,
                     egui::Checkbox::new(&mut choice.ring_out, "Let the end ring out"),
                 )
-                .on_hover_text("Go on after the last note until echoes and reverb have died away")
+                .on_hover_text(match apart {
+                    false => "Go on after the last note until echoes and reverb have died away",
+                    true => {
+                        "Each file is as long as its sound is heard: on after its clips until \
+                         echoes and reverb have died away or the next sound begins, and no longer \
+                         where a clip ends in silence"
+                    }
+                })
                 .on_disabled_hover_text(
                     "Only at the end of the song: after a part of it, more comes",
                 );
+                let some = several && choice.loud != Loud::AsItIs;
+                ui.add_enabled(some, egui::Checkbox::new(&mut choice.loud_each, "Each file that loud by itself"))
+                    .on_hover_text(
+                        "Every file is turned up or down by as much as it needs. Otherwise all are by \
+                         the same, and one that is quieter than the others stays so",
+                    )
+                    .on_disabled_hover_text("For several files of the mix, and a loudness they are to have");
             });
         });
         ui.separator();
-        let mut cuts = match choice.each_section && !choice.each_track {
-            true => self.sections(live),
-            false => Vec::new(),
-        };
-        if cuts.len() == 1 {
-            cuts.clear();
-        }
-        let several = choice.each_track || !cuts.is_empty();
+        let several = choice.each_track || several;
         ui.add_enabled_ui(!several, |ui| match several {
             false => {
                 let mut title = self.title.clone().unwrap_or_else(|| live.name.into());
@@ -537,7 +628,11 @@ impl Window {
                 }
             }
             true => {
-                let of = if choice.each_track { "track" } else { "section" };
+                let of = match choice.each_track {
+                    true => "track",
+                    false if apart => "sound",
+                    false => "section",
+                };
                 say(ui, "Title", &mut format!("the name of each {of}"));
             }
         });
@@ -581,7 +676,10 @@ impl Window {
         } else if let Some((from, until)) = stretch {
             let tempo = &live.doc.tempo;
             let at = |t| tempo.ticks_to_samples(t, live.rate) as f64 / f64::from(live.rate);
-            let seconds = at(until) - at(from);
+            let seconds = match apart {
+                true => sounds.iter().map(|s| at(s.until) - at(s.from)).sum(),
+                false => at(until) - at(from),
+            };
             let rate = choice
                 .rate
                 .filter(|_| !choice.each_track)
@@ -589,8 +687,14 @@ impl Window {
             let rate = choice.format().rate(rate);
             let tracks = if choice.each_track { live.doc.tracks.len() } else { 1 };
             let bytes = seconds * choice.format().bits_a_second(rate) / 8.0 * tracks as f64;
+            // What is packed for listening is as large in one channel.
+            let halved = choice.mono && !choice.each_track && matches!(choice.kind_now(), Kind::Wav | Kind::Flac);
+            let bytes = if halved { bytes / 2.0 } else { bytes };
             let many = match several {
-                true => format!("{} files, ", tracks.max(cuts.len())),
+                true => match tracks.max(cuts.len()).max(sounds.len()) {
+                    1 => "1 file, ".into(),
+                    n => format!("{n} files, "),
+                },
                 false => String::new(),
             };
             let said = format!("{} long, {many}about {}", clock(seconds), size(bytes));
@@ -616,20 +720,26 @@ impl Window {
                     .transpose();
                 if let Err(why) = &cover {
                     self.came = Some(Err(why.clone()));
-                } else if let Some((from, until)) = stretch {
+                } else if let Some(stretch) = stretch {
+                    // No more than there are sounds in is rendered.
+                    let of = |s: &[OneSound]| Some((s.first()?.from, s.iter().map(|s| s.until).max()?));
+                    let (from, until) = of(&sounds).unwrap_or(stretch);
                     asked = Asked::Export(Export {
                         from,
                         until,
                         to: Default::default(),
                         each_track: choice.each_track,
                         sections: cuts.clone(),
+                        sounds: sounds.clone(),
                         format: choice.format(),
                         rate: choice.rate.filter(|_| !choice.each_track),
                         level: match choice.each_track {
                             true => HowLoud::AsItIs,
                             false => choice.loud.how(),
                         },
-                        ring_out: choice.ring_out && self.part == Part::Song,
+                        level_each: choice.loud_each,
+                        mono: choice.mono && !choice.each_track,
+                        ring_out: choice.ring_out && (self.part == Part::Song || apart),
                         about: About {
                             title: self.title.clone().unwrap_or_else(|| live.name.into()),
                             artist: choice.artist.clone(),
@@ -715,7 +825,11 @@ fn report(ui: &mut Ui, came: &Result<Exported, String>, choice: &Choice) {
         ui.add(egui::Label::new(RichText::new(text).color(colour)).wrap());
     };
     if made.held_back {
-        warn(ui, "Its peaks kept it from getting as loud as you asked. A limiter on the master makes room.");
+        let whose = match made.each.iter().filter(|m| m.held_back).count() {
+            n if choice.loud_each && n > 0 => format!("The peaks of {n} of them kept those from getting"),
+            _ => "Its peaks kept it from getting".into(),
+        };
+        warn(ui, &format!("{whose} as loud as you asked. A limiter on the master makes room."));
     } else if peak > 0.0 && choice.format() != SoundFormat::WavFloat {
         warn(ui, "It went over full scale and is cut off there. Turn the master down, or choose a loudness.");
     }
@@ -735,7 +849,8 @@ fn each(ui: &mut Ui, all: &[Measured]) {
                     ui.set_min_width(size.x);
                     ui.add(egui::Label::new(format!("{n}  {}", m.name)).truncate());
                 });
-                ui.label(clock(m.seconds));
+                // A door or a footstep is not told in whole seconds.
+                ui.label(if m.seconds < 10.0 { format!("{:.2} s", m.seconds) } else { clock(m.seconds) });
                 ui.label(if m.loud > -69.0 { tenth(m.loud) } else { "–".into() });
                 ui.label(tenth(m.peak));
                 ui.end_row();

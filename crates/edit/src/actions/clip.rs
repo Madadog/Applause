@@ -98,6 +98,31 @@ pub fn install(r: &mut Registry) {
         })
         .when(|c| room_after(c, &clips(c)) > MusicalTime::ZERO)
         .or_say(|_| Some("The song goes no further than the selected clips, or another clip follows")),
+        Action::new("clip.vary", "Make Variations…", k, |c| {
+            let Some(many) = c.number() else {
+                return Outcome::refused("no number given");
+            };
+            let many = many.round().clamp(1.0, 100.0) as usize;
+            let sel = clips(c);
+            let all = crate::ops::vary::varied(c.doc, &sel, many, c.rand());
+            // What there was is held with them: together they are what goes out as files.
+            let mut made: Vec<_> = sel.iter().map(|r| (r.track, r.id)).collect();
+            let mut cmds = Vec::new();
+            for (at, copies) in all {
+                let (more, ids) = clips::paste(c.doc, &copies, at, c.ids);
+                cmds.extend(more);
+                made.extend(copies.iter().map(|c| c.track).zip(ids));
+            }
+            holding(cmds, made).saying(format!(
+                "{} more, each a little different. Export Each Sound as a File has one from each",
+                many
+            ))
+        })
+        .needs(|c| !clips(c).is_empty(), "Select the clips of one sound first")
+        .asking(ActionParam::Number {
+            prompt: "How many more of this sound, each a little different",
+            default: Some(|_| 4.0),
+        }),
         Action::new("clip.duplicate-linked", "Duplicate as Linked Clips", k, |c| {
             let sel = clips(c);
             let (cmds, created) = links::duplicate(c.doc, &sel, (clips::span(&sel), 0), c.ids);

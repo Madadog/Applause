@@ -2912,6 +2912,7 @@ impl App {
             doc: self.session.document(),
             end: self.session.end(),
             selected: self.driver.edit.selection.span(),
+            clips: self.driver.edit.selection.clips(),
             rate: self.session.config().sample_rate as u32,
             progress: self.session.exporting(),
             name,
@@ -2948,7 +2949,7 @@ impl App {
             "mp3" => &["mp3"],
             _ => &["wav"],
         };
-        let picking = match export.each_track || !export.sections.is_empty() {
+        let picking = match export.each_track || !export.sections.is_empty() || !export.sounds.is_empty() {
             true => Picking::directory("Export Here"),
             false => Picking::save("Export", extensions),
         };
@@ -4876,6 +4877,10 @@ impl App {
             "project.export-audio" => {
                 let selected = self.driver.edit.selection.span().is_some();
                 self.export.toggle(self.session.document(), selected);
+            }
+            "project.export-sounds" => {
+                let clips = !self.driver.edit.selection.clips().is_empty();
+                self.export.open_for_sounds(&mut self.settings.export, clips);
             }
             "project.new-tab" => {
                 self.new_tab();

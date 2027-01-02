@@ -26,6 +26,7 @@ use applause_time::MusicalTime;
 
 use crate::audio::EngineCell;
 
+use super::daw_project::plain_name;
 use super::{back_to_live, ready, settle_for_offline, stem_name, Session};
 
 /// How loud a file is to be.
@@ -61,15 +62,34 @@ pub struct Export {
     /// goes on until the next, so that, played in a row, they are the mix without a gap. None
     /// is one file.
     pub sections: Vec<(String, MusicalTime)>,
+    /// Or a file from each of these, wherever they are.
+    pub sounds: Vec<OneSound>,
     pub format: Format,
     /// The project's, if it is not said. Of the mix only, as are the next two.
     pub rate: Option<u32>,
     pub level: HowLoud,
+    /// Where there are several files, each is turned up by itself. Otherwise all by the same.
+    pub level_each: bool,
+    /// One channel, both sides together. Not for an MP3, which has two here.
+    pub mono: bool,
     /// Go on after the end until it has died away.
     pub ring_out: bool,
     /// What the file says it is. Of several, the title is the track's or the section's name,
     /// and a section has its number.
     pub about: About,
+}
+
+/// One of several sounds that lie in a project, each to be a file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OneSound {
+    /// What the file is called. Those of one name get a number each.
+    pub name: String,
+    pub from: MusicalTime,
+    /// Where the last of its clips ends. With [`Export::ring_out`] the file is as long as it
+    /// is heard instead: less where that ends in silence, and more where it rings on.
+    pub until: MusicalTime,
+    /// Where the next begins, which it never goes into.
+    pub next: Option<MusicalTime>,
 }
 
 /// What came of one.
@@ -98,6 +118,9 @@ pub struct Measured {
     pub loud: f32,
     /// In dB.
     pub peak: f32,
+    /// How many dB it was turned up by, and whether its peaks kept it from more.
+    pub gain: f32,
+    pub held_back: bool,
 }
 
 /// How far an export is.
@@ -183,12 +206,26 @@ impl Session {
             late: self.arrival.into(),
             stop: Arc::new(AtomicBool::new(false)),
             done: Arc::new(AtomicU64::new(0)),
-            cuts: (export.sections.iter().enumerate())
-                .map(|(i, (name, at))| {
-                    let to = export.to.join(stem_name(i, name)).with_extension(export.format.ending());
-                    (to, name.clone(), self.samples(*at).clamp(from, until) - from)
-                })
-                .collect(),
+            cuts: match export.sounds.is_empty() {
+                true => (export.sections.iter().enumerate())
+                    .map(|(i, (name, at))| Cut {
+                        path: in_folder(&export, &stem_name(i, name).trim_end_matches(".wav")),
+                        title: name.clone(),
+                        from: self.samples(*at).clamp(from, until) - from,
+                        to: None,
+                        next: None,
+                    })
+                    .collect(),
+                false => (export.sounds.iter().zip(told_apart(export.sounds.iter().map(|s| &*s.name))))
+                    .map(|(s, name)| Cut {
+                        path: in_folder(&export, &name),
+                        title: name,
+                        from: self.samples(s.from).clamp(from, until) - from,
+                        to: Some(self.samples(s.until).clamp(from, until) - from),
+                        next: s.next.map(|at| self.samples(at).max(from) - from),
+                    })
+                    .collect(),
+            },
             from,
             len: until - from,
             rate,
@@ -267,6 +304,40 @@ impl Session {
     }
 }
 
+/// A part of the mix that is a file.
+struct Cut {
+    path: PathBuf,
+    title: String,
+    /// In frames from where the mix begins. Without an end it goes on until the next.
+    from: u64,
+    to: Option<u64>,
+    next: Option<u64>,
+}
+
+fn in_folder(export: &Export, name: &str) -> PathBuf {
+    // Not `with_extension`, which takes what is after a full stop in the name away.
+    export.to.join(format!("{name}.{}", export.format.ending()))
+}
+
+/// These names as files can have them, and those that there are more of with a number each, in
+/// the order they come.
+fn told_apart<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let plain: Vec<String> = names.map(plain_name).collect();
+    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    for (i, name) in plain.iter().enumerate() {
+        let of = plain.iter().filter(|n| same(n, name)).count();
+        let nth = plain[..i].iter().filter(|n| same(n, name)).count() + 1;
+        let mut said = if of > 1 { format!("{name}_{nth:02}") } else { name.clone() };
+        // Somebody may have called one that already.
+        while out.iter().any(|o| same(o, &said)) {
+            said.push('_');
+        }
+        out.push(said);
+    }
+    out
+}
+
 /// What the thread has with it.
 struct Work {
     cell: Arc<EngineCell>,
@@ -279,8 +350,8 @@ struct Work {
     len: u64,
     rate: u32,
     stems: Vec<(NodeId, PathBuf, String)>,
-    /// A file from each section, its title, and how far in it begins.
-    cuts: Vec<(PathBuf, String, u64)>,
+    /// A file from each section or each sound.
+    cuts: Vec<Cut>,
     export: Export,
 }
 
@@ -347,7 +418,7 @@ impl Work {
         let to = &self.export;
         let rate = to.format.rate(to.rate.unwrap_or(self.rate));
         let whole = self.cuts.is_empty();
-        let straight = whole && to.level == HowLoud::AsItIs && rate == self.rate;
+        let straight = whole && !self.mono() && to.level == HowLoud::AsItIs && rate == self.rate;
         let mut file = match straight {
             true => Some(self.create(&to.to, rate, &to.about.title, None)?),
             false => None,
@@ -449,17 +520,38 @@ impl Work {
         })
     }
 
-    /// The files the mix goes into, and the part of its `len` frames at `rate` that is in each.
+    /// The files the mix goes into, and the part of these frames at `rate` that is in each.
     /// One with nothing in it is left out.
-    fn pieces(&self, rate: u32, len: usize) -> Vec<(&PathBuf, &str, std::ops::Range<usize>)> {
+    fn pieces(&self, rate: u32, l: &[f32], r: &[f32]) -> Vec<(&PathBuf, &str, std::ops::Range<usize>)> {
+        let len = l.len();
         if self.cuts.is_empty() {
             return vec![(&self.export.to, self.export.about.title.as_str(), 0..len)];
         }
         let at = |t: u64| ((t as f64 * f64::from(rate) / f64::from(self.rate)).round() as usize).min(len);
-        let ends = self.cuts.iter().skip(1).map(|c| at(c.2)).chain([len]);
-        let pieces = self.cuts.iter().zip(ends);
-        let pieces = pieces.map(|((path, title, from), end)| (path, title.as_str(), at(*from)..end));
+        let pieces = self.cuts.iter().enumerate().map(|(i, cut)| {
+            let end = match cut.to {
+                None => self.cuts.get(i + 1).map_or(len, |next| at(next.from)),
+                Some(to) if !self.export.ring_out => at(to),
+                Some(to) => {
+                    let (from, to) = (at(cut.from), at(to));
+                    let free = cut.next.map_or(len, at).max(to);
+                    match rings_for(&l[to..free], &r[to..free], rate) {
+                        // It was over before its clips were.
+                        0 => {
+                            let heard = |i: &usize| l[*i].abs().max(r[*i].abs()) > GONE;
+                            (from..to).rev().find(heard).map_or(to, |i| i + 1)
+                        }
+                        more => to + more,
+                    }
+                }
+            };
+            (&cut.path, cut.title.as_str(), at(cut.from)..end)
+        });
         pieces.filter(|(.., piece)| !piece.is_empty()).collect()
+    }
+
+    fn mono(&self) -> bool {
+        self.export.mono && !matches!(self.export.format, Format::Mp3(_))
     }
 
     fn create(&self, path: &Path, rate: u32, title: &str, number: Option<(u32, u32)>) -> Result<SoundWriter> {
@@ -468,7 +560,8 @@ impl Work {
             number,
             ..self.export.about.clone()
         };
-        SoundWriter::create_about(path, 2, rate, self.export.format, about)
+        let channels = if self.mono() { 1 } else { 2 };
+        SoundWriter::create_about(path, channels, rate, self.export.format, about)
             .map_err(|e| self.unwritten(e))
     }
 
@@ -513,38 +606,94 @@ impl Made {
                     r = resample(&r, work.rate, rate);
                 }
                 work.going()?;
-                let (loud, _) = heard.said();
+                let mono = work.mono();
+                if mono {
+                    for (l, r) in l.iter_mut().zip(&mut r) {
+                        *l = (*l + *r) * 0.5;
+                        *r = *l;
+                    }
+                }
+                let to = &work.export;
+                let several = !work.cuts.is_empty();
+                let apart = several && to.level_each;
+                let (loud, _) = match mono || !to.sounds.is_empty() {
+                    // Not what went by: another sum, or not all that is between them.
+                    true => {
+                        let mut heard = Heard::new(rate);
+                        work.pieces(rate, &l, &r).into_iter().for_each(|(.., p)| heard.push(&l[p.clone()], &r[p]));
+                        heard.said()
+                    }
+                    false => heard.said(),
+                };
                 let peak = decibels(between(&l).max(between(&r)));
-                let (gain, held_back) = turned_up(work.export.level, loud, peak);
+                let (gain, held_back) = match apart {
+                    true => (0.0, false),
+                    false => turned_up(to.level, loud, peak),
+                };
                 let by = 10f32.powf(gain / 20.0);
                 l.iter_mut().chain(&mut r).for_each(|s| *s *= by);
                 let mut files = Vec::new();
-                let pieces = work.pieces(rate, l.len());
+                let pieces: Vec<_> = work.pieces(rate, &l, &r);
                 let of = pieces.len() as u32;
                 for (n, (path, title, piece)) in (1..).zip(pieces) {
-                    let several = !work.cuts.is_empty();
-                    let mut file = work.create(path, rate, title, several.then_some((n, of)))?;
-                    // A second at a time, as packing it takes longer than rendering it may have.
-                    let second = rate as usize;
-                    let (l, r) = (&l[piece.clone()], &r[piece]);
+                    // Sounds are no songs of a record.
+                    let number = (several && to.sounds.is_empty()).then_some((n, of));
+                    let mut file = work.create(path, rate, title, number)?;
+                    let (mut l, mut r) = (l[piece.clone()].to_vec(), r[piece.clone()].to_vec());
+                    if !to.sounds.is_empty() {
+                        soften(&mut l, rate);
+                        soften(&mut r, rate);
+                    }
                     if several {
                         let mut heard = Heard::new(rate);
-                        heard.push(l, r);
+                        // Loudness is measured over stretches longer than most sounds: such a
+                        // one is heard several times.
+                        for _ in 0..(rate as usize * 2 / l.len().max(1)).clamp(1, 100) {
+                            heard.push(&l, &r);
+                        }
+                        let (loud, peak) = (heard.said().0, decibels(between(&l).max(between(&r))));
+                        let (own, held_back) = match apart {
+                            true => turned_up(to.level, loud, peak),
+                            false => (gain, held_back),
+                        };
+                        if apart {
+                            let by = 10f32.powf(own / 20.0);
+                            l.iter_mut().chain(&mut r).for_each(|s| *s *= by);
+                        }
+                        let on = if apart { own } else { 0.0 };
                         each.push(Measured {
                             name: title.into(),
                             seconds: l.len() as f64 / f64::from(rate),
-                            loud: heard.said().0,
-                            peak: decibels(between(l).max(between(r))),
+                            loud: loud + on,
+                            peak: peak + on,
+                            gain: own,
+                            held_back,
                         });
                     }
+                    // A second at a time, as packing it takes longer than rendering it may have.
+                    let second = rate as usize;
                     for (l, r) in l.chunks(second).zip(r.chunks(second)) {
                         work.going()?;
-                        file.write(&[l, r]).map_err(|e| work.unwritten(e))?;
+                        let sides: &[&[f32]] = if mono { &[l] } else { &[l, r] };
+                        file.write(sides).map_err(|e| work.unwritten(e))?;
                     }
                     files.push((file, path.clone()));
                 }
+                let (loud, peak, held_back) = match apart {
+                    false => (loud, peak, held_back),
+                    // Of all of them the loudest, and the highest.
+                    true => (
+                        each.iter().map(|m| m.loud).fold(-70.0, f32::max),
+                        each.iter().map(|m| m.peak).fold(-200.0, f32::max),
+                        each.iter().any(|m| m.held_back),
+                    ),
+                };
                 let said = Some((loud + gain, peak + gain));
-                (files, l.len() as u64, rate, said, gain, held_back)
+                let frames = match to.sounds.is_empty() {
+                    true => l.len() as u64,
+                    false => (each.iter().map(|m| m.seconds).sum::<f64>() * f64::from(rate)).round() as u64,
+                };
+                (files, frames, rate, said, gain, held_back)
             }
         };
         let mut paths = Vec::new();
@@ -587,6 +736,29 @@ fn turned_up(level: HowLoud, loud: f32, peak: f32) -> (f32, bool) {
 
 fn decibels(x: f32) -> f32 {
     20.0 * x.max(1e-10).log10()
+}
+
+/// For how many frames something goes on until it has died away. `l` and `r` begin where it
+/// should be over.
+fn rings_for(l: &[f32], r: &[f32], rate: u32) -> usize {
+    let (mut last, quiet) = (0, rate as usize / 2);
+    for (i, (l, r)) in l.iter().zip(r).enumerate() {
+        if l.abs().max(r.abs()) > GONE {
+            last = i + 1;
+        } else if i - last > quiet {
+            break;
+        }
+    }
+    last
+}
+
+/// A sound that ends in the middle of something does so over three milliseconds.
+fn soften(s: &mut [f32], rate: u32) {
+    let over = (rate as usize * 3 / 1000).min(s.len() / 2);
+    let from = s.len() - over;
+    for (i, s) in s[from..].iter_mut().enumerate() {
+        *s *= 1.0 - (i + 1) as f32 / over as f32;
+    }
 }
 
 /// What is measured of a mix as it goes by.

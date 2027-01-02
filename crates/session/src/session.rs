@@ -70,7 +70,7 @@ mod sampling;
 mod song_preview;
 mod writing;
 
-pub use exporting::{Export, Exported, HowLoud, Measured, Progress, CEILING};
+pub use exporting::{Export, Exported, HowLoud, Measured, OneSound, Progress, CEILING};
 pub use growing::{Growing, Part};
 pub use hearing::{Listen, Overheard};
 pub use applause_dsp::beat::Beat;

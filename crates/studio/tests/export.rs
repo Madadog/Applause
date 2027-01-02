@@ -166,3 +166,35 @@ fn an_mp3_says_what_it_is() {
     assert!(bytes[..600].windows(13).any(|w| w == b"\xff\xd8\xff and so on"));
     assert!(has("Blue Hour") && has("The Applause") && has("First"));
 }
+
+/// Clips that overlap are one file, those of one name are told apart, and one is asked for by
+/// selecting its clip.
+#[test]
+fn each_sound_is_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = app(App::demo(Shape::demo()));
+    press(&mut h, "The whole song");
+    press(&mut h, "A file from each sound");
+    press(&mut h, "Mono");
+    h.state_mut().status.clear();
+    h.run();
+    h.snapshot("export-sounds");
+    press(&mut h, "Close");
+    h.state_mut().dispatch(vec![Intent::act("edit.select-none"), Intent::act("project.export-sounds")]);
+    h.run();
+    assert!(h.state().export.part == applause_studio::export::Part::Song);
+    h.state_mut().settings.folders.exports = Some(dir.path().to_path_buf());
+    press(&mut h, "Export…");
+    h.get_by_label("Export Here").click();
+    h.step();
+    h.step();
+    let made = h.state_mut().session.finish_export().unwrap().unwrap();
+    let doc = h.state().session.document().clone();
+    let all = applause_edit::ops::apart::sounds(&doc, (MusicalTime::ZERO, MusicalTime::BEAT * 1000), None);
+    assert_eq!(made.paths.len(), all.len());
+    assert_eq!(made.paths[0].parent().unwrap(), dir.path());
+    // One channel, which a WAV says there.
+    let bytes = std::fs::read(&made.paths[0]).unwrap();
+    let fmt = bytes.windows(4).position(|w| w == b"fmt ").unwrap();
+    assert_eq!(bytes[fmt + 10], 1);
+}

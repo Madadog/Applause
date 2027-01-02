@@ -69,7 +69,7 @@ enum Kept {
 }
 
 /// Something a file can be called, out of a name.
-fn plain_name(name: &str) -> String {
+pub(super) fn plain_name(name: &str) -> String {
     let fine = |c: char| c.is_alphanumeric() || " -_".contains(c);
     let name: String = name.chars().map(|c| if fine(c) { c } else { '_' }).take(60).collect();
     match name.trim() {
