@@ -576,7 +576,11 @@ pub fn strip(desk: &mut Desk<'_, '_>, ui: &mut Ui, wide: f32, cords: &Cords) -> 
         let text = format!("{} → {to}", short(c.from));
         let text = lay(ui, text, theme::text());
         // Room for the longest there is, so that nothing moves as it is turned.
-        let size = 12.0 + text.size().x + 8.0 + 46.0 + 16.0;
+        let amount = match c.to {
+            Dest::Phase | Dest::Phase2 => 58.0,
+            _ => 46.0,
+        };
+        let size = 12.0 + text.size().x + 8.0 + amount + 16.0;
         if x + size > wide {
             (x, row) = (0.0, row + 1);
         }

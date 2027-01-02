@@ -225,8 +225,10 @@ fn voice(b: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State) {
         state.sound = SOUNDS.iter().find(|s| is(s)).map(|s| s.name);
     }
     let at = SOUNDS.iter().position(|s| Some(s.name) == state.sound);
+    let own = super::presets::saved(b.ins.trim.presets, b.instance);
     let text = match at {
         Some(at) if is(&SOUNDS[at]) => SOUNDS[at].name.to_string(),
+        _ if own.is_some() => own.unwrap_or_default(),
         Some(at) => format!("{}, changed", SOUNDS[at].name),
         None => "your own".to_string(),
     };
@@ -242,6 +244,7 @@ fn voice(b: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State) {
         .width(138.0)
         .height(520.0)
         .show_ui(ui, |ui| {
+            super::chooser::yours(b, ui);
             let all: Vec<_> = SOUNDS.iter().map(|s| (s.kind, s.name)).collect();
             let mut kinds: Vec<_> = all.iter().map(|s| s.0).collect();
             kinds.dedup();

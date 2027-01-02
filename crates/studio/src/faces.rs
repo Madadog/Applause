@@ -36,6 +36,7 @@
 //! on this machine ([`Remembered`]).
 
 pub mod borrowed;
+pub mod chooser;
 pub mod chorus;
 pub mod controls;
 pub mod convolution;
@@ -145,6 +146,8 @@ struct Open {
     drawn: bool,
     live: Live,
     state: State,
+    /// The sound that was last put on it by name, changed since or not.
+    was: Option<String>,
 }
 
 /// What a face remembers about itself while the project is open: what is
@@ -208,6 +211,16 @@ impl Faces {
     /// Pick these in the window of this sampler. For a test.
     pub fn pick_in(&mut self, processor: ProcessorId, zones: Vec<u16>) {
         self.open.entry(processor).or_default().state.sampler.picked = zones;
+    }
+
+    /// A sound was put on it, or what it sounds like was given a name.
+    pub fn is_called(&mut self, processor: ProcessorId, name: &str) {
+        self.open.entry(processor).or_default().was = Some(name.to_string());
+    }
+
+    /// The name of the sound that was last put on it, changed since or not.
+    pub fn called(&self, processor: ProcessorId) -> Option<&str> {
+        self.open.get(&processor)?.was.as_deref()
     }
 
     /// Once a frame before anything is drawn: take in what has been said since
@@ -625,6 +638,7 @@ pub(crate) fn show(
     let mut open = ins.given.faces.open.remove(&processor).unwrap_or_default();
     let mut sliders = ins.given.remembered.shows_sliders(id);
     let mut desk = Desk::new(ins, track, slot, instance, accent(id));
+    desk.was = open.was.take();
     let top = ui.next_widget_position();
 
     ui.horizontal(|ui| {
@@ -659,6 +673,7 @@ pub(crate) fn show(
         ui.data_mut(|d| d.insert_temp(place_id(processor), place));
     }
     out.append(&mut desk.out);
+    open.was = desk.was.take();
     ins.given.remembered.show_sliders(id, sliders);
     ins.given.faces.open.insert(processor, open);
     !sliders

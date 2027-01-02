@@ -2651,6 +2651,16 @@ lane with points is in charge for the whole song, not only under its clips.
 - Presets that come with the built-ins — **[GUI]** the first rows of the
   presets button, over the ones saved here; the button is named for the one that
   is on. "Reset Everything" is at its foot: as a new one is.
+- Presets you saved are among the sounds of their plugin — **[GUI]** in the list
+  of sounds at the top of each instrument's window they stand first, under
+  *Yours*, and the arrows beside it go through them as well (in the chip synth and
+  the speech synth they are in the list only). The box says the name of the one
+  that is on, and "…, changed" once something is turned. *Save Preset…* suggests
+  that name again for one of your own, with *Overwrite*, and "… 2" for one that
+  comes with Applause. *Rename* is in the presets menu. Where a plugin is chosen,
+  three letters of a saved preset's name find it, for other makers' plugins too, and
+  put the plugin there with that sound; the plugin's own name lists all you saved
+  for it.
 - What each effect can do beyond what it always could. All of it is off in an
   old project, which renders to the same bits as before, whatever moves in it.
 - On a track that has gone silent an effect does less, not more: what is left of

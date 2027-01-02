@@ -140,10 +140,12 @@ pub enum Layout {
 }
 
 /// What is being named before it is kept.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Naming {
     /// What a plugin sounds like.
     Preset(ProcessorId),
+    /// The saved preset of this name for that plugin, which is to be called something else.
+    Again(ProcessorId, String),
     /// The effects on a track.
     Chain(TrackId),
 }
@@ -1766,7 +1768,7 @@ impl App {
     fn preset(&mut self, preset: crate::intent::Preset) -> Option<Done> {
         use crate::intent::Preset as P;
         let processor = match &preset {
-            P::Load(p, _) | P::Save(p) | P::Delete(p, _) => *p,
+            P::Load(p, _) | P::Save(p) | P::Rename(p, _) | P::Delete(p, _) => *p,
         };
         let plugin = self.session.document().processor(processor)?.plugin.clone();
         if let P::Load(_, name) = &preset {
@@ -1798,8 +1800,25 @@ impl App {
         match preset {
             P::Save(_) => {
                 let names = library.names(&plugin);
-                let free = (1..).map(|n| format!("Preset {n}")).find(|n| !names.contains(n));
-                self.naming_preset = Some((Naming::Preset(processor), free.unwrap_or_default()));
+                // One of the person's own that was changed is most likely to be kept
+                // under its name; of one that came with the plugin they make another.
+                let was = self.faces.called(processor).map(String::from);
+                let name = match was {
+                    Some(name) if names.contains(&name) => name,
+                    was => {
+                        let (stem, from) = match &was {
+                            Some(name) => (name.as_str(), 2),
+                            None => ("Preset", 1),
+                        };
+                        let mut each = (from..).map(|n| format!("{stem} {n}"));
+                        each.find(|n| !names.contains(n)).unwrap_or_default()
+                    }
+                };
+                self.naming_preset = Some((Naming::Preset(processor), name));
+                None
+            }
+            P::Rename(_, name) => {
+                self.naming_preset = Some((Naming::Again(processor, name.clone()), name));
                 None
             }
             P::Delete(_, name) => {
@@ -1823,6 +1842,7 @@ impl App {
         // The live state into the document first, so that undoing the
         // load puts back what was playing — see `Session::load_patch`.
         let (track, slot) = self.session.capture_state(processor)?;
+        self.faces.is_called(processor, name);
         let mut cmds = vec![PluginCommand::SetPatch { track, slot, patch }.into()];
         if slot == PluginSlot::Instrument {
             cmds.extend(crate::naming::after(self.session.document(), track, name));
@@ -1840,8 +1860,8 @@ impl App {
             return;
         };
         let (mut keep, mut forget) = (false, false);
-        let plugin = match of {
-            Naming::Preset(p) => self.session.document().processor(p).map(|p| p.plugin.clone()),
+        let plugin = match &of {
+            Naming::Preset(p) | Naming::Again(p, _) => self.session.document().processor(*p).map(|p| p.plugin.clone()),
             Naming::Chain(_) => None,
         };
         let names = match (&self.presets, &plugin) {
@@ -1849,8 +1869,9 @@ impl App {
             (Some(library), None) => crate::chains::Library::beside(library.root()).names(),
             _ => Vec::new(),
         };
-        let (title, what) = match of {
+        let (title, what) = match &of {
             Naming::Preset(_) => ("Save Preset", "preset"),
+            Naming::Again(..) => ("Rename Preset", "preset"),
             Naming::Chain(_) => ("Keep Chain", "chain"),
         };
         let screen = ui.ctx().viewport_rect();
@@ -1880,7 +1901,8 @@ impl App {
                     )
                 });
                 // Writing over one takes the button that says so.
-                let there = names.iter().any(|n| n == name.trim());
+                let itself = matches!(&of, Naming::Again(_, old) if old == name.trim());
+                let there = !itself && names.iter().any(|n| n == name.trim());
                 if there {
                     ui.label(format!("There is a {what} called {} already", name.trim()));
                 }
@@ -1902,6 +1924,19 @@ impl App {
         };
         let processor = match of {
             Naming::Preset(processor) => processor,
+            Naming::Again(processor, old) => {
+                let Some(plugin) = plugin else { return };
+                self.status = match library.rename(&plugin, &old, &name) {
+                    Ok(stored) => {
+                        if self.faces.called(processor) == Some(&old) {
+                            self.faces.is_called(processor, &stored);
+                        }
+                        format!("The preset {old} is called {stored} now")
+                    }
+                    Err(e) => format!("could not rename the preset {old}: {e}"),
+                };
+                return;
+            }
             Naming::Chain(track) => {
                 let chain = self.chain_of(track);
                 let library = crate::chains::Library::beside(library.root());
@@ -1919,7 +1954,10 @@ impl App {
             return;
         };
         self.status = match library.save(&plugin, &name, &patch) {
-            Ok(stored) => format!("Saved preset {stored}"),
+            Ok(stored) => {
+                self.faces.is_called(processor, &stored);
+                format!("Saved preset {stored}")
+            }
             Err(e) => format!("could not save preset: {e}"),
         };
     }
@@ -6205,6 +6243,9 @@ impl App {
             if browsing.own.is_none() {
                 browsing.own = kept.as_ref().map(|k| k.names());
             }
+            if browsing.saved.is_none() {
+                browsing.saved = self.presets.as_ref().map(|p| p.everything());
+            }
             let on = self.session.document().track(browsing.track);
             let on = on.map_or("the Master".into(), |t| t.name.clone());
             match browser::show(ui, &mut browsing, &on, self.session.catalogue(), &scan) {
@@ -6264,10 +6305,13 @@ impl App {
                     out.push(Intent::act("plugin.load-soundfont"));
                 }
                 browser::Chosen::Insert(plugin, sound) => {
-                    let patch = sound.and_then(|name| crate::faces::presets::patch(&plugin, name));
+                    let saved = |name: &str| self.presets.as_ref()?.load(&plugin, name).ok();
+                    let patch = sound.as_deref().and_then(|name| {
+                        saved(name).or_else(|| crate::faces::presets::patch(&plugin, name))
+                    });
                     let (track, slot) = (browsing.track, browsing.slot);
                     let called = match sound {
-                        Some(name) => name.to_string(),
+                        Some(name) => name,
                         None => crate::rack::plugin_name(&plugin),
                     };
                     let called = crate::naming::after(self.session.document(), track, &called);

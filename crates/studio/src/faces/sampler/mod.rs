@@ -54,13 +54,14 @@ use egui::{
     pos2, vec2, Align, Align2, FontId, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
 };
 
+use super::chooser::Listed;
 use super::controls::{small, NAME};
 use super::desk::Desk;
 use super::places::GAP;
 use super::signal::{Heard, Live};
 use super::wires::{self, Wires};
 use super::{plot, spectra, Head};
-use crate::intent::{Intent, Preset};
+use crate::intent::Intent;
 use crate::sidebar::FileKind;
 use crate::{banks, drops, theme};
 
@@ -278,7 +279,6 @@ fn similar(desk: &mut Desk<'_, '_>, ui: &mut Ui) {
 /// The presets: the one before, the one after, and all of them in a list.
 fn sounds(desk: &mut Desk<'_, '_>, ui: &mut Ui) {
     let all = applause_session::shelf::presets(BuiltinId::Sampler);
-    let count = all.len();
     let mut v = Values::default();
     for info in desk.ins.params {
         v.set(info.id, desk.value(info.id));
@@ -291,30 +291,19 @@ fn sounds(desk: &mut Desk<'_, '_>, ui: &mut Ui) {
         of == v
     };
     let now = all.iter().position(|preset| is(&preset.sets));
-    let mut to = None;
-    let last = desk.id_of("last");
-    if desk.press(ui, last, "<", "Last sound", false).clicked() {
-        to = Some(now.map_or(count - 1, |n| (n + count - 1) % count));
-    }
-    let said = now.map_or("Its own", |n| all[n].name);
-    let list = egui::ComboBox::from_id_salt(desk.id_of("sound"))
-        .selected_text(RichText::new(said).size(NAME + 0.5))
-        .width(180.0)
-        .height(460.0)
-        .show_ui(ui, |ui| {
-            let names: Vec<_> = all.iter().map(|p| (p.family, p.name)).collect();
-            to = super::families::pick(ui, 16, &FAMILIES, &names, now).or(to);
-        });
-    super::retro::named(&list.response, "Which sound", said);
-    let next = desk.id_of("next");
-    if desk.press(ui, next, ">", "Next sound", false).clicked() {
-        to = Some(now.map_or(0, |n| (n + 1) % count));
-    }
-    if let Some(n) = to {
-        let name = all[n].name.into();
-        let load = Preset::Load(desk.instance.id, name);
-        desk.out.push(Intent::Preset(load));
-    }
+    let names: Vec<_> = all.iter().map(|p| (p.family, p.name)).collect();
+    let of = Listed {
+        what: "sound",
+        order: &FAMILIES,
+        all: &names,
+        now,
+        near: None,
+        said: Some("Its own".into()),
+        deep: 16,
+        width: 180.0,
+        height: 460.0,
+    };
+    super::chooser::row(desk, ui, &of);
 }
 
 pub fn show(

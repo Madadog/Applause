@@ -213,6 +213,8 @@ pub struct Desk<'d, 'i> {
     pub twice: bool,
     /// There are dozens of knobs on this face, so each is drawn with less.
     pub many: bool,
+    /// The sound that was last put on it by name, changed since or not.
+    pub was: Option<String>,
     pub out: Vec<Intent>,
 }
 
@@ -233,8 +235,15 @@ impl<'d, 'i> Desk<'d, 'i> {
             dim: false,
             twice: false,
             many: false,
+            was: None,
             out: Vec::new(),
         }
+    }
+
+    /// The sounds of this plugin that were saved on this machine, by name.
+    pub fn yours(&self) -> crate::presets::Kept {
+        let library = self.ins.trim.presets;
+        library.map(|l| l.kept(&self.instance.plugin)).unwrap_or_default()
     }
 
     pub fn doc(&self) -> &'i Document {

@@ -896,6 +896,25 @@ pub fn current(instance: &PluginInstance) -> Option<&'static str> {
     all.find(|(_, sets)| same(sets)).map(|(name, _)| name)
 }
 
+/// Whether `instance` sounds as it did when `patch` was saved.
+pub fn is(instance: &PluginInstance, patch: &Patch) -> bool {
+    let set = |id: u32| patch.params.iter().find(|(i, _)| *i == id).map(|p| p.1);
+    let near = |(id, v): &(u32, f64)| set(*id).is_some_and(|w| (v - w).abs() < 1e-4);
+    instance.params.len() == patch.params.len()
+        && instance.params.iter().all(near)
+        && instance.state == patch.state
+        && instance.sounds == patch.sounds
+}
+
+/// The saved preset a built-in is set to exactly, if it is one. Nobody knows
+/// that of another plugin, which keeps its sound to itself.
+pub fn saved(library: Option<&Library>, instance: &PluginInstance) -> Option<String> {
+    super::builtin(&instance.plugin)?;
+    let kept = library?.kept(&instance.plugin);
+    let mut all = kept.iter().filter(|(_, patch)| is(instance, patch));
+    all.next().map(|(name, _)| name.clone())
+}
+
 /// What a new `plugin` is told as it is put into a project.
 fn fresh(plugin: &PluginRef) -> Vec<(u32, f64)> {
     let told = super::builtin(plugin).map(applause_session::fresh);
@@ -955,7 +974,8 @@ pub(crate) fn button(
     if library.is_none() && factory(&instance.plugin).is_empty() {
         return out;
     }
-    let name = current(instance).unwrap_or("presets");
+    let name = saved(library, instance);
+    let name = name.as_deref().or(current(instance)).unwrap_or("presets");
     ui.menu_button(name, |ui| {
         menu(ui, instance, library, &mut out);
         if super::builtin(&instance.plugin).is_some() && !untouched(instance) {

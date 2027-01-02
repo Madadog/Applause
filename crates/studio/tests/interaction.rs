@@ -8684,6 +8684,99 @@ fn a_preset_is_named_kept_and_put_back_as_one_undo_step() {
 }
 
 #[test]
+fn a_saved_sound_is_among_the_sounds_of_its_synth_and_is_found_by_name() {
+    use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
+    use applause_studio::intent::Preset;
+    use egui_kittest::kittest::NodeT;
+    let dir = scratch("own-sounds");
+    let mut a = App::demo(Shape::demo());
+    a.presets = Some(applause_studio::presets::Library::new(&dir));
+    let mut h = app(a);
+    let track = h.state().session.document().tracks[0].id;
+    let (slot, id) = (PluginSlot::Instrument, h.state_mut().session.ids().processor());
+    let plugin = PluginRef::Builtin(BuiltinId::PolySynth);
+    let insert = PluginCommand::Insert { track, slot, id, plugin };
+    h.state_mut().dispatch(vec![Intent::Command(vec![insert.into()])]);
+    h.state_mut().editors.push(id);
+    h.run();
+    let set = |h: &mut Harness<'static, App>, value: f64| {
+        let set = PluginCommand::SetParam { track, slot, param: 0, value };
+        h.state_mut().dispatch(vec![Intent::Command(vec![set.into()])]);
+        h.run();
+    };
+    let keep = |h: &mut Harness<'static, App>, typed: &str| {
+        h.state_mut().dispatch(vec![Intent::Preset(Preset::Save(id))]);
+        h.run();
+        let suggested = h.state().naming_preset.clone().unwrap().1;
+        if !typed.is_empty() {
+            h.input_mut().events.push(egui::Event::Text(typed.into()));
+        }
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+        suggested
+    };
+    let said = |h: &Harness<'static, App>| {
+        let node = h.get_by_label("Which sound");
+        node.accesskit_node().value().unwrap_or_default()
+    };
+    set(&mut h, 2.0);
+    assert_eq!(said(&h), "your own");
+    assert_eq!(keep(&mut h, "Wobbler"), "Preset 1");
+    assert_eq!(said(&h), "Wobbler");
+    set(&mut h, 1.0);
+    assert_eq!(said(&h), "Wobbler, changed");
+
+    // It stands first in the list, and is one of those the arrows go through.
+    let at = h.get_by_label("Which sound").rect().center();
+    click(&mut h, at);
+    h.run();
+    h.get_by_label("Yours");
+    h.get_by_label("Wobbler").click();
+    h.run();
+    assert_eq!(said(&h), "Wobbler");
+    h.get_by_label("Next sound").click();
+    h.run();
+    let first = applause_session::synth::presets::all()[0].name;
+    assert_eq!(said(&h), first);
+    // Of one that came with it another is made.
+    set(&mut h, 0.0);
+    assert_eq!(keep(&mut h, "Glass"), format!("{first} 2"));
+    h.get_by_label("Next sound").click();
+    h.run();
+    assert_eq!(said(&h), "Wobbler", "in the order of their names");
+
+    // A changed one is kept under its own name, which takes the button.
+    set(&mut h, 1.0);
+    h.state_mut().dispatch(vec![Intent::Preset(Preset::Save(id))]);
+    h.run();
+    assert_eq!(h.state().naming_preset.clone().unwrap().1, "Wobbler");
+    h.key_press(Key::Escape);
+    h.run();
+
+    h.state_mut().dispatch(vec![Intent::Preset(Preset::Rename(id, "Wobbler".into()))]);
+    h.run();
+    h.input_mut().events.push(egui::Event::Text("Growler".into()));
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(said(&h), "Growler, changed", "{}", h.state().status);
+
+    // Where an instrument is chosen it is found by what it is called.
+    let track = h.state().session.document().tracks[1].id;
+    h.state_mut().editors.clear();
+    h.state_mut().browsing = Some(applause_studio::browser::Browsing::new(track, slot));
+    h.run();
+    h.input_mut().events.push(egui::Event::Text("growl".into()));
+    h.run();
+    h.get_by_label("Growler").click();
+    h.run();
+    let plays = h.state().session.document().tracks[1].instrument.clone().unwrap();
+    assert_eq!(plays.plugin, PluginRef::Builtin(BuiltinId::PolySynth));
+    assert!(plays.params.contains(&(0, 2.0)), "{:?}", plays.params);
+}
+
+#[test]
 fn the_processor_box_offers_a_slots_presets() {
     use applause_studio::presets::Library;
     let dir = scratch("rack-presets");

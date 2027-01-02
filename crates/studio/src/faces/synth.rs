@@ -36,12 +36,12 @@ use egui::{
 };
 
 use self::cords::Cords;
+use super::chooser::{self, Listed};
 use super::controls::NAME;
 use super::desk::{Desk, Unit};
 use super::note_graph;
 use super::signal::{Heard, Live};
 use super::spectra;
-use crate::intent::{Intent, Preset};
 use crate::theme;
 
 /// How wide it all is.
@@ -121,8 +121,6 @@ pub struct State {
     pub chosen: u8,
     /// The slot of the cord the pointer is on the tag of.
     lit: Option<u32>,
-    /// The sound it was last set to, changed since or not.
-    sound: Option<&'static str>,
     top: spectra::Top,
     l: Vec<f32>,
     r: Vec<f32>,
@@ -131,8 +129,6 @@ pub struct State {
 /// The row over it all: which sound this is, the one before and the one after.
 pub fn head(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut super::State) {
     let state = &mut state.synth;
-    let on = super::presets::current(desk.instance);
-    state.sound = on.or(state.sound);
     ui.add_space(6.0);
     let id = desk.id_of("graph");
     let page = desk.press(ui, id, "Graph", "Graph page", state.graph);
@@ -145,50 +141,21 @@ pub fn head(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut super::State) {
         ui.add_space(2.0);
         let dim = |text: &str| RichText::new(text).size(NAME).color(theme::text_dim());
         ui.label(dim("Sound"));
+        let now = super::presets::current(desk.instance);
         let all = presets::all();
-        let at = state
-            .sound
-            .and_then(|s| all.iter().position(|p| p.name == s));
-        let mut to = None;
-        let last = desk.id_of("last");
-        if desk.press(ui, last, "<", "Last sound", false).clicked() {
-            to = Some(at.map_or(all.len() - 1, |k| (k + all.len() - 1) % all.len()));
-        }
-        let untouched = super::presets::untouched(desk.instance);
-        let text = match (on, state.sound) {
-            (Some(name), _) => name.to_string(),
-            (None, Some(_) | None) if untouched => "as it starts".into(),
-            (None, Some(name)) => format!("{name}, changed"),
-            (None, None) => "your own".into(),
+        let names: Vec<_> = all.iter().map(|p| (p.family.name(), p.name)).collect();
+        let of = Listed {
+            what: "sound",
+            order: &presets::Family::ALL.map(presets::Family::name),
+            all: &names,
+            now: now.and_then(|n| all.iter().position(|p| p.name == n)),
+            near: None,
+            said: None,
+            deep: 22,
+            width: 180.0,
+            height: 520.0,
         };
-        let list = egui::ComboBox::from_id_salt(desk.id_of("sound"))
-            .selected_text(RichText::new(&text).size(NAME + 0.5))
-            .width(180.0)
-            .height(460.0)
-            .show_ui(ui, |ui| {
-                let mut above = None;
-                for (k, p) in all.iter().enumerate() {
-                    if above != Some(p.family) {
-                        above = Some(p.family);
-                        ui.label(dim(p.family.name()));
-                    }
-                    if ui.selectable_label(at == Some(k), p.name).clicked() {
-                        to = Some(k);
-                    }
-                }
-            });
-        super::retro::named(&list.response, "Which sound", &text);
-        let next = desk.id_of("next");
-        if desk.press(ui, next, ">", "Next sound", false).clicked() {
-            to = Some(at.map_or(0, |k| (k + 1) % all.len()));
-        }
-        if let Some(p) = to.map(|k| &all[k]) {
-            state.sound = Some(p.name);
-            desk.out.push(Intent::Preset(Preset::Load(
-                desk.instance.id,
-                p.name.into(),
-            )));
-        }
+        chooser::row(desk, ui, &of);
     });
 }
 
@@ -607,7 +574,8 @@ fn movers(
         rect.min + vec2(EDGE, 3.0),
         pos2(rect.max.x - EDGE, rect.min.y + TITLE + 1.0),
     );
-    state.tab = cords::tabs(desk, ui, row, 60.0, state.tab.min(4), cords);
+    // As wide as leaves room for how an LFO goes.
+    state.tab = cords::tabs(desk, ui, row, 56.0, state.tab.min(4), cords);
     let at = |k| cell(inner, k);
     let picture = over(inner);
     if let Some(n) = state.tab.checked_sub(ENVS.len()) {

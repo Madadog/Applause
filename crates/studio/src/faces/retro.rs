@@ -302,8 +302,10 @@ fn pick(b: &mut Desk<'_, '_>, ui: &mut Ui, drawing: &Drawing, state: &mut State)
     {
         to = Some(step(SOUNDS.len() - 1));
     }
+    let own = super::presets::saved(b.ins.trim.presets, b.instance);
     let text = match at {
         Some(at) if sound.is_some() => SOUNDS[at].name.to_string(),
+        _ if own.is_some() => own.unwrap_or_default(),
         Some(at) => format!("{}, changed", SOUNDS[at].name),
         None => "pick one".to_string(),
     };
@@ -312,6 +314,7 @@ fn pick(b: &mut Desk<'_, '_>, ui: &mut Ui, drawing: &Drawing, state: &mut State)
         .width(176.0)
         .height(460.0)
         .show_ui(ui, |ui| {
+            super::chooser::yours(b, ui);
             let mut above = "";
             for (k, s) in SOUNDS.iter().enumerate() {
                 if s.chip != above {

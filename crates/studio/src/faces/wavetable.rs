@@ -39,13 +39,14 @@ use applause_session::wavetable::params::{
 use applause_session::wavetable::{board, dest, presets, source, told, vary, warps, FAMILIES};
 use egui::{vec2, Align, Layout, Rect, RichText, Sense, Ui};
 
+use super::chooser::{self, Listed};
 use super::controls::NAME;
 use super::desk::Desk;
 use super::scope::Scope;
 use super::signal::{Heard, Live};
 use super::wires::Wires;
 use super::{note_graph, places, spectra, wires, Head};
-use crate::intent::{Intent, Preset};
+use crate::intent::Intent;
 use crate::theme;
 
 pub const WIDTH: f32 = 900.0;
@@ -108,8 +109,6 @@ pub struct State {
     spectrum: bool,
     /// The knob of the wire the pointer is on the tag of.
     lit: Option<u32>,
-    /// The sound it was last set to, changed since or not.
-    sound: Option<&'static str>,
     /// What the last sound like it was drawn from.
     varied: u32,
     kept: kept::Kept,
@@ -142,43 +141,22 @@ fn head(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut super::State) {
 
 fn sounds(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut State) {
     let now = super::presets::current(desk.instance);
-    state.sound = now.or(state.sound);
     ui.add_space(2.0);
     ui.label(RichText::new("Sound").size(NAME).color(theme::text_dim()));
     let all = presets();
-    let at = state
-        .sound
-        .and_then(|s| all.iter().position(|p| p.name == s));
-    let mut to = None;
-    let last = desk.id_of("last");
-    if desk.press(ui, last, "<", "Last sound", false).clicked() {
-        to = Some(at.map_or(all.len() - 1, |k| (k + all.len() - 1) % all.len()));
-    }
-    let untouched = desk.instance.params.is_empty() && desk.instance.state.is_none();
-    let said = match (now, state.sound) {
-        (Some(name), _) => name.to_string(),
-        (None, _) if untouched => "as it starts".into(),
-        (None, Some(name)) => format!("{name}, changed"),
-        (None, None) => "your own".into(),
+    let names: Vec<_> = all.iter().map(|p| (p.family, p.name)).collect();
+    let of = Listed {
+        what: "sound",
+        order: &FAMILIES,
+        all: &names,
+        now: now.and_then(|n| all.iter().position(|p| p.name == n)),
+        near: None,
+        said: None,
+        deep: 22,
+        width: 190.0,
+        height: 560.0,
     };
-    let list = egui::ComboBox::from_id_salt(desk.id_of("sound"))
-        .selected_text(RichText::new(&said).size(NAME + 0.5))
-        .width(190.0)
-        .height(560.0)
-        .show_ui(ui, |ui| {
-            let names: Vec<_> = all.iter().map(|p| (p.family, p.name)).collect();
-            to = super::families::pick(ui, 22, &FAMILIES, &names, now.and(at)).or(to);
-        });
-    super::retro::named(&list.response, "Which sound", &said);
-    let next = desk.id_of("next");
-    if desk.press(ui, next, ">", "Next sound", false).clicked() {
-        to = Some(at.map_or(0, |k| (k + 1) % all.len()));
-    }
-    if let Some(preset) = to.map(|k| &all[k]) {
-        state.sound = Some(preset.name);
-        let load = Preset::Load(desk.instance.id, preset.name.into());
-        desk.out.push(Intent::Preset(load));
-    }
+    chooser::row(desk, ui, &of);
     another(desk, ui, state);
 }
 

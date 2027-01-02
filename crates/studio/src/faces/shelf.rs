@@ -3,11 +3,10 @@
 //! parameters make, or made before somebody turned something.
 
 use applause_session::ParamInfo;
-use egui::{Align, Layout, RichText, Ui};
+use egui::{Align, Layout, Ui};
 
-use super::controls::NAME;
+use super::chooser::{self, Listed};
 use super::desk::Desk;
-use crate::intent::{Intent, Preset};
 
 /// An instrument by name, and what it sets.
 pub type Set = (&'static str, Vec<(u32, f32)>);
@@ -74,41 +73,19 @@ impl Shelf {
     pub fn row(&self, desk: &mut Desk<'_, '_>, ui: &mut Ui, now: impl Fn(u32) -> f32) {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let (now, changed) = self.nearest(now);
-            let count = self.all.len();
-            let mut to = None;
-            let last = desk.id_of("last");
-            if desk
-                .press(ui, last, "<", "Last instrument", false)
-                .clicked()
-            {
-                to = Some((now + count - 1) % count);
-            }
             let name = self.all[now].1;
-            let said = match changed {
-                true => format!("{name}, changed"),
-                false => name.into(),
+            let of = Listed {
+                what: "instrument",
+                order: self.families,
+                all: &self.all,
+                now: (!changed).then_some(now),
+                near: Some(now),
+                said: Some(format!("{name}, changed")),
+                deep: 25,
+                width: 210.0,
+                height: 520.0,
             };
-            let list = egui::ComboBox::from_id_salt(desk.id_of("instrument"))
-                .selected_text(RichText::new(&said).size(NAME + 0.5))
-                .width(210.0)
-                .height(520.0)
-                .show_ui(ui, |ui| {
-                    let at = (!changed).then_some(now);
-                    to = super::families::pick(ui, 25, self.families, &self.all, at).or(to);
-                });
-            super::retro::named(&list.response, "Which instrument", &said);
-            let next = desk.id_of("next");
-            if desk
-                .press(ui, next, ">", "Next instrument", false)
-                .clicked()
-            {
-                to = Some((now + 1) % count);
-            }
-            if let Some(n) = to {
-                let name = self.all[n].1.into();
-                desk.out
-                    .push(Intent::Preset(Preset::Load(desk.instance.id, name)));
-            }
+            chooser::row(desk, ui, &of);
         });
     }
 }

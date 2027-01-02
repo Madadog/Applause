@@ -28,6 +28,8 @@
 //! what is written on the row is the only ranking that helps. See
 //! `Offer::matches`.
 
+use std::collections::BTreeMap;
+
 use egui::{Align, Key, Layout, RichText, Ui};
 
 use applause_model::ids::TrackId;
@@ -36,7 +38,8 @@ use applause_session::catalogue::{Catalogue, Offer};
 use applause_session::{PluginKind, PluginScan};
 
 use crate::chains::{Made, Pick, MADE};
-use crate::faces::presets::{self, Sound};
+use crate::faces::presets;
+use crate::presets::Library;
 use crate::theme;
 
 /// A picker that is open, and what it is filling.
@@ -58,6 +61,20 @@ pub struct Browsing {
     pub chains: bool,
     /// The person's own chains, by name, once they have been looked for.
     pub own: Option<Vec<String>>,
+    /// The presets the person has saved, by the plugin's [`Library::key`], once they
+    /// have been looked for.
+    pub saved: Option<BTreeMap<String, Vec<String>>>,
+}
+
+/// A sound in the list.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Found {
+    pub plugin: PluginRef,
+    /// What makes it, by name.
+    pub by: String,
+    pub name: String,
+    /// Whether the person saved it.
+    pub yours: bool,
 }
 
 /// Which of the effects for notes there are in the list for an effect.
@@ -84,6 +101,7 @@ impl Browsing {
             notes: Notes::default(),
             chains: false,
             own: None,
+            saved: None,
         }
     }
 
@@ -122,31 +140,44 @@ impl Browsing {
         all
     }
 
-    /// The sounds of the built-ins that are called what is typed, or are under such a
-    /// heading, once that is more than a letter or two: those called so first. None of a
-    /// plugin that is hidden.
-    pub fn sounds(&self, catalogue: &Catalogue) -> Vec<Sound> {
+    /// The sounds that are called what is typed, or are under such a heading, once that
+    /// is more than a letter or two: the saved ones first, and of those that come with
+    /// the built-ins the ones called so. None of a plugin that is hidden.
+    pub fn sounds(&self, catalogue: &Catalogue) -> Vec<Found> {
         let words: Vec<String> = self.filter.split_whitespace().map(str::to_lowercase).collect();
         if self.filter.trim().chars().count() < 3 || self.notes == Notes::Only {
             return Vec::new();
         }
-        let open: Vec<BuiltinId> = (catalogue.matching("", self.wants()).iter())
-            .filter_map(|o| match o.plugin {
-                PluginRef::Builtin(id) if self.notes != Notes::None || !id.shapes_notes() => Some(id),
-                _ => None,
-            })
-            .collect();
+        let mut open = catalogue.matching("", self.wants());
+        open.retain(|o| self.notes != Notes::None || !o.plugin.shapes_notes());
         let has = |text: &str| {
             let text = text.to_lowercase();
             words.iter().all(|w| text.contains(w.as_str()))
         };
         let (mut named, mut under) = (Vec::new(), Vec::new());
-        for s in presets::sounds().iter().filter(|s| open.contains(&s.of)) {
-            match (has(s.name), has(s.family)) {
-                (true, _) => named.push(*s),
-                (false, true) => under.push(*s),
-                _ => {}
+        for o in &open {
+            let all = self.saved.as_ref().and_then(|all| all.get(&Library::key(&o.plugin)));
+            // By the plugin's name too, and then it is all that were saved for it.
+            let names = all.into_iter().flatten().filter(|n| has(&format!("{n} {}", o.name)));
+            named.extend(names.map(|name| Found {
+                plugin: o.plugin.clone(),
+                by: o.name.clone(),
+                name: name.clone(),
+                yours: true,
+            }));
+        }
+        for s in presets::sounds() {
+            let plugin = PluginRef::Builtin(s.of);
+            if !open.iter().any(|o| o.plugin == plugin) {
+                continue;
             }
+            let to = match (has(s.name), has(s.family)) {
+                (true, _) => &mut named,
+                (false, true) => &mut under,
+                _ => continue,
+            };
+            let (by, name) = (s.of.display_name().to_string(), s.name.to_string());
+            to.push(Found { plugin, by, name, yours: false });
         }
         named.extend(under);
         named.truncate(MOST);
@@ -204,7 +235,7 @@ pub enum Chosen {
     Closed,
     /// Put this in the slot the window was opened for, sounding like this one of its own
     /// sounds if one was picked.
-    Insert(PluginRef, Option<&'static str>),
+    Insert(PluginRef, Option<String>),
     /// Ask for a SoundFont file, and play it in the slot the window was
     /// opened for — for a bank that is not in one of the folders the scan
     /// looks in.
@@ -361,7 +392,7 @@ pub fn show(
                 for (i, sound) in sounds.iter().enumerate().map(|(i, s)| (before + i, s)) {
                     let top = ui.cursor().min;
                     if sound_row(ui, sound, i == cursor) {
-                        out = Chosen::Insert(PluginRef::Builtin(sound.of), Some(sound.name));
+                        out = Chosen::Insert(sound.plugin.clone(), Some(sound.name.clone()));
                     }
                     if i == cursor && (up || down) {
                         let end = egui::pos2(ui.max_rect().max.x, ui.cursor().min.y);
@@ -379,7 +410,7 @@ pub fn show(
             } else if let Some((_, chain)) = chains.get(cursor - matches.len()) {
                 out = chain.pick();
             } else if let Some(sound) = sounds.get(cursor - before) {
-                out = Chosen::Insert(PluginRef::Builtin(sound.of), Some(sound.name));
+                out = Chosen::Insert(sound.plugin.clone(), Some(sound.name.clone()));
             }
         }
 
@@ -515,13 +546,17 @@ fn chain_row(ui: &mut Ui, chain: &Row, highlighted: bool) -> Option<Chosen> {
 }
 
 /// One sound: its name, and pushed right what makes it.
-fn sound_row(ui: &mut Ui, sound: &Sound, highlighted: bool) -> bool {
+fn sound_row(ui: &mut Ui, sound: &Found, highlighted: bool) -> bool {
     let mut clicked = false;
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(sound.of.display_name()).small().color(theme::text_dim()));
+            let by = match sound.yours {
+                true => format!("saved for {}", sound.by),
+                false => sound.by.clone(),
+            };
+            ui.label(RichText::new(by).small().color(theme::text_dim()));
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                clicked = ui.selectable_label(highlighted, sound.name).clicked();
+                clicked = ui.selectable_label(highlighted, &sound.name).clicked();
             });
         });
     });
@@ -552,12 +587,12 @@ mod tests {
             assert_eq!(first(typed).0.as_deref(), Some(name), "{typed}");
         }
         let (_, sounds) = first("violin");
-        assert!(sounds.iter().any(|s| s.of == BuiltinId::Strings), "{sounds:?}");
+        assert!(sounds.iter().any(|s| s.plugin == PluginRef::Builtin(BuiltinId::Strings)), "{sounds:?}");
         assert!(first("vi").1.is_empty(), "too little to go by");
         assert!(first("").1.is_empty());
         // And none of an effect's in an instrument's place.
-        let fx = |id: BuiltinId| c.offers().iter().any(|o| o.plugin == PluginRef::Builtin(id) && o.kind == PluginKind::Effect);
-        assert!(!first("warm").1.iter().any(|s| fx(s.of)));
+        let fx = |p: &PluginRef| c.offers().iter().any(|o| o.plugin == *p && o.kind == PluginKind::Effect);
+        assert!(!first("warm").1.iter().any(|s| fx(&s.plugin)));
     }
 
     #[test]

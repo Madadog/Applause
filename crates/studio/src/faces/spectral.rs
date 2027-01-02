@@ -31,12 +31,13 @@ use applause_session::spectral::synth::watch as told;
 use applause_session::spectral::voice::SHOWN;
 use egui::{pos2, vec2, Align, Align2, FontId, Layout, Mesh, Rect, RichText, Sense, Stroke, Ui};
 
+use super::chooser::Listed;
 use super::controls::NAME;
 use super::desk::{Desk, Unit};
 use super::plot::{self, Levels, Pitches};
 use super::signal::{Heard, Live};
 use super::spectra;
-use crate::intent::{self, Intent, Preset};
+use crate::intent::{self, Intent};
 use crate::theme;
 
 /// How wide it all is.
@@ -121,31 +122,19 @@ pub fn head(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut super::State) {
     }
     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
         let now = preset_of(&values(desk));
-        let count = PRESETS.len();
-        let mut to = None;
-        let last = desk.id_of("last");
-        if desk.press(ui, last, "<", "Last sound", false).clicked() {
-            to = Some(now.map_or(count - 1, |n| (n + count - 1) % count));
-        }
-        let said = now.map_or("Its own", |n| PRESETS[n].name);
-        let list = egui::ComboBox::from_id_salt(desk.id_of("sound"))
-            .selected_text(RichText::new(said).size(NAME + 0.5))
-            .width(190.0)
-            .height(520.0)
-            .show_ui(ui, |ui| {
-                let all: Vec<_> = PRESETS.iter().map(|p| (p.family, p.name)).collect();
-                to = super::families::pick(ui, 25, &FAMILIES, &all, now).or(to);
-            });
-        super::retro::named(&list.response, "Which sound", said);
-        let next = desk.id_of("next");
-        if desk.press(ui, next, ">", "Next sound", false).clicked() {
-            to = Some(now.map_or(0, |n| (n + 1) % count));
-        }
-        if let Some(n) = to {
-            let name = PRESETS[n].name.into();
-            desk.out
-                .push(Intent::Preset(Preset::Load(desk.instance.id, name)));
-        }
+        let all: Vec<_> = PRESETS.iter().map(|p| (p.family, p.name)).collect();
+        let of = Listed {
+            what: "sound",
+            order: &FAMILIES,
+            all: &all,
+            now,
+            near: None,
+            said: Some("Its own".into()),
+            deep: 25,
+            width: 190.0,
+            height: 520.0,
+        };
+        super::chooser::row(desk, ui, &of);
     });
 }
 

@@ -54,6 +54,8 @@ pub enum Preset {
     Load(applause_model::ids::ProcessorId, String),
     /// Ask for a name, then keep what the processor sounds like now.
     Save(applause_model::ids::ProcessorId),
+    /// Ask what this saved preset is to be called instead.
+    Rename(applause_model::ids::ProcessorId, String),
     /// Throw a saved preset away.
     Delete(applause_model::ids::ProcessorId, String),
 }

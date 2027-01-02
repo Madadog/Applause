@@ -22,10 +22,10 @@ use applause_session::modular::params::{self as p, knob_value, pick_model};
 use applause_session::modular::presets::{self, FAMILIES};
 use egui::{vec2, Align, Align2, FontId, Layout, RichText, Sense, Ui, Vec2};
 
+use super::chooser::{self, Listed};
 use super::controls::{NAME, VALUE};
 use super::desk::{Desk, Unit};
 use super::signal::{Heard, Live};
-use crate::intent::{Intent, Preset};
 use crate::theme;
 
 /// How wide it all is.
@@ -59,7 +59,6 @@ pub struct State {
     /// Which effect's knobs are shown.
     pub effect: usize,
     pub bay: bay::State,
-    sound: Option<&'static str>,
 }
 
 /// The sound and the pages, over the panel.
@@ -77,44 +76,22 @@ pub fn head(desk: &mut Desk<'_, '_>, ui: &mut Ui, state: &mut super::State) {
             state.page = *page;
         }
     }
-    let now = super::presets::current(desk.instance);
-    state.sound = now.or(state.sound);
     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+        let now = super::presets::current(desk.instance);
         let all = presets::all();
-        let at = state
-            .sound
-            .and_then(|s| all.iter().position(|p| p.name == s));
-        let mut to = None;
-        let last = desk.id_of("last");
-        if desk.press(ui, last, "<", "Last sound", false).clicked() {
-            to = Some(at.map_or(all.len() - 1, |k| (k + all.len() - 1) % all.len()));
-        }
-        let untouched = desk.instance.params.is_empty();
-        let said = match (now, state.sound) {
-            (Some(name), _) => name.to_string(),
-            (None, _) if untouched => "as it starts".into(),
-            (None, Some(name)) => format!("{name}, changed"),
-            (None, None) => "your own".into(),
+        let names: Vec<_> = all.iter().map(|p| (p.family, p.name)).collect();
+        let of = Listed {
+            what: "sound",
+            order: &FAMILIES,
+            all: &names,
+            now: now.and_then(|n| all.iter().position(|p| p.name == n)),
+            near: None,
+            said: None,
+            deep: 22,
+            width: 190.0,
+            height: 520.0,
         };
-        let list = egui::ComboBox::from_id_salt(desk.id_of("sound"))
-            .selected_text(RichText::new(&said).size(NAME + 0.5))
-            .width(190.0)
-            .height(520.0)
-            .show_ui(ui, |ui| {
-                let names: Vec<_> = all.iter().map(|p| (p.family, p.name)).collect();
-                let on = now.and(at);
-                to = super::families::pick(ui, 22, &FAMILIES, &names, on).or(to);
-            });
-        super::retro::named(&list.response, "Which sound", &said);
-        let next = desk.id_of("next");
-        if desk.press(ui, next, ">", "Next sound", false).clicked() {
-            to = Some(at.map_or(0, |k| (k + 1) % all.len()));
-        }
-        if let Some(preset) = to.map(|k| &all[k]) {
-            state.sound = Some(preset.name);
-            let load = Preset::Load(desk.instance.id, preset.name.into());
-            desk.out.push(Intent::Preset(load));
-        }
+        chooser::row(desk, ui, &of);
     });
 }
 

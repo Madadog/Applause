@@ -12,7 +12,11 @@
 //! nothing here runs in a test unless the test points it at a folder of its
 //! own.
 
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::SystemTime;
 
 use applause_model::plugin::{Patch, PluginInstance, PluginRef};
 
@@ -35,26 +39,50 @@ pub fn root() -> PathBuf {
 #[derive(Clone, Debug)]
 pub struct Library {
     root: PathBuf,
+    read: Read,
 }
+
+/// The presets of one plugin, by name, in order.
+pub type Kept = Rc<Vec<(String, Patch)>>;
+
+/// What has been read, by folder, and when that folder was last written to. It is
+/// asked for in every frame of a window that is open.
+type Read = Rc<RefCell<HashMap<PathBuf, (Option<SystemTime>, Kept)>>>;
 
 impl Library {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self { root: root.into(), read: Read::default() }
     }
 
     /// Every preset saved for `plugin`, by name, in order.
     pub fn names(&self, plugin: &PluginRef) -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(self.folder(plugin)) else {
-            return Vec::new();
-        };
-        let mut names: Vec<String> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "json"))
-            .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
-            .collect();
-        names.sort_by_key(|n| n.to_lowercase());
-        names
+        named_in(&self.folder(plugin))
+    }
+
+    /// Every preset saved for `plugin` and what is in it.
+    pub fn kept(&self, plugin: &PluginRef) -> Kept {
+        let folder = self.folder(plugin);
+        let written = std::fs::metadata(&folder).and_then(|m| m.modified()).ok();
+        if let Some((when, kept)) = self.read.borrow().get(&folder) {
+            if *when == written {
+                return kept.clone();
+            }
+        }
+        let names = self.names(plugin).into_iter();
+        let read = names.filter_map(|n| self.load(plugin, &n).ok().map(|patch| (n, patch)));
+        let kept = Kept::new(read.collect());
+        self.read.borrow_mut().insert(folder, (written, kept.clone()));
+        kept
+    }
+
+    /// The names of every preset there is, by [`Self::key`] of their plugin.
+    pub fn everything(&self) -> BTreeMap<String, Vec<String>> {
+        let folders = std::fs::read_dir(&self.root).into_iter().flatten().flatten();
+        let each = folders.filter(|e| e.path().is_dir()).map(|e| {
+            let key = e.file_name().to_string_lossy().into_owned();
+            (key, named_in(&e.path()))
+        });
+        each.collect()
     }
 
     /// What is in a "Presets" menu for `instance`: each of them, saving, and
@@ -77,6 +105,14 @@ impl Library {
             ui.close();
         }
         if !names.is_empty() {
+            ui.menu_button("Rename", |ui| {
+                for name in &names {
+                    if ui.button(name).clicked() {
+                        out = Some(Preset::Rename(instance.id, name.clone()));
+                        ui.close();
+                    }
+                }
+            });
             ui.menu_button("Delete", |ui| {
                 for name in &names {
                     if ui.button(name).clicked() {
@@ -105,6 +141,7 @@ impl Library {
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(&path, serde_json::to_vec_pretty(patch)?)?;
+        self.read.borrow_mut().clear();
         Ok(name)
     }
 
@@ -115,7 +152,21 @@ impl Library {
     }
 
     pub fn delete(&self, plugin: &PluginRef, name: &str) -> std::io::Result<()> {
+        self.read.borrow_mut().clear();
         std::fs::remove_file(self.file(plugin, name))
+    }
+
+    /// Call the preset `name` something else, in place of one that is called so.
+    /// Returns what it is called now: see [`Self::save`].
+    pub fn rename(&self, plugin: &PluginRef, name: &str, to: &str) -> std::io::Result<String> {
+        let patch = self.load(plugin, name)?;
+        let to = self.save(plugin, to, &patch)?;
+        // A disk that does not tell capitals apart has written over the old file,
+        // and lists it once, as it was called.
+        if to != name && self.names(plugin).contains(&to) {
+            self.delete(plugin, name)?;
+        }
+        Ok(to)
     }
 
     fn file(&self, plugin: &PluginRef, name: &str) -> PathBuf {
@@ -123,6 +174,11 @@ impl Library {
     }
 
     fn folder(&self, plugin: &PluginRef) -> PathBuf {
+        self.root.join(Self::key(plugin))
+    }
+
+    /// What the folder of a plugin's presets is called.
+    pub fn key(plugin: &PluginRef) -> String {
         let who = match plugin {
             PluginRef::Builtin(b) => format!("builtin-{b:?}"),
             PluginRef::Clap { id, .. } => format!("clap-{id}"),
@@ -132,13 +188,23 @@ impl Library {
             // whichever file it holds, so a patch is worth trying on another.
             PluginRef::SoundFont { .. } => "soundfont".to_string(),
         };
-        self.root.join(clean(&who))
+        clean(&who)
     }
 
     /// Where the library lives.
     pub fn root(&self) -> &Path {
         &self.root
     }
+}
+
+/// What the presets in a folder are called, in order.
+fn named_in(folder: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let files = entries.map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json"));
+    let names = files.filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()));
+    let mut names: Vec<String> = names.collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names
 }
 
 /// A name a file system will take: path separators and control characters
@@ -194,6 +260,30 @@ mod tests {
 
         lib.delete(&synth, "bass").unwrap();
         assert_eq!(lib.names(&synth), ["Warm Pad"]);
+    }
+
+    #[test]
+    fn a_preset_is_called_something_else_and_what_is_read_keeps_up() {
+        let lib = library("renamed");
+        let synth = PluginRef::Builtin(BuiltinId::PolySynth);
+        let patch = Patch { params: vec![(0, 0.25)], ..Patch::default() };
+        assert!(lib.kept(&synth).is_empty());
+        lib.save(&synth, "Preset 1", &patch).unwrap();
+        assert_eq!(*lib.kept(&synth), [("Preset 1".to_string(), patch.clone())]);
+        // Another copy of the library is the same one.
+        let same = lib.clone();
+        assert_eq!(same.rename(&synth, "Preset 1", "Howling").unwrap(), "Howling");
+        assert_eq!(*lib.kept(&synth), [("Howling".to_string(), patch.clone())]);
+        assert_eq!(lib.rename(&synth, "Howling", "Howling").unwrap(), "Howling");
+        assert_eq!(lib.names(&synth), ["Howling"], "its own name is no loss");
+        let all = lib.everything();
+        assert_eq!(all[&Library::key(&synth)], ["Howling"]);
+
+        let other = Patch { params: vec![(0, 0.5)], ..Patch::default() };
+        lib.save(&synth, "Howling", &other).unwrap();
+        assert_eq!(lib.kept(&synth)[0].1, other, "written over");
+        lib.delete(&synth, "Howling").unwrap();
+        assert!(lib.kept(&synth).is_empty());
     }
 
     #[test]
