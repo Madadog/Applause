@@ -573,6 +573,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Chords of the Song", "Edit"),
     ("In the Roll", "Notes"),
     ("Reshape", "Notes"),
+    ("Dynamics", "Notes"),
     ("Writing on Notes", "Notes"),
     ("Tuning", "Notes"),
     ("Lane Tool", "Automation"),
@@ -829,6 +830,10 @@ pub const MENUS: &[Menu] = &[
             Group::of(&[Category::Note]).but_not(&[
                 "drums.",
                 "note.play-as-written",
+                "note.level-",
+                "note.crescendo",
+                "note.diminuendo",
+                "note.accent",
                 "note.dot",
                 "note.tie",
                 "note.lyrics",
@@ -934,6 +939,14 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["tuning.set-root", "tuning.set-reference", "tuning.set-track-use"]),
             Group::ids(&["tuning.save-"]),
             Group::ids(&["note.add-ratios", "note.tune-", "note.detune", "note.clear-detune"]),
+        ],
+    },
+    // How loud, as a score writes it: inside Notes.
+    Menu {
+        label: "Dynamics",
+        groups: &[
+            Group::ids(&["note.level-"]),
+            Group::ids(&["note.crescendo", "note.diminuendo", "note.accent"]),
         ],
     },
     Menu {

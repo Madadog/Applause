@@ -449,6 +449,7 @@ mod tests {
                     name: Default::default(),
                     grace: false,
                     short: false,
+                    accent: false,
                     lower: false,
                 });
             }

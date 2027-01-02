@@ -1977,6 +1977,17 @@ Besides the tools (1–4) and the keys above:
   keyboard, and **[Menu]** Notes ▸ Play on Whichever String Suits
   (`note.string-any`) takes it back. The string is saved with the note. It is for
   reading: the sound is the same. There are no signs for bends and slides.
+- Dynamics, accents and slurs — read from the notes: how hard they are struck gives
+  the levels from *ppp* to *fff*, a hairpin where four notes or more get louder or
+  softer evenly, and an accent on a note struck well over those around it; notes
+  played as one phrase have a slur. Loose playing gets as few changes as will do, and
+  a track whose notes are all as loud as they were drawn has nothing under it. To
+  write them: **[GUI]** **Dynamics** on the sheet, also **[Menu]** Notes ▸ Dynamics
+  (`note.level-p` and the others, `note.crescendo`, `note.diminuendo`,
+  `note.accent`, `note.phrase`) for the selected notes. They set the velocities, so
+  they are heard as well, and work in the roll too. A note written after others is as
+  loud as they are. **Reading** ▸ *Write how loud it is* leaves the levels and accents
+  out. Drums have none. On paper and in MusicXML as on the screen.
 - Words — what is written on the notes stands in a line under the track's staves,
   a syllable to a moment, and the notes make room for it.
 - On paper — **[GUI]** **Export** on the sheet: **Score as PDF…** is the whole
@@ -1998,7 +2009,7 @@ notes are never touched.
 
 | On a sheet | |
 |---|---|
-| Click, Shift+click, drag from nothing | select, add, rubber band |
+| Click, Shift+click, drag from nothing | select, add, rubber band (Ctrl+A in the score: every note of it) |
 | Drag a note | move the selection by the step, in key |
 | Right-click a note | erase it |
 | Click nothing | move the playhead (writing: add a note) |
@@ -2017,7 +2028,7 @@ letters only while writing. **[Menu]** Sheet has them all, and Play as Written.
 
 - Limits: two voices to a staff. A respelling cannot be kept: set the key or the
   chord. Keys are named by one pitch, so G♭ major shows as F♯ major. No
-  dynamics or slurs. The clefs, the tablature and what is left out are saved with
+  staccato or other signs of how to play. The clefs, the tablature and what is left out are saved with
   the project; the layout is kept while it is open.
 
 ## The library of loops: drums, bass, chords and bands

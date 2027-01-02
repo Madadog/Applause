@@ -48,6 +48,8 @@ pub struct ReadNote {
     pub grace: bool,
     /// Cut short, so written with a dot over it rather than with a rest after.
     pub short: bool,
+    /// Struck harder than those around it.
+    pub accent: bool,
     /// On the lower staff of two.
     pub lower: bool,
 }
@@ -545,6 +547,7 @@ fn write_down(
                 name: Spelled::default(),
                 grace: c.grace,
                 short,
+                accent: false,
                 lower: false,
             });
         }

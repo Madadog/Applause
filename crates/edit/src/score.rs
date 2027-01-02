@@ -24,13 +24,14 @@ use applause_model::document::Document;
 use applause_model::ids::{ClipId, NoteId, TrackId};
 use applause_model::track::{Track, TrackKind};
 use applause_music::detect::{Analysis, Why};
+use applause_music::notation::dynamics::{self, Signs, Touch};
 use applause_music::notation::engrave::Shaped;
 use applause_music::notation::kit::general_midi;
 use applause_music::notation::{bar_at, bars, feel, xml, Feel, KitMap, Options, Played};
 use applause_time::{MusicalTime, TempoMap};
 
 pub use applause_music::notation::{
-    clef, engrave, kit, metre, space, spell, tab, Bar, Clef, Neck, NoteRef, Part, Setting, Swing, Tab, Value, WHOLE,
+    clef, dynamics as loudness, engrave, kit, metre, space, spell, tab, Bar, Clef, Neck, NoteRef, Part, Setting, Swing, Tab, Value, WHOLE,
 };
 
 /// How many empty bars there are to write in past the end of the music.
@@ -88,6 +89,8 @@ pub struct Look {
     pub finest: u8,
     /// Write swung notes straight, and say so.
     pub swing: bool,
+    /// Write how loud it is: levels, hairpins and accents.
+    pub dynamics: bool,
 }
 
 impl Default for Look {
@@ -95,6 +98,7 @@ impl Default for Look {
         Self {
             finest: 5,
             swing: true,
+            dynamics: true,
         }
     }
 }
@@ -126,6 +130,9 @@ struct Kept {
     how: Options,
     part: Part,
     words: Words,
+    /// How hard each note is struck, and the phrase it is in.
+    touch: BTreeMap<NoteRef, (f32, Option<u64>)>,
+    signs: Signs,
     /// Something it was read from has changed since.
     stale: bool,
 }
@@ -177,6 +184,7 @@ impl Score {
         self.seen = Some(version);
         let reheard = self.heard.chords != heard.chords || self.heard.keys != heard.keys;
         self.heard = heard.clone();
+        let redynamic = self.look.dynamics != look.dynamics;
         self.look = look;
         self.want = want.to_vec();
         self.open = open.to_vec();
@@ -195,13 +203,14 @@ impl Score {
             if kept.print != print || kept.part.clefs().is_empty() {
                 kept.print = print;
                 kept.notes = played(t, open);
+                kept.touch = touch(t, open);
                 kept.feel = feel(&kept.notes, &self.bars);
                 kept.stale = true;
             }
             let words = words(t, open);
             rewritten |= kept.words != words;
             kept.words = words;
-            kept.stale |= rebarred || reheard;
+            kept.stale |= rebarred || reheard || redynamic;
             total.add(&kept.feel);
             let kit = kit_map(t, verdict(doc, heard, i));
             let how = Options {
@@ -283,6 +292,18 @@ impl Score {
             self.reads += 1;
             kept.part
                 .read(&kept.notes, &self.bars, &self.heard.chords, &kept.how);
+            let touches: Vec<Touch> = (kept.part.notes().iter().filter(|n| !n.grace))
+                .filter_map(|n| {
+                    let (velocity, phrase) = *kept.touch.get(&n.id)?;
+                    Some(Touch { id: n.id, at: n.at, velocity, phrase })
+                })
+                .collect();
+            kept.signs = dynamics::read(&touches);
+            // A drummer's loud and soft are the beat itself.
+            if !self.look.dynamics || kept.part.is_drums() {
+                kept.signs = Signs { slurs: std::mem::take(&mut kept.signs.slurs), ..Signs::default() };
+            }
+            kept.part.accent(&kept.signs.accents);
         }
         Some(&mut kept.part)
     }
@@ -301,6 +322,11 @@ impl Score {
     pub fn words(&self, track: TrackId) -> Option<&Words> {
         let words = &self.parts.get(&track)?.words;
         (!words.at.is_empty()).then_some(words)
+    }
+
+    /// How loud a track is and its slurs, as it was when it was last read.
+    pub fn signs(&self, track: TrackId) -> Option<&Signs> {
+        Some(&self.parts.get(&track)?.signs)
     }
 
     /// One bar of one of a track's staves.
@@ -347,6 +373,9 @@ impl Score {
             .values()
             .flat_map(|k| k.words.of.clone())
             .collect();
+        let signs: Vec<Signs> = (self.want.iter())
+            .filter_map(|w| self.signs(w.track).cloned())
+            .collect();
         let words: Vec<(i64, String)> = (doc.markers.iter())
             .map(|m| (m.at.0, m.name.clone()))
             .collect();
@@ -368,6 +397,7 @@ impl Score {
             words: &words,
             swing: self.swing.is_some(),
             lyrics: &lyrics,
+            signs: &signs,
         })
     }
 }
@@ -408,6 +438,13 @@ fn played(t: &Track, open: &[ClipId]) -> Vec<Played> {
     }
     out.sort_by_key(|n| (n.at, n.pitch));
     out
+}
+
+fn touch(t: &Track, open: &[ClipId]) -> BTreeMap<NoteRef, (f32, Option<u64>)> {
+    let of = |c: &applause_model::clip::Clip, n: &applause_model::note::Note| {
+        (name_of(c.id, n.id), (n.velocity, n.expression.phrase.map(|p| p.0)))
+    };
+    shown(t, open).flat_map(|c| c.notes.iter().map(move |n| of(c, n))).collect()
 }
 
 fn words(t: &Track, open: &[ClipId]) -> Words {
@@ -452,6 +489,8 @@ fn fingerprint(t: &Track, open: &[ClipId]) -> u64 {
         for n in &c.notes {
             mix(n.id.0 ^ ((n.pitch as u64) << 56));
             mix((n.start.0 as u64) ^ ((n.len.0 as u64) << 32));
+            mix(n.velocity.to_bits() as u64);
+            mix(n.expression.phrase.map_or(0, |p| p.0 + 1));
             if let Some(s) = n.expression.string {
                 mix(s as u64 + 1);
             }

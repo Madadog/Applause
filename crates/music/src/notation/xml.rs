@@ -9,6 +9,7 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 use super::clef::Clef;
+use super::dynamics::Signs;
 use super::engrave::Shaped;
 use super::kit::Shape;
 use super::metre::{bar_at, Bar, WHOLE};
@@ -31,6 +32,9 @@ pub struct Score<'a> {
     /// Words to the notes: a syllable each, with a hyphen after it if its word
     /// goes on.
     pub lyrics: &'a BTreeMap<NoteRef, String>,
+    /// How loud each part is and its slurs, in the order of the parts. One without has
+    /// none.
+    pub signs: &'a [Signs],
 }
 
 /// Write it. Lines end in a newline, so it reads well in a diff.
@@ -43,6 +47,7 @@ pub fn write(score: Score) -> String {
         words,
         swing,
         lyrics,
+        signs,
     } = score;
     let mut out = String::with_capacity(64 * 1024);
     out.push_str(concat!(
@@ -64,6 +69,15 @@ pub fn write(score: Score) -> String {
     out.push_str("</part-list>\n");
     for (i, (_, part)) in parts.iter_mut().enumerate() {
         let _ = writeln!(out, "<part id=\"P{}\">", i + 1);
+        let none = Signs::default();
+        let signs = signs.get(i).unwrap_or(&none);
+        let mut bows: Bows = BTreeMap::new();
+        for (k, s) in signs.slurs.iter().enumerate() {
+            let ends = [s.notes.first(), s.notes.last()];
+            for (id, type_) in ends.into_iter().zip(["start", "stop"]) {
+                bows.extend(id.map(|id| (*id, (type_, k % 6 + 1))));
+            }
+        }
         let mut song = Song {
             lyrics,
             inside: false,
@@ -75,7 +89,8 @@ pub fn write(score: Score) -> String {
             if i == 0 {
                 above(&mut out, b, bars, chords, words, swing);
             }
-            measure(&mut out, b, bars, part, &mut song);
+            loudness(&mut out, bar, signs, part.clefs().len() > 1);
+            measure(&mut out, b, bars, part, &mut song, &bows);
             out.push_str("</measure>\n");
         }
         out.push_str("</part>\n");
@@ -208,6 +223,32 @@ fn above(
     }
 }
 
+/// Dynamics and hairpins, each at its own distance into the bar.
+fn loudness(out: &mut String, bar: &Bar, signs: &Signs, staves: bool) {
+    let mut say = |at: i64, what: &str| {
+        if !(bar.at..bar.end()).contains(&at) {
+            return;
+        }
+        let offset = match at - bar.at {
+            0 => String::new(),
+            n => format!("<offset>{n}</offset>"),
+        };
+        let staff = if staves { "<staff>1</staff>" } else { "" };
+        let _ = writeln!(
+            out,
+            "<direction placement=\"below\"><direction-type>{what}</direction-type>{offset}{staff}</direction>"
+        );
+    };
+    for h in &signs.hairpins {
+        let type_ = if h.louder { "crescendo" } else { "diminuendo" };
+        say(h.from, &format!("<wedge type=\"{type_}\"/>"));
+        say(h.to, "<wedge type=\"stop\"/>");
+    }
+    for (at, level) in &signs.levels {
+        say(*at, &format!("<dynamics><{}/></dynamics>", level.name()));
+    }
+}
+
 fn kind(q: Quality) -> &'static str {
     // By what is in it, so that a quality added later is at worst "other".
     match q.intervals() {
@@ -232,6 +273,9 @@ fn kind(q: Quality) -> &'static str {
         _ => "other",
     }
 }
+
+/// The notes a slur begins or ends at: which of the two, and the slur's number.
+type Bows = BTreeMap<NoteRef, (&'static str, usize)>;
 
 /// The words to a part, and how far they have got.
 struct Song<'a> {
@@ -285,7 +329,7 @@ impl Song<'_> {
     }
 }
 
-fn measure(out: &mut String, b: usize, bars: &[Bar], part: &mut Part, song: &mut Song) {
+fn measure(out: &mut String, b: usize, bars: &[Bar], part: &mut Part, song: &mut Song, bows: &Bows) {
     let staves = part.clefs().len();
     let drums = part.is_drums();
     let strings = part.neck().map_or(0, |n| n.strings());
@@ -305,6 +349,7 @@ fn measure(out: &mut String, b: usize, bars: &[Bar], part: &mut Part, song: &mut
                 drums,
                 part,
                 strings,
+                bows,
             };
             for i in 0..voice.items.len() {
                 let end = voice.items.get(i + 1).map_or(len, |n| n.at);
@@ -321,6 +366,7 @@ struct Who<'a> {
     part: &'a Part,
     /// How many strings it is played on, if it is tablature too.
     strings: usize,
+    bows: &'a Bows,
 }
 
 fn item(out: &mut String, voice: &Voice, i: usize, ticks: i64, who: &Who, song: &Song) {
@@ -475,8 +521,22 @@ fn tail(
             says.push_str("<tuplet type=\"stop\"/>");
         }
     }
-    if item.short && first {
-        says.push_str("<articulations><staccato/></articulations>");
+    if let Some((_, h)) = head {
+        match who.bows.get(&h.id) {
+            Some((type_ @ "start", n)) if !h.tied_in => {
+                let _ = write!(says, "<slur type=\"{type_}\" number=\"{n}\"/>");
+            }
+            Some((type_ @ "stop", n)) if !h.tied_out => {
+                let _ = write!(says, "<slur type=\"{type_}\" number=\"{n}\"/>");
+            }
+            _ => {}
+        }
+    }
+    if (item.short || item.accent) && first {
+        says.push_str("<articulations>");
+        says.push_str(if item.accent { "<accent/>" } else { "" });
+        says.push_str(if item.short { "<staccato/>" } else { "" });
+        says.push_str("</articulations>");
     }
     // The first string is the one that sounds highest, as they lie.
     if let Some(p) = head.and_then(|(_, h)| who.part.place(h.id).filter(|_| !h.tied_in)) {

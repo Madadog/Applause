@@ -70,6 +70,7 @@ pub struct Item {
     pub graces: Vec<Head>,
     pub down: bool,
     pub short: bool,
+    pub accent: bool,
     /// A rest for the whole bar, whatever its length.
     pub whole_bar: bool,
     /// Counted but not drawn: a rest another voice already shows, or one
@@ -240,6 +241,8 @@ fn voice(spans: &[Span], c: &Contents, kit: Option<&KitMap>, under: Option<bool>
             item.heads.sort_by_key(|h| (h.pos, h.name.alter));
             item.short =
                 k == 0 && last == 0 && spans[r.clone()].iter().all(|s| c.notes[s.i as usize].short);
+            item.accent = k == 0
+                && (spans[r.clone()].iter().map(|s| &c.notes[s.i as usize])).any(|n| n.accent && n.at >= c.at);
             out.items.push(item);
         }
         at = *to;
@@ -278,6 +281,7 @@ fn rest(at: i64, value: Value) -> Item {
         graces: Vec::new(),
         down: false,
         short: false,
+        accent: false,
         whole_bar: false,
         hidden: false,
         dx: 0.0,

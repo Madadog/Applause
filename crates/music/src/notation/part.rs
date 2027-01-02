@@ -113,6 +113,13 @@ impl Part {
         }
     }
 
+    /// Give these notes an accent, and no others. Until it is read again.
+    pub fn accent(&mut self, notes: &std::collections::BTreeSet<NoteRef>) {
+        for n in &mut self.reading.notes {
+            n.accent = notes.contains(&n.id);
+        }
+    }
+
     fn index(&mut self, bars: &[Bar]) {
         let notes = &self.reading.notes;
         self.first.clear();

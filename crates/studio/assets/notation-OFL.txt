@@ -1,6 +1,6 @@
 notation.otf, "Applause Notation": the music signs the sheet view draws with.
 
-It is a modified version of Bravura 1.392, cut down to the 71 signs that
+It is a modified version of Bravura 1.392, cut down to the 79 signs that
 crates/music/src/notation/engrave.rs names and given another name, as the
 licence asks of a modified version. The outlines are as they were.
 

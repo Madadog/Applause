@@ -53,6 +53,9 @@ pub struct Group {
     /// The middle of the line of words under them, down from the top of the
     /// system, if there are any.
     pub words: Option<f32>,
+    /// The middle of the line its dynamics are in: under its staff, or between its
+    /// two.
+    pub loud: Option<f32>,
     /// The tablature under those.
     pub tab: Option<Strings>,
 }
@@ -87,6 +90,9 @@ impl Strings {
 /// How tall a line of words is and how big its letters are, in staff spaces.
 pub const WORDS_H: f32 = 2.0;
 pub const LETTERS: f32 = 1.75;
+
+/// How tall a line of dynamics is, in staff spaces.
+pub const LOUD_H: f32 = 2.2;
 
 /// What is written at one moment of a bar, for one track to sing or to play
 /// by.
@@ -130,6 +136,15 @@ impl Frame {
         let mut y = over;
         let mut hangs: Option<f32> = None;
         for w in want {
+            // Read first, for what its signs need.
+            let (loud, bows) = match score.part(w.track).is_some() {
+                true => (score.signs(w.track)).map_or((false, false), |s| {
+                    (!s.levels.is_empty() || !s.hairpins.is_empty(), !s.slurs.is_empty())
+                }),
+                false => (false, false),
+            };
+            let bow = if bows { 0.9 } else { 0.0 };
+            let mut loud_at = None;
             let (Some(t), Some(part)) = (doc.track(w.track), score.part(w.track)) else {
                 continue;
             };
@@ -145,8 +160,8 @@ impl Frame {
             for (index, clef) in part.clefs().iter().enumerate() {
                 let (low, high) = part.range(index);
                 // A stem, a beam or a tuplet's number above the highest note.
-                let above = ((high - 8) as f32 * 0.5 + 2.0).max(hands) + numbers;
-                let below = ((-low) as f32 * 0.5 + 2.0).max(feet) + numbers;
+                let above = ((high - 8) as f32 * 0.5 + 2.0).max(hands) + numbers + bow;
+                let below = ((-low) as f32 * 0.5 + 2.0).max(feet) + numbers + bow;
                 y += match hangs {
                     None => above,
                     // Two hands stand nearer than two players.
@@ -160,6 +175,10 @@ impl Frame {
                 });
                 y += 4.0;
                 hangs = Some(below);
+                if loud && index == 0 {
+                    loud_at = Some(y + below + LOUD_H * 0.5 - 0.6);
+                    hangs = Some(below + LOUD_H - 0.6);
+                }
             }
             let words = score.words(w.track).map(|_| {
                 let below = hangs.get_or_insert(0.0);
@@ -178,6 +197,7 @@ impl Frame {
                 hangs = Some(1.2);
             }
             f.groups.push(Group {
+                loud: loud_at,
                 tab,
                 words,
                 track: w.track,

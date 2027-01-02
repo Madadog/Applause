@@ -1845,6 +1845,50 @@ fn words_under_the_staves_of_the_score() {
     snapshot(&mut h, "score-words");
 }
 
+/// How loud it is, accents and slurs, over and under one staff and two.
+#[test]
+fn dynamics_on_the_staves_of_the_score() {
+    use applause_edit::ops::{loud, notes};
+    use applause_edit::score::loudness;
+    let mut app = App::recital();
+    app.mixer = false;
+    app.layout = applause_studio::app::Layout::Score;
+    app.sheet.pages = true;
+    for t in [0, 2] {
+        let doc = app.session.document();
+        let track = &doc.tracks[t];
+        let mut all: Vec<_> = (track.clips.iter())
+            .flat_map(|c| c.notes.iter().map(move |n| ((c.start + n.start).0, c.id, n.id)))
+            .collect();
+        all.sort();
+        let some = |doc: &applause_model::document::Document, from: usize, to: usize| {
+            let mut sel = applause_edit::Selection::new();
+            for (_, clip, note) in all.iter().take(to).skip(from) {
+                sel.add_note(*clip, *note);
+            }
+            notes::of(doc, &sel)
+        };
+        let mut cmds = loud::level(&some(doc, 0, all.len()), loudness::Level::P);
+        cmds.extend(loud::level(&some(doc, 12, 24), loudness::Level::F));
+        app.session.edit_all(cmds);
+        let doc = app.session.document();
+        let mut cmds = loud::swell(&some(doc, 4, 12), true);
+        cmds.extend(loud::accent(doc, &some(doc, 12, 14)));
+        app.session.edit_all(cmds);
+    }
+    // And the piano all at one, which stands between its two staves.
+    let doc = app.session.document();
+    let mut sel = applause_edit::Selection::new();
+    for c in &doc.tracks[1].clips {
+        c.notes.iter().for_each(|n| sel.add_note(c.id, n.id));
+    }
+    let cmds = loud::level(&notes::of(doc, &sel), loudness::Level::Mp);
+    app.session.edit_all(cmds);
+    let mut h = harness(app);
+    h.run();
+    snapshot(&mut h, "score-dynamics");
+}
+
 /// The same with strings and frets: under words with a capo on, and for a bass.
 #[test]
 fn tablature_under_the_staves_of_the_score() {

@@ -433,3 +433,67 @@ fn a_guitar_is_fingered_on_the_strings_its_own_instrument_has() {
     assert_eq!((was.strings(), now.strings()), (6, 6));
     assert_eq!((was.name(0), now.name(0)), ("E", "D"));
 }
+
+#[test]
+fn dynamics_written_on_notes_are_what_the_score_says() {
+    use applause_music::notation::dynamics::Level;
+    let eighths: Vec<_> = (0..16).map(|i| (BEAT / 2 * i, BEAT / 2, 62 + (i % 5) as u8)).collect();
+    let (mut d, _) = doc(&eighths);
+    // Written out once, which is when it is read.
+    let score = |d: &Document| {
+        let mut score = applause_edit::score::of(d, &Arc::new(harmony::of(d)));
+        score.musicxml(d, "Loud");
+        score
+    };
+    assert_eq!(score(&d).signs(T), Some(&Default::default()), "notes nobody gave a loudness say nothing");
+
+    run(&mut d, &[10, 11, 12, 13, 14, 15, 16, 17], "note.level-p", None);
+    run(&mut d, &[18, 19, 20, 21, 22, 23, 24, 25], "note.crescendo", None);
+    run(&mut d, &[12], "note.accent", None);
+    run(&mut d, &[18, 19, 20, 21], "note.phrase", None);
+    let mut now = score(&d);
+    let signs = now.signs(T).unwrap().clone();
+    assert_eq!(signs.levels.first().map(|l| l.1), Some(Level::P));
+    assert_eq!(signs.hairpins.len(), 1, "{signs:?}");
+    assert!(signs.hairpins[0].louder);
+    assert!(signs.accents.iter().eq([&name_of(C, NoteId(12))]));
+    assert_eq!(signs.slurs.len(), 1);
+
+    let text = now.musicxml(&d, "Loud");
+    for (what, times) in [
+        ("<p/>", 1),
+        ("<wedge type=\"crescendo\"/>", 1),
+        ("<wedge type=\"stop\"/>", 1),
+        ("<accent/>", 1),
+        ("<slur type=\"start\"", 1),
+        ("<slur type=\"stop\"", 1),
+    ] {
+        assert_eq!(text.matches(what).count(), times, "{what}");
+    }
+    every_bar_adds_up(&text);
+
+    // The same again takes an accent off, and leaves the note as loud as it was.
+    let after = run(&mut d, &[12], "note.accent", None);
+    assert!((after[2].velocity - Level::P.velocity()).abs() < 1e-4);
+    assert!(score(&d).signs(T).unwrap().accents.is_empty());
+}
+
+#[test]
+fn writing_past_the_end_of_a_clip_goes_on_in_it() {
+    let (mut d, mut ids) = doc(&[(0, BEAT, 62)]);
+    for bar in 3..6 {
+        let new = New {
+            track: T,
+            at: MusicalTime(BEAT * 4 * bar),
+            len: MusicalTime(BEAT),
+            pitch: 64,
+            velocity: 0.8,
+        };
+        let (cmds, _) = score::add(&d, &[], new, &mut ids).unwrap();
+        cmds.into_iter().for_each(|c| drop(d.apply(c)));
+    }
+    let clips = &d.tracks[0].clips;
+    assert_eq!(clips.len(), 1);
+    assert_eq!((clips[0].start.0, clips[0].len.0), (BEAT * 4, BEAT * 20));
+    assert_eq!(clips[0].notes.len(), 4);
+}

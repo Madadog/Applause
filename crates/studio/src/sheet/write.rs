@@ -8,7 +8,7 @@
 use applause_edit::action::Edit;
 use applause_edit::harmony::Analysis;
 use applause_edit::ops::score::{self, harmony_at, New};
-use applause_edit::score::{kit, kit_of, Swing};
+use applause_edit::score::{kit, kit_of, Clef, Setting, Swing};
 use applause_edit::{Focus, PianoTarget, Selection};
 use applause_model::document::Document;
 use applause_model::ids::{ClipId, IdAlloc, NoteId, TrackId};
@@ -48,6 +48,7 @@ impl Writer<'_> {
     /// being built up wants.
     pub fn put(&mut self, track: TrackId, at: i64, pitch: u8, with: bool) -> Vec<Intent> {
         let len = self.state.length.ticks();
+        let velocity = self.as_loud(track, at);
         let play = |t: i64| self.swing.map_or(t, |s| s.play(t));
         let start = MusicalTime(play(at));
         let end = MusicalTime(play(at + len));
@@ -59,7 +60,7 @@ impl Writer<'_> {
         let sound = applause_session::Audition {
             track,
             pitch,
-            velocity: DEFAULT_VELOCITY,
+            velocity,
             channel: 0,
         };
         self.state.shot = Some((sound, self.until));
@@ -78,7 +79,7 @@ impl Writer<'_> {
             at: start,
             len: end - start,
             pitch,
-            velocity: DEFAULT_VELOCITY,
+            velocity,
         };
         let Some((cmds, (clip, note))) = score::add(self.doc, self.open, new, self.ids) else {
             return Vec::new();
@@ -136,13 +137,29 @@ impl Writer<'_> {
         }
     }
 
-    /// The pitch of the note before a place, or the middle of the piano.
+    fn middle(&self, track: TrackId) -> u8 {
+        match self.state.staff(track).clef {
+            Setting::One(Clef::Bass | Clef::BassLow) => 50,
+            Setting::One(Clef::Alto | Clef::Tenor) => 60,
+            _ => 69,
+        }
+    }
+
+    /// As loud as the note before it: what was written holds until something else is.
+    fn as_loud(&self, track: TrackId, at: i64) -> f32 {
+        let clips = self.doc.track(track).into_iter().flat_map(|t| &t.clips);
+        let notes = clips.flat_map(|c| c.notes.iter().map(move |n| ((c.start + n.start).0, n.velocity)));
+        notes.filter(|n| n.0 <= at + 60).max_by_key(|n| n.0).map_or(DEFAULT_VELOCITY, |n| n.1)
+    }
+
+    /// The pitch of the note before a place. With none, one in the middle of the staff
+    /// it will be on.
     fn around(&self, track: TrackId, at: i64) -> u8 {
         let notes = self.doc.track(track).into_iter().flat_map(|t| {
             (t.clips.iter()).flat_map(|c| c.notes.iter().map(move |n| (c.start + n.start, n.pitch)))
         });
         notes
             .min_by_key(|(t, _)| ((t.0 - at).abs(), t.0))
-            .map_or(60, |(_, p)| p)
+            .map_or_else(|| self.middle(track), |(_, p)| p)
     }
 }

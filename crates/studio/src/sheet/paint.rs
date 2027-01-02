@@ -1,7 +1,7 @@
 //! Drawing the page: staves, what is on them, and what stands round them.
 
 use applause_edit::score::clef::Clef;
-use applause_edit::score::engrave::{HeadAt, Mark, Of};
+use applause_edit::score::engrave::{HeadAt, Ink, Mark, Of};
 use applause_edit::score::{clip_of, note_of, Bar, NoteRef};
 use applause_model::ids::TrackId;
 use egui::{pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Stroke, Ui};
@@ -66,6 +66,7 @@ impl Page<'_> {
             self.bar_lines(&mut pen, spot, line, &c);
             self.music(&mut pen, spot, line, &c);
             self.words(&mut pen, spot, line, &c);
+            self.signs(&mut pen, spot, line, &c);
             self.strings(&mut pen, spot, line, &c);
             if self.pages {
                 self.heads(&mut pen, spot, line, &c, spot.canvas.min.x + line.x);
@@ -275,6 +276,115 @@ impl Page<'_> {
                 pen.shape(egui::Shape::galley(at, galley, ink));
             }
         }
+    }
+
+    /// How loud each track is, and its slurs.
+    pub(super) fn signs(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks) {
+        let bars = spot.score.bars();
+        let (Some(a), Some(z)) = (line.bars.first(), line.bars.last()) else {
+            return;
+        };
+        let (from, to) = (bars[a.bar].at, bars[z.bar].end());
+        let left = spot.canvas.min.x;
+        let begins = left + a.x + a.laid.x_of(0) * spot.sp - spot.sp * 1.5;
+        let ends = left + line.end(spot.sp) - spot.sp * 0.5;
+        let seen = spot.canvas.expand(spot.sp * 6.0).y_range();
+        for g in &spot.frame.groups {
+            let Some(signs) = spot.score.signs(g.track) else {
+                continue;
+            };
+            let y = g.loud.map(|y| spot.canvas.min.y + line.y + y * spot.sp);
+            if let Some(y) = y.filter(|y| seen.contains(*y)) {
+                let at = |t: i64| line.x_of(t, bars, spot.sp).map(|x| left + x);
+                let level = |t: i64| signs.levels.iter().find(|l| l.0 == t).map(|l| l.1.sign());
+                for (x, l) in signs.levels.iter().filter_map(|(t, l)| Some((at(*t)?, l))) {
+                    let (code, a, b) = l.sign();
+                    let x = x - (a + b) * 0.5 * spot.sp;
+                    pen.sign(code, pos2(x, y + spot.sp * 0.4), 1.0, c.ink);
+                }
+                for h in signs.hairpins.iter().filter(|h| h.from < to && h.to >= from) {
+                    // Clear of the levels at either end.
+                    let room = |t| level(t).map_or(0.0, |(_, a, b)| ((b - a) * 0.5 + 0.5) * spot.sp);
+                    let x0 = at(h.from).map_or(begins, |x| x + room(h.from));
+                    let x1 = at(h.to).map_or(ends, |x| x - room(h.to));
+                    if x1 - x0 < spot.sp {
+                        continue;
+                    }
+                    // On a second line it has come some of the way already.
+                    let part = |t: i64| (t - h.from) as f32 / (h.to - h.from).max(1) as f32;
+                    let (p0, p1) = (part(h.from.max(from)), part(h.to.min(to)));
+                    let wide = |p: f32| spot.sp * 0.6 * if h.louder { p } else { 1.0 - p };
+                    for side in [-1.0, 1.0] {
+                        let a = pos2(x0, y + side * wide(p0));
+                        pen.line(a, pos2(x1, y + side * wide(p1)), (spot.sp * 0.13).max(1.0), c.ink);
+                    }
+                }
+            }
+            for s in signs.slurs.iter().filter(|s| s.from < to && s.to >= from) {
+                self.slur(pen, spot, line, g, s, (begins, ends), c);
+            }
+        }
+    }
+
+    /// One slur, over its notes or under them: on the side the stems are not.
+    #[allow(clippy::too_many_arguments)]
+    fn slur(
+        &self,
+        pen: &mut Pen,
+        spot: &Spot,
+        line: &Line,
+        g: &super::plan::Group,
+        s: &applause_edit::score::loudness::Slur,
+        (begins, ends): (f32, f32),
+        c: &Inks,
+    ) {
+        let sp = spot.sp;
+        let of: std::collections::BTreeSet<NoteRef> = s.notes.iter().copied().collect();
+        let mut heads: Vec<(Pos2, &HeadAt)> = Vec::new();
+        for p in &line.bars {
+            for k in g.staves.clone() {
+                let top = spot.top(line, k);
+                let at = |h: &HeadAt| pos2(spot.canvas.min.x + p.x + h.x * sp, top + h.y * sp);
+                let own = p.laid.staves[k].heads.iter().filter(|h| of.contains(&h.id));
+                heads.extend(own.map(|h| (at(h), h)));
+            }
+        }
+        heads.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+        let (Some(first), Some(last)) = (heads.first(), heads.last()) else {
+            return;
+        };
+        let high = heads.iter().map(|h| h.1.pos as f32).sum::<f32>() / heads.len() as f32 >= 4.0;
+        let side = if high { -1.0 } else { 1.0 };
+        let off = vec2(0.0, side * sp * 0.95);
+        let starts = s.notes.first() == Some(&first.1.id) && !first.1.tied_in;
+        let a = match starts {
+            true => first.0 + off,
+            false => pos2(begins.min(first.0.x), first.0.y) + off,
+        };
+        let stops = s.notes.last() == Some(&last.1.id);
+        let b = match stops {
+            true => last.0 + off,
+            false => pos2(ends, last.0.y) + off,
+        };
+        if b.x - a.x < sp {
+            return;
+        }
+        // Past what stands out between its ends. The middle of such a curve is three
+        // quarters as far out as it is bowed.
+        let mut bow = (0.7 + (b.x - a.x) / sp * 0.04).min(2.2);
+        for (at, _) in &heads {
+            let t = ((at.x - a.x) / (b.x - a.x)).clamp(0.0, 1.0);
+            let round = 3.0 * t * (1.0 - t);
+            if round > 0.3 {
+                let straight = a.y + (b.y - a.y) * t;
+                let out = ((at.y + off.y) - straight) * side / sp;
+                bow = bow.max(out / round);
+            }
+        }
+        let live = heads.iter().any(|h| self.live(h.1.id));
+        let ink = if live { c.ink } else { c.faint };
+        let ink_of = Ink::Tie { a: [0.0, 0.0], b: [(b.x - a.x) / sp, (b.y - a.y) / sp], bow: side * bow };
+        pen.mark(&ink_of, a, ink);
     }
 
     /// The tablature: a line for each string, and on it the fret of each note.

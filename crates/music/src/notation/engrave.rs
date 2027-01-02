@@ -387,6 +387,9 @@ pub fn ink(s: &Shaped, x: &[f32], around: Around, marks: &mut Vec<Mark>, heads: 
             if item.short {
                 pen.staccato(item, at);
             }
+            if item.accent {
+                pen.accent(item, at);
+            }
             let next = voice.items.get(i + 1).map(|n| place(n.at) + n.dx);
             let end = next.or(around.next).unwrap_or(around.width - 0.2);
             let lands = next.is_some() || around.next.is_some();
@@ -745,6 +748,18 @@ impl Pen<'_> {
             };
         let x = at + width(item) * 0.5 - 0.2;
         self.glyph('\u{E1E7}', x, y_of(pos), 0.95, Of::Music);
+    }
+
+    /// Outside the staff, on the side the stem is not, and past a dot that is there.
+    fn accent(&mut self, item: &Item, at: f32) {
+        let x = at + width(item) * 0.5 - 0.68;
+        let dot = if item.short { 0.9 } else { 0.0 };
+        let (high, low) = ends(item);
+        let (code, y) = match item.down {
+            true => ('\u{E4A0}', (high - 0.9 - dot).min(-0.5)),
+            false => ('\u{E4A1}', (low + 0.9 + dot).max(4.5)),
+        };
+        self.glyph(code, x, y, 1.0, Of::Music);
     }
 
     /// Which way a tie bows: away from the stem, the outer ones of a chord

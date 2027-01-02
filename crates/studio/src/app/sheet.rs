@@ -455,6 +455,21 @@ impl App {
         }
     }
 
+    /// Every note of the whole score, where that is what has the keyboard. Otherwise
+    /// nothing is done here.
+    pub(super) fn select_the_score(&mut self) -> bool {
+        let here = self.layout == Layout::Score && matches!(self.driver.edit.focus, Focus::Piano(_));
+        if here {
+            let mut sel = self.driver.edit.selection.clone();
+            sel.clear_notes();
+            for (_, _, _, clip, n) in self.sheet_notes() {
+                sel.add_note(clip, n.id);
+            }
+            self.dispatch(vec![Intent::cursor(Edit::Selection(sel))]);
+        }
+        here
+    }
+
     /// Select the note after the selected ones, or before them. While writing,
     /// move the caret.
     fn step_notes(&mut self, on: bool) {

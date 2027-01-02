@@ -9,6 +9,7 @@
 //! | [`write`] | one bar written out: voices, rests, ties, beams, accidentals |
 //! | [`space`] | how far apart the columns stand |
 //! | [`engrave`] | the ink, in staff spaces |
+//! | [`dynamics`] | how loud, hairpins, accents and slurs |
 //! | [`part`] | one track's worth, a bar at a time, kept until it changes |
 //! | [`xml`] | the same as MusicXML |
 //!
@@ -21,6 +22,7 @@
 //! because the command line wants it as much as a window does.
 
 pub mod clef;
+pub mod dynamics;
 pub mod engrave;
 pub mod kit;
 pub mod metre;

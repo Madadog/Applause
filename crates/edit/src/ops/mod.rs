@@ -36,6 +36,7 @@ pub mod key;
 pub mod lanes;
 pub mod levels;
 pub mod links;
+pub mod loud;
 pub mod marks;
 pub mod movers;
 pub mod notes;

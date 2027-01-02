@@ -17,7 +17,8 @@ use super::*;
 use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry, Value};
 use crate::clipboard::Clipboard;
 use crate::focus::Focus;
-use crate::ops::{bends, notes, tuned};
+use crate::ops::{bends, loud, notes, tuned};
+use applause_music::notation::dynamics::Level;
 use crate::snap::SHORTEST;
 use crate::Selection;
 
@@ -318,6 +319,29 @@ pub fn install(r: &mut Registry) {
                 prompt: "From, to (0 … 1)",
                 default: Some(|_| "0.4, 1".into()),
             }),
+        // -- how loud, as a score has it ------------------------------------
+        Action::new("note.level-ppp", "Dynamics: ppp", n, |c| Outcome::commands(loud::level(&notes(c), Level::Ppp)))
+            .needs(has_notes, "Select some notes first"),
+        Action::new("note.level-pp", "Dynamics: pp", n, |c| Outcome::commands(loud::level(&notes(c), Level::Pp)))
+            .needs(has_notes, "Select some notes first"),
+        Action::new("note.level-p", "Dynamics: p", n, |c| Outcome::commands(loud::level(&notes(c), Level::P)))
+            .needs(has_notes, "Select some notes first"),
+        Action::new("note.level-mp", "Dynamics: mp", n, |c| Outcome::commands(loud::level(&notes(c), Level::Mp)))
+            .needs(has_notes, "Select some notes first"),
+        Action::new("note.level-mf", "Dynamics: mf", n, |c| Outcome::commands(loud::level(&notes(c), Level::Mf)))
+            .needs(has_notes, "Select some notes first"),
+        Action::new("note.level-f", "Dynamics: f", n, |c| Outcome::commands(loud::level(&notes(c), Level::F)))
+            .needs(has_notes, "Select some notes first"),
+        Action::new("note.level-ff", "Dynamics: ff", n, |c| Outcome::commands(loud::level(&notes(c), Level::Ff)))
+            .needs(has_notes, "Select some notes first"),
+        Action::new("note.level-fff", "Dynamics: fff", n, |c| Outcome::commands(loud::level(&notes(c), Level::Fff)))
+            .needs(has_notes, "Select some notes first"),
+        Action::new("note.crescendo", "Crescendo", n, |c| Outcome::commands(loud::swell(&notes(c), true)))
+            .needs(two_moments, "Select notes that are struck one after another first"),
+        Action::new("note.diminuendo", "Diminuendo", n, |c| Outcome::commands(loud::swell(&notes(c), false)))
+            .needs(two_moments, "Select notes that are struck one after another first"),
+        Action::new("note.accent", "Accent", n, |c| Outcome::commands(loud::accent(c.doc, &notes(c))))
+            .needs(has_notes, "Select some notes first"),
         // **compound** — timing and velocity are humanized by different amounts,
         // and one number for both is the setting nobody wants.
         Action::new("note.humanize", "Humanize…", n, humanize)
@@ -397,6 +421,10 @@ pub(crate) fn duplicate_selection(c: &mut Ctx) -> Outcome {
         selection.add_note(clip, id);
     }
     Outcome::selecting(cmds, selection)
+}
+
+fn two_moments(c: &Ctx) -> bool {
+    !loud::swell(&notes(c), true).is_empty()
 }
 
 fn velocity_ramp(c: &mut Ctx) -> Outcome {

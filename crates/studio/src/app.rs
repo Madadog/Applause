@@ -1506,6 +1506,7 @@ impl App {
                 // With several projects open, New and Open may be about a tab
                 // rather than about the project in front.
                 Intent::Action(id, value) if self.tabbed(&id, &value) => continue,
+                Intent::Action(id, None) if id == "edit.select-all" && self.select_the_score() => continue,
                 Intent::Action(id, Some(Value::Text(path))) if id == verbs::SAVE_POINT => {
                     self.save_point(std::path::Path::new(&path));
                     continue;

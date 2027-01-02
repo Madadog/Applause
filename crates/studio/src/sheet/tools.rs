@@ -4,6 +4,7 @@
 //! Almost every button is a verb's, so it does what the key and the menu do.
 //! What is left is a choice from a list, which a verb cannot ask for.
 
+use applause_edit::score::loudness::Level;
 use applause_edit::score::{Setting, Tab, Want};
 use applause_edit::neck;
 use applause_model::document::Document;
@@ -126,6 +127,10 @@ pub(super) fn show(
     ] {
         verb(ui.selectable_label(on, label).on_hover_text(tip), id);
     }
+    let mut said = None;
+    ui.menu_button("Dynamics", |ui| said = dynamics(ui))
+        .response
+        .on_hover_text("How loud the selected notes are, hairpins, accents and slurs");
     ui.separator();
 
     // The choices.
@@ -186,6 +191,7 @@ pub(super) fn show(
             "view.detach-piano",
         );
     }
+    out.extend(said.map(Intent::act));
     out.extend(chosen);
     out
 }
@@ -227,6 +233,44 @@ fn length_button(ui: &mut Ui, log: u8, on: bool, name: &str) -> Response {
     }
     drop(pen);
     resp
+}
+
+/// What is written about the selected notes: the verb of what was pressed.
+fn dynamics(ui: &mut Ui) -> Option<String> {
+    let mut said = None;
+    let mut press = |resp: Response, id: String| {
+        if resp.clicked() {
+            said = Some(id);
+        }
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for l in Level::ALL {
+            let (_, a, b) = l.sign();
+            let size = vec2((b - a) * 6.0 + 9.0, 26.0);
+            let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+            let on = resp.hovered();
+            crate::a11y::button(&resp, l.name());
+            let p = ui.painter_at(rect);
+            p.rect_filled(rect, 3.0, if on { theme::row_focus() } else { theme::row() });
+            let mut pen = Pen::new(p, 6.0);
+            let x = rect.center().x - (a + b) * 3.0;
+            pen.sign(l.sign().0, pos2(x, rect.center().y + 2.5), 1.0, theme::text());
+            drop(pen);
+            let midi = (l.velocity() * 127.0).round();
+            let resp = resp.on_hover_text(format!("The selected notes are played {}: velocity {midi}", l.name()));
+            press(resp, format!("note.level-{}", l.name()));
+        }
+    });
+    for (label, id) in [
+        ("Crescendo", "note.crescendo"),
+        ("Diminuendo", "note.diminuendo"),
+        ("Accent", "note.accent"),
+        ("Slur (Play as One Phrase)", "note.phrase"),
+    ] {
+        press(ui.button(label), id.into());
+    }
+    said
 }
 
 /// One row for each track: whether it is there, its clef and its tablature.
@@ -340,4 +384,6 @@ fn reading(ui: &mut Ui, state: &mut State) {
     ui.separator();
     ui.checkbox(&mut state.look.swing, "Write swing straight")
         .on_hover_text("and say over the first bar that it is swung");
+    ui.checkbox(&mut state.look.dynamics, "Write how loud it is")
+        .on_hover_text("Levels, hairpins and accents, read from the velocities. Not for drums");
 }

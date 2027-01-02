@@ -777,3 +777,62 @@ fn a_part_is_printed_with_its_tablature() {
         std::fs::copy(&to, std::path::Path::new(&keep).join("tab.pdf")).unwrap();
     }
 }
+
+#[test]
+fn the_whole_score_is_selected_at_once_and_given_dynamics_by_a_press() {
+    let mut h = open(App::recital());
+    act(&mut h, "view.editor-score");
+    let (track, clip) = {
+        let t = &h.state().session.document().tracks[0];
+        (t.id, t.clips.iter().find(|c| !c.notes.is_empty()).unwrap().id)
+    };
+    let n = notes(&h, clip)[0].clone();
+    let at = place(&h, clip, &n);
+    click(&mut h, at);
+    assert_eq!(chosen(&h), 1);
+    key(&mut h, Key::A, Modifiers::COMMAND);
+    let all: usize = (h.state().session.document().tracks.iter())
+        .flat_map(|t| &t.clips)
+        .map(|c| c.notes.len())
+        .sum();
+    assert_eq!(chosen(&h), all, "more than the clip that is open");
+
+    h.get_by_label("Dynamics").click();
+    h.run();
+    h.get_by_label("pp").click();
+    h.run();
+    assert!(h.query_by_label("pp").is_none(), "the list closes");
+    let quiet = applause_edit::score::loudness::Level::Pp;
+    assert!(notes(&h, clip).iter().all(|n| n.velocity == quiet.velocity()));
+    let marks = |h: &H| {
+        let g = spot(h).frame.groups.iter().find(|g| g.track == track);
+        g.expect("the staff").loud.is_some()
+    };
+    assert!(marks(&h));
+
+    // On paper as well.
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("loud.pdf");
+    let path = applause_edit::Value::Text(to.to_string_lossy().into_owned());
+    (h.state_mut()).dispatch(vec![Intent::act_with("project.export-score-pdf", path)]);
+    h.run();
+    assert!(read_pdf(&to).0.contains('\u{E52B}'));
+}
+
+#[test]
+fn the_first_letter_typed_on_an_empty_staff_is_on_it() {
+    let mut h = open(App::song());
+    let all: Vec<applause_model::document::Command> = (h.state().session.document().tracks.iter())
+        .flat_map(|t| t.clips.iter().flat_map(move |c| c.notes.iter().map(move |n| (t.id, c.id, n.id))))
+        .map(|(track, clip, note)| applause_model::note::NoteCommand::Remove { track, clip, note }.into())
+        .collect();
+    h.state_mut().session.edit_all(all);
+    act(&mut h, "view.editor-score");
+    act(&mut h, "sheet.toggle-writing");
+    key(&mut h, Key::C, Modifiers::NONE);
+    let new: Vec<u8> = (h.state().session.document().tracks.iter())
+        .flat_map(|t| &t.clips)
+        .flat_map(|c| c.notes.iter().map(|n| n.pitch))
+        .collect();
+    assert_eq!(new, [72], "the C inside the staff");
+}

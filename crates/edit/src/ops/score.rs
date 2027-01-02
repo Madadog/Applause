@@ -228,13 +228,19 @@ pub fn add(
     let here = |c: &&applause_model::clip::Clip| c.start <= new.at && new.at < c.start + c.len;
     let found =
         (t.clips.iter().filter(here)).max_by_key(|c| (open.contains(&c.id), !c.muted, c.start));
+    // Writing on past the end of a clip goes on in it, rather than in one for each bar.
+    let bar = doc.tempo.start_of_bar(doc.tempo.bar_beat_at(new.at).bar);
+    let found = found.or_else(|| {
+        let goes_on = |c: &&applause_model::clip::Clip| c.start + c.len == bar && !c.muted && c.link.is_none();
+        t.clips.iter().find(goes_on)
+    });
     let mut cmds: Vec<Command> = Vec::new();
     let note = ids.note();
     let (clip, start) = match found {
         Some(c) => (c.id, c.start),
         None => {
             let clip = ids.clip();
-            let start = doc.tempo.start_of_bar(doc.tempo.bar_beat_at(new.at).bar);
+            let start = bar;
             let last = new.at + new.len - MusicalTime(1);
             let mut end = doc.tempo.next_bar(last.max(new.at));
             // Not over the clips on either side.
