@@ -89,7 +89,7 @@ fn a_flag_there_is_not_is_refused_before_anything_opens() {
             "\"--no-sound\" is not a flag",
         ),
         (&["--demo", "--script"][..], "--script takes <file>"),
-        (&["song.applause"][..], "\"song.applause\" is not a flag"),
+        (&["song.applause"][..], "there is no file \"song.applause\""),
     ] {
         let (code, said) = run(args);
         assert_eq!(code, Some(2), "{said}");
