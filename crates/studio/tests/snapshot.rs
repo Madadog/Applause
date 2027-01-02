@@ -443,20 +443,16 @@ fn a_rubber_band_in_the_roll_is_exactly_where_the_pointer_went() {
 }
 
 #[test]
-fn an_inline_roll_is_the_same_roll_in_a_track_row() {
-    // Inline is not a second widget — it is `Roll::show_in` with a smaller
-    // rectangle and two flags off.
+fn notes_open_on_the_timeline_have_their_keys_tools_and_velocities() {
+    // The same roll as in the pane, under the names of its clips.
     let mut app = editing_a_clip(applause_studio::app::Layout::Arrange);
-    app.inline = true;
-    app.view.row_h = 132.0;
-    // Far enough out for the track's next clip to be in the row: the roll is
-    // all there is of the track while this is on, so the clips it is not
-    // editing are its to draw, faintly.
+    let track = app.driver.edit.focus.piano().unwrap().track;
+    app.note_rows.insert(track, applause_studio::arrange::notes::Open::new(240.0));
     app.view.px_per_beat = 64.0;
 
     let mut h = harness(app);
     h.run();
-    snapshot(&mut h, "piano-inline");
+    snapshot(&mut h, "piano-on-the-timeline");
 }
 
 #[test]

@@ -35,6 +35,7 @@ pub const MUTE: Tip = Tip::new("Mute", "Silences this track's output");
 pub const SOLO: Tip = Tip::new("Solo", "Hear only soloed tracks");
 pub const ARM: Tip = Tip::new("Record arm", "Records onto this track");
 pub const AUTOMATION: Tip = Tip::new("Automation", "Shows this track's automation lanes");
+pub const NOTES: Tip = Tip::new("Notes", "Opens this track's notes here");
 pub const TAKES: Tip = Tip::new("Takes", "Shows this track's recorded takes");
 pub const POLARITY: Tip = Tip::new("Polarity invert", "Flips the waveform upside down");
 pub const PRE: Tip = Tip::new("Pre-fader send", "Ignores this track's fader");
@@ -71,7 +72,7 @@ mod tests {
     #[test]
     fn every_description_is_brief() {
         let mut all = vec![
-            MUTE, SOLO, ARM, AUTOMATION, TAKES, POLARITY, PRE, POST, LUFS, VELOCITY, QUANTIZE,
+            MUTE, SOLO, ARM, AUTOMATION, NOTES, TAKES, POLARITY, PRE, POST, LUFS, VELOCITY, QUANTIZE,
         ];
         all.extend([TrackKind::Midi, TrackKind::Audio, TrackKind::Bus].map(kind));
         all.extend(

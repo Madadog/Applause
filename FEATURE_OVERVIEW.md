@@ -87,7 +87,7 @@ typing a number into a prompt is [Menu] even though the result is drawn.
     second begins; saved from there it is a sudden change.
 - Timeline — **[GUI]** even in **beats** or even in **seconds**: the button
   before the ruler says which and changes it, as does Transport ▸ Tempo ▸
-  Timeline Even in Seconds; it is remembered. Even in beats, every bar of a
+  Timeline Even in Seconds and a right-click on the ruler; it is remembered. Even in beats, every bar of a
   meter is as wide as the next and a recording is drawn wider where the tempo is
   slower. Even in seconds, a recording keeps its width and the bars change
   theirs, also while the tempo is being dragged. A song of one tempo looks the
@@ -136,11 +136,30 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   just before its end, and each pass round it is a take, a layer or a
   replacement, as the readout beside ⏺ says.
 - The ruler's own menu — **[GUI]** right-click the ruler (not a marker, which
-  has its own): Play from Here, Add Marker Here…, and the loop — "Loop a Bar
+  has its own): Timeline Even in Seconds, Follow the Playhead, Show on the
+  Timeline ▸ (the same ticks as the toolbar's *Show*), Play from Here, Add Marker
+  Here…, Add Tempo Change Here…, Add Time Signature Here…, and the loop — "Loop a Bar
   from Here" when there is none, "Loop Starts Here" / "Loop Ends Here" /
   "Clear Loop" when there is. The point is the one clicked, snapped as a drag
   would be.
-- What the playhead does on stop — **[GUI]** right-click the ⏮ button, or the
+- **Settings where the thing is** — **[GUI]** a right-click on most things that have
+  a setting of their own holds it, besides where it is in the menus and Preferences:
+  - the **names at the left** of the ruler and of the lanes under it: what the
+    timeline shows; on the tempo, chord and section lanes also *Hide* that lane.
+  - **⏮** and **▶**: what the playhead does on stop, and following it. **Record**: what
+    recording over something makes, the count-in, punching, hearing the inputs.
+  - the **clock**: go to a bar, the start or the end. The **tempo** and the **time
+    signature**: change it at the playhead, show its lane. **Click**: how loud, and the
+    count-in. The **audio device** at the right: device, inputs, tuner.
+  - in the piano roll the **keys**: which rows, highlighting, the song's chords,
+    the computer keyboard, the scale; **Fit**: how much it shows at least;
+    the **velocities**: what is shown there, how several move at once.
+  - the **empty space under the tracks**: new tracks, whether they get a random
+    colour, what the timeline shows. Whether they do is in a track's *Colour* too.
+  - a **project's tab**: whether projects open in new tabs.
+  - the **first line of a plugin's window**: parameters in columns, the keyboard, the
+    strip over plugins that have a window of their own.
+- What the playhead does on stop — **[GUI]** right-click ⏮ or ▶, or the
   Preferences window: stay put / return to where play began (the default) /
   return to the start.
 - Metronome — **[GUI]** 🎵 toggle (`k`). A click on every beat of the meter in
@@ -1142,7 +1161,24 @@ hand). Audio clips are not heard. A chord lasts at least a beat.
 ## Piano roll
 
 One `Roll`, three placements — a full editor, a split pane under the
-arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`).
+arrangement, or on the timeline under the track's own clips (`view.editor-*`,
+`view.toggle-inline`).
+
+- **Notes on the timeline** — **[GUI]** the **N** button of a MIDI track opens its
+  notes right there, at the arrangement's own time; so do *Edit Notes Here* in a
+  clip's right-click, *Show ▸ Its Notes* in the track's, and **[Menu]** View ▸ Edit
+  Notes on the Timeline for the selected tracks. Any number of tracks can be open,
+  and the others keep their height.
+  - The clips stay above the notes as a row of names, to be moved, selected and
+    cut as ever. **All the track's clips can be written in**; a press chooses
+    the clip, and with it what the keyboard and a paste go to.
+  - It has the keyboard (or the names of the drums), the tools, the grid and what else
+    fits, the rest under *More*, and the velocities, or what else is shown there.
+  - **Drag the bottom edge** for the height; a double-click is the usual one. The next
+    to be opened is as tall, and it is remembered. It opens on the notes there are,
+    scrolled into sight. The wheel scrolls the notes, and the tracks once the
+    notes are at their end.
+  - On a track with no clips yet, double-click where the notes should begin.
 
 - **Double-click a MIDI clip** (or `e`) for the **full roll**, framed on the
   clip (at least the Fit preferences' bars and octaves). The full roll — and a
@@ -1160,8 +1196,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   lane. **Clips on the same track are one roll**: every selected one is
   edited there together — select, band, move, cut and paste across them; a
   press gives the keyboard to the clip pressed, so a paste lands there.
-- **The track's other clips are ghosts** in every placement — inline too,
-  where the roll is all there is of the track's row: a
+- **The track's other clips are ghosts** in the full roll and the split pane: a
   faint body, edges and notes. **Click one to open it** in place of the
   clips being edited (other tracks' rolls stay); Ctrl/Shift+click opens it
   beside them. Clicking a ghost note opens its clip with that note selected.
@@ -1173,8 +1208,8 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   dragging the start in drops the notes it uncovers (as Trim Clip Start
   does), and dragging it out leaves every note where it was in the song.
 - **The strip** — **[GUI]** a row over the ruler of the full and split rolls
-  (not inline, not in a roll under 150 points, and in a stack only on the top
-  roll): the tools, then in three groups what a new note is like (Note grid, Length,
+  (not in a roll under 150 points, and in a stack only on the top roll; on the
+  timeline every track has its own): the tools, then in three groups what a new note is like (Note grid, Length,
   Hold to, Chords, Tuning, Type notes, Channel), what is done to the notes (Shape,
   Velocities, Hear), and what is seen of them (**Show**: Rows, Other tracks behind,
   Colour, Highlight), each described below, and at the right what is
@@ -1318,7 +1353,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   key sounding at that moment: the root, the other chord notes, then the scale,
   with notes outside the key darkest. Past the end of the music the last key
   carries on. Choosing one scale overrides it. Zoomed out, only the key is
-  shown. On by default; not in the inline roll.
+  shown. On by default.
 - **Highlighting off** — **[GUI]** the strip's *Show ▸ Highlight*, or the box at
   the top of the scale menu, or **[Menu]** Notes ▸ In the Roll
   (`roll.toggle-highlight`): the rows are a plain keyboard's, and no note is marked
@@ -1326,8 +1361,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   one from the menu turns the highlighting on again. This machine's setting.
 - **The keyboard lights** as the track is played — **[GUI]** by the song, a
   keyboard plugged in or a preview, brighter for harder, as the one in the
-  instrument's window does. A drum roll's lane names light too. Not inline, where
-  there is no keyboard.
+  instrument's window does. A drum roll's lane names light too.
 - **Keys that are not just notes are named** — **[GUI]** the key switches of the
   Strings and the Winds are coloured, on the keyboard and across the roll, with the
   way of playing each chooses; a note that presses one says it too, however short
@@ -1357,8 +1391,7 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   pasting goes at the playhead. Either one grows the clip, to the next bar line,
   when the notes would land past its end — where they would be neither drawn
   nor heard — in the same undo step.
-- Velocity — **[GUI]** the lollipop lane under the grid (off inline, where there
-  is no room). **Drag its top edge** to make it taller or shorter. Its menu (in
+- Velocity — **[GUI]** the lollipop lane under the grid. **Drag its top edge** to make it taller or shorter. Its menu (in
   the gutter beside it) switches it to **any of the track's automation lanes**
   — a CC, pitch bend, aftertouch, gain, pan, a plugin parameter — drawn and
   edited as in the arrangement, on the notes' time axis, or adds a lane for a
@@ -1700,7 +1733,7 @@ Besides the tools (1–4) and the keys above:
 ## Drum roll
 
 - Drum roll — **[GUI]** a grid of named lanes instead of a keyboard, in the full
-  roll, the split pane, inline and popped out. **A roll is a keyboard until it is
+  roll, the split pane, on the timeline and popped out. **A roll is a keyboard until it is
   asked to be drums**, whatever is on the track: "Drums" on the piano roll and
   "Keys" on the drum roll switch, **[Menu]** Track ▸ Drums ▸ Show
   as Drum Roll (`drums.toggle-roll`); the choice is the track's and is saved.

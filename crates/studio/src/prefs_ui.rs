@@ -185,7 +185,7 @@ impl Prefs {
                      where it first makes a sound, made in the background after a save. \
                      It adds about a megabyte to the file",
                 );
-                roll_fit(ui, &mut settings);
+                roll_fit(ui, &mut settings.roll_fit);
 
                 ui.add_space(8.0);
                 section(ui, "Plugins", "this machine");
@@ -542,8 +542,7 @@ fn folders(ui: &mut Ui, settings: &mut Settings, asked: &mut Asked) {
 }
 
 /// What the piano roll's Fit — and opening a clip — frames.
-fn roll_fit(ui: &mut Ui, settings: &mut Settings) {
-    let fit = &mut settings.roll_fit;
+pub(crate) fn roll_fit(ui: &mut Ui, fit: &mut crate::settings::RollFit) {
     ui.horizontal(|ui| {
         ui.label("Piano roll Fit shows at least");
         ui.add(

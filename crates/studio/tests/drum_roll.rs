@@ -454,7 +454,7 @@ fn the_tracks_of_a_kit_say_so_and_one_click_selects_them_all() {
 }
 
 #[test]
-fn inline_in_the_track_the_grid_is_that_tracks_lanes() {
+fn notes_of_drums_open_on_the_timeline_are_the_grid_with_its_names() {
     let mut app = song();
     let mut sel = Selection::new();
     let (t, c) = {
@@ -470,9 +470,9 @@ fn inline_in_the_track_the_grid_is_that_tracks_lanes() {
         .with_size(vec2(1280.0, 800.0))
         .build_ui_state(|ui, app: &mut App| app.frame(ui), app);
     h.run();
-    // No gutter, so no names to find them by; the kick is always the top one.
-    let row = h.get_by_label("Track Drums").rect();
-    let p = pos2(row.max.x + 3.0, row.min.y + 4.0);
+    // Under the clips' ruler, so the grid begins where the names end.
+    let name = h.get_by_label("Lane Kick").rect();
+    let p = pos2(name.max.x + 3.0, name.center().y);
     click(&mut h, p);
     let mut want = with(&[]);
     want.retain(|n| *n != (36, 0));

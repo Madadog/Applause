@@ -333,9 +333,6 @@ impl Arrange<'_> {
             .filter(|_| !self.knife && placing.is_none());
         for band in rows.bands().iter().filter(|b| b.row.is_track()) {
             let t = self.strip(band.row);
-            if self.inline.is_some_and(|roll| roll.track == t.id) {
-                continue;
-            }
             for c in &t.audio_clips {
                 let now = going.and_then(|g| g.of(c.id)).unwrap_or(c);
                 let (start, len, shift) = self.placed(placing, now);

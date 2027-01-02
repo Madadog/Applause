@@ -154,6 +154,11 @@ impl ChordLane<'_> {
         resp.context_menu(|ui| {
             let at = MusicalTime(ui.data(|d| d.get_temp(menu)).unwrap_or_default());
             out.extend(self.menu(ui, at));
+            ui.separator();
+            let verb = "view.toggle-harmony";
+            if crate::offer::row(ui, "Hide the Chords and Key", verb) {
+                out.push(Intent::act(verb));
+            }
         });
         out.extend(self.typing(ui, rect));
         out

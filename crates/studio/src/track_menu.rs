@@ -92,6 +92,17 @@ pub fn show(
             run(&mut out, Intent::act("graph.track"));
         }
         ui.separator();
+        ui.menu_button("Show", |ui| {
+            for (label, verb, ok) in [
+                ("Its Notes, to Edit Them", "view.toggle-inline", t.kind == TrackKind::Midi),
+                ("Its Automation", "view.toggle-automation", true),
+                ("Its Takes", "view.toggle-takes", crate::takes::rows(t) > 0),
+            ] {
+                if ok && crate::offer::tick(ui, label, verb) {
+                    run(&mut out, Intent::act(verb));
+                }
+            }
+        });
         ui.menu_button("Colour", |ui| {
             for (name, c) in SWATCHES {
                 ui.horizontal(|ui| {
@@ -118,6 +129,10 @@ pub fn show(
             if ui.button("Other…").clicked() {
                 run(&mut out, Intent::act("track.set-colour-selected"));
                 ui.close();
+            }
+            ui.separator();
+            if crate::offer::tick(ui, "New Tracks Get a Random Colour", "audio.random-colours") {
+                out.intents.push(Intent::act("audio.random-colours"));
             }
         });
         if t.kind == TrackKind::Midi {

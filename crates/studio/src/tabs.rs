@@ -44,6 +44,8 @@ pub enum Asked {
     Move(TabId, usize),
     /// Show it beside the project in front.
     Beside(TabId),
+    /// Whether projects open in tabs of their own, the other way.
+    InTabs,
 }
 
 /// How tall the strip is.
@@ -154,6 +156,10 @@ pub fn strip(ui: &mut Ui, tabs: &[Tab]) -> Option<Asked> {
             }
             if ui.button("Close Tab").clicked() {
                 asked = Some(Asked::Close(tab.id));
+            }
+            ui.separator();
+            if crate::offer::tick(ui, "Open Projects in New Tabs", "audio.projects-in-tabs") {
+                asked = Some(Asked::InTabs);
             }
         });
         resp.on_hover_text(tab.path.as_deref().unwrap_or("not saved yet"));

@@ -32,6 +32,46 @@ pub fn set_refused(ctx: &Context, refused: Refused) {
     ctx.data_mut(|d| d.insert_temp(id(), Arc::new(refused)));
 }
 
+/// The switches there are, and which way each is.
+pub type Thrown = std::collections::HashMap<&'static str, bool>;
+
+/// Which way the switches are. Once a frame, while a menu is open.
+pub fn set_thrown(ctx: &Context, thrown: Thrown) {
+    ctx.data_mut(|d| d.insert_temp(id(), Arc::new(thrown)));
+}
+
+/// A switch in a menu, ticked while it is on. Whether it was clicked, in which
+/// case the verb is to be run and the menu is closed.
+///
+/// A setting is on the menu of the thing it is about as well as where all the
+/// settings are: nobody looks for the ruler's under Transport.
+pub fn tick(ui: &mut Ui, label: &str, verb: &str) -> bool {
+    let clicked = ticked(ui, label, verb);
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+fn ticked(ui: &mut Ui, label: &str, verb: &str) -> bool {
+    let thrown: Option<Arc<Thrown>> = ui.ctx().data(|d| d.get_temp(id()));
+    let mut on = thrown.and_then(|t| t.get(verb).copied()).unwrap_or(false);
+    let focus: Focus = ui.ctx().data(|d| d.get_temp(id())).unwrap_or_default();
+    let resp = ui.checkbox(&mut on, label);
+    let clicked = resp.clicked();
+    if let Some(key) = key_in(ui.ctx(), verb, focus) {
+        resp.on_hover_text(key);
+    }
+    clicked
+}
+
+/// What the timeline shows besides its tracks, to tick, a few at a time. What was
+/// ticked.
+pub fn shows(ui: &mut Ui) -> Vec<&'static str> {
+    let all = crate::transport::SHOWS.iter();
+    all.filter(|(verb, label)| ticked(ui, label, verb)).map(|(verb, _)| *verb).collect()
+}
+
 /// [`row`], greyed with the reason on it when the verb cannot be done to what
 /// is selected. For a menu on something the right-click has selected.
 pub fn row_on(ui: &mut Ui, label: &str, verb: &str) -> bool {

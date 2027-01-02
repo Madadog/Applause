@@ -130,6 +130,12 @@ verbs! {
     "view.split-down"     => "Split: Two Projects One Above the Other",
     "view.close-split"    => "Close Split",
     "audio.toggle-monitor" => "Monitor Inputs While Armed",
+    // From the Preferences, so that each can be on the menu of what it is about.
+    "audio.projects-in-tabs" => "Open Projects in New Tabs",
+    "audio.random-colours" => "New Tracks Get a Random Colour",
+    "audio.knobs-in-columns" => "Plugins' Parameters in Columns",
+    "audio.keys-in-windows" => "A Keyboard Under Each Instrument",
+    "audio.strips-over-windows" => "A Strip Over Each Plugin's Own Window",
     // The sockets of this machine's interface: a window of meters and names.
     "audio.inputs"        => "All Inputs…",
     "audio.tuner"         => "Tuner",
@@ -171,7 +177,7 @@ verbs! {
     "view.editor-piano"   => "Piano Roll",
     // The way *out* of the piano roll, one layout at a time (Escape).
     "view.editor-back"    => "Back Out of the Editor",
-    "view.toggle-inline"  => "Edit Notes in the Track Row",
+    "view.toggle-inline"  => "Edit Notes on the Timeline",
     // Notes as notation, in the roll's place or on their own — see `sheet`.
     "view.editor-score"   => "Score",
     "view.toggle-sheet"   => "Piano Roll as Sheet Music",

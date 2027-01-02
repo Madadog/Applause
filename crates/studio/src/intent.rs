@@ -66,6 +66,8 @@ pub enum Intent {
     Preset(Preset),
     /// Throw away tracks that were saved for other songs: the file they are in.
     Forget(std::path::PathBuf),
+    /// How much Fit shows round the notes, set where Fit is.
+    RollFit(crate::settings::RollFit),
     /// Run a registered action by id, with the parameter it asked for — the
     /// path a menu item, a shortcut and the palette all take.
     Action(String, Option<Value>),

@@ -293,11 +293,11 @@ impl<'a> Roll<'a> {
         self.snap.suspended = self.more.free;
         let lanes = self.lane_heights(rect.height());
         let lane_h: f32 = lanes.iter().sum();
-        let (bar, ruler_h) = match gutter_w > 0.0 {
-            true => (SCROLL_W, RULER_H),
-            false => (0.0, 0.0),
-        };
-        let foot = if bar > 0.0 { super::overview::height(rect.height()) } else { 0.0 };
+        // In a row of the timeline there is a ruler already, and all of the song.
+        let own = gutter_w > 0.0 && !self.more.in_row;
+        let bar = if gutter_w > 0.0 { SCROLL_W } else { 0.0 };
+        let ruler_h = if own { RULER_H } else { 0.0 };
+        let foot = if own { super::overview::height(rect.height()) } else { 0.0 };
         let canvas = Rect::from_min_max(
             pos2(rect.min.x + gutter_w, rect.min.y + ruler_h),
             pos2(rect.max.x - bar, rect.max.y - lane_h - foot),
@@ -327,7 +327,7 @@ impl<'a> Roll<'a> {
         let sides = Rect::from_min_max(canvas.right_top(), pos2(rect.max.x, canvas.max.y));
         let under =
             Rect::from_min_max(canvas.left_bottom(), pos2(canvas.max.x, canvas.max.y + foot));
-        if bar > 0.0 {
+        if foot > 0.0 {
             self.scroll_part(ui, under, canvas.width(), &parts);
         }
 
@@ -340,7 +340,10 @@ impl<'a> Roll<'a> {
         out.extend(self.shaping(ui, canvas, &parts));
         if strip_h > 0.0 {
             let strip = Rect::from_min_max(whole.min, pos2(whole.max.x, rect.min.y));
-            out.extend(self.switches(ui, strip, gutter_w, &parts));
+            out.extend(self.switches(ui, strip, gutter_w + self.tools_w(), &parts));
+            if self.more.in_row {
+                out.extend(self.row_tools(ui, strip, gutter_w, canvas, &parts));
+            }
         }
 
         if ruler_h > 0.0 {
@@ -359,24 +362,23 @@ impl<'a> Roll<'a> {
             let of = (rect, Some(kit));
             out.extend(self.lanes_under(ui, lane, &lanes, gutter_w, canvas, &parts, of));
         }
-        if bar > 0.0 {
+        if foot > 0.0 {
             self.paint_part(ui, under, canvas.width(), &parts);
+        }
+        if bar > 0.0 {
             self.scroll_lanes(ui, sides, &grid);
         }
-        match gutter_w > 0.0 {
-            true => {
-                let column = Rect::from_min_max(
-                    pos2(rect.min.x, canvas.min.y),
-                    pos2(canvas.min.x, canvas.max.y),
-                );
-                out.extend(self.names(ui, column, &grid, &parts, kit));
-                let strip = Rect::from_min_max(
-                    pos2(rect.min.x, rect.min.y),
-                    pos2((column.max.x - NAMES_W).max(column.min.x), canvas.max.y),
-                );
-                out.extend(self.strip(ui, strip, canvas, kit, first..last));
-            }
-            false => self.names_inline(ui, canvas, &grid),
+        if gutter_w > 0.0 {
+            let column = Rect::from_min_max(
+                pos2(rect.min.x, canvas.min.y),
+                pos2(canvas.min.x, canvas.max.y),
+            );
+            out.extend(self.names(ui, column, &grid, &parts, kit));
+            let strip = Rect::from_min_max(
+                pos2(rect.min.x, rect.min.y),
+                pos2((column.max.x - NAMES_W).max(column.min.x), canvas.max.y),
+            );
+            out.extend(self.strip(ui, strip, canvas, kit, first..last));
         }
 
         if self.has_focus() {
@@ -1586,25 +1588,6 @@ impl<'a> Roll<'a> {
         out
     }
 
-    /// Inline there is no gutter: the names are written over the lanes, each on
-    /// a pane of its own so that a hit under it does not cross it out.
-    fn names_inline(&self, ui: &Ui, canvas: Rect, grid: &Grid) {
-        let p = ui.painter_at(canvas);
-        for r in &grid.rows {
-            let y = grid.span(r);
-            let seen = y.max > canvas.min.y && y.min < canvas.max.y;
-            let Some(lane) = r.lane.as_deref().filter(|_| seen && r.h >= 8.0) else {
-                continue;
-            };
-            let font = FontId::proportional((r.h - 4.0).clamp(7.0, 10.0));
-            let text = p.layout_no_wrap(lane.name.clone(), font, theme::text());
-            let at = pos2(canvas.min.x + 4.0, y.center() - text.size().y * 0.5);
-            let pane = Rect::from_min_size(at, text.size()).expand2(vec2(2.0, 0.0));
-            p.rect_filled(pane, 2.0, theme::void().gamma_multiply(0.6));
-            p.galley(at, text, theme::text());
-        }
-    }
-
     fn select_lane(&self, parts: &[Part], lane: &Lane) -> Vec<Intent> {
         let mut sel = self.sel.clone();
         parts.iter().for_each(|p| sel.clear_notes_in(p.clip));
@@ -1756,7 +1739,7 @@ impl<'a> Roll<'a> {
         for tools in Tool::HITS.chunks(2) {
             let Some([_, a, b]) = next(18.0) else { break };
             for (tool, r) in tools.iter().zip([a, b]) {
-                self.tool_button(ui, r, *tool);
+                self.hit_tool(ui, r, *tool);
             }
         }
         let two = |ui: &Ui, rs: [Rect; 3], a: (&str, &str, &str), b: (&str, &str, &str)| {
@@ -1828,7 +1811,7 @@ impl<'a> Roll<'a> {
         out
     }
 
-    fn tool_button(&mut self, ui: &Ui, r: Rect, tool: Tool) {
+    pub(super) fn hit_tool(&mut self, ui: &Ui, r: Rect, tool: Tool) {
         let i = Tool::ALL.iter().position(|t| *t == tool).unwrap_or(0);
         let does = match tool {
             Tool::Pencil => "Pencil: click a step to fill or empty it, drag to fill a row of them",

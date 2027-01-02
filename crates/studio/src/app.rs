@@ -114,10 +114,6 @@ const MORE_H: f32 = 18.0;
 /// there is no clip in it.
 pub const EMPTY_ROLL: applause_edit::focus::PanelId = applause_edit::focus::PanelId("empty-roll");
 
-/// The shortest track row an inline roll is worth drawing in — about
-/// two octaves at the minimum key height.
-const INLINE_ROW_H: f32 = 132.0;
-
 /// Something the binary was asked to do once the app has settled, rather than
 /// before its first frame. See [`App::qa_later`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,7 +128,7 @@ pub enum Later {
 /// different rectangles — see [`crate::piano`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Layout {
-    /// The arrangement alone. Notes are still editable inline.
+    /// The arrangement alone. Notes can still be edited on its tracks.
     #[default]
     Arrange,
     /// The arrangement above, the roll below, on one shared time axis.
@@ -182,7 +178,7 @@ pub struct App {
     shown_last: Vec<PianoTarget>,
     /// The full piano roll's time axis — its own, so zooming the roll does not
     /// zoom the arrangement. The split pane shares the arrangement's
-    /// [`view`](Self::view) instead, as the inline roll does.
+    /// [`view`](Self::view) instead, as a roll on the timeline does.
     pub roll_view: View,
     /// What a key about a grid brings up for a moment.
     pub grid_panel: crate::grids::Panel,
@@ -215,7 +211,7 @@ pub struct App {
     /// egui's clock at this frame, for what is done outside one.
     clock: f64,
     /// Whether the focused clip is edited in its own track row as well.
-    pub inline: bool,
+    pub note_rows: crate::arrange::notes::Rows,
     /// How many steps there were to undo when the button went down.
     depth_at_press: usize,
     /// Where the playhead was last frame.
@@ -492,8 +488,6 @@ pub struct App {
     /// window of ours has to be told its scale, or a hidpi screen gets a
     /// quarter-size editor.
     scale: f32,
-    /// The row height to go back to when inline editing is turned off.
-    row_h_before: Option<f32>,
     /// Text for the system clipboard, after a copy. See [`App::dispatch`].
     os_clipboard: Option<String>,
     /// When the default MIDI inputs were last looked for. See
@@ -554,7 +548,7 @@ impl App {
             before_piano: Layout::Arrange,
             sheet: Default::default(),
             clock: 0.0,
-            inline: false,
+            note_rows: Default::default(),
             depth_at_press: 0,
             seen_playhead: MusicalTime::ZERO,
             open: BTreeSet::new(),
@@ -656,7 +650,6 @@ impl App {
             canvas_w: 0.0,
             fit_roll_time: false,
             scale: 1.0,
-            row_h_before: None,
             os_clipboard: None,
             midi_checked: None,
             untitled: 0,
@@ -1653,6 +1646,11 @@ impl App {
                 Intent::Learn(arm) => self
                     .driver
                     .apply(&mut self.session, Outcome::request(Request::LearnCc(arm))),
+                Intent::RollFit(fit) => {
+                    self.settings.roll_fit = fit;
+                    self.save_settings();
+                    continue;
+                }
                 Intent::Prefs(cmd) => self
                     .driver
                     .apply(&mut self.session, Outcome::request(Request::Prefs(cmd))),
@@ -3941,6 +3939,11 @@ impl App {
             "view.toggle-harmony" => self.settings.harmony.lane,
             "view.toggle-overview" => self.settings.overview,
             "view.toggle-seconds" => self.settings.even_in_seconds,
+            "audio.projects-in-tabs" => self.settings.open_in_tabs,
+            "audio.random-colours" => self.settings.colour_new_tracks,
+            "audio.knobs-in-columns" => self.settings.plugin_columns,
+            "audio.keys-in-windows" => self.settings.window_keys,
+            "audio.strips-over-windows" => self.settings.plugin_strip,
             "roll.follow-harmony" => self.settings.harmony.follows(self.session.prefs()),
             "roll.toggle-chords" => self.settings.roll_tools.chords,
             "roll.toggle-highlight" => self.settings.roll_tools.highlight,
@@ -3958,7 +3961,9 @@ impl App {
             "view.toggle-automation" => lead_in(&self.open),
             id if id.starts_with("automation.tool-") => self.lanes.tool.verb() == id,
             "view.toggle-takes" => lead_in(&self.takes_open),
-            "view.toggle-inline" => self.inline,
+            "view.toggle-inline" => {
+                lead_in(&self.note_rows.keys().copied().collect())
+            }
             "view.toggle-knife" => self.knife,
             "view.toggle-timing" => self.timing,
             "view.toggle-levels" => self.volume_lines,
@@ -4190,7 +4195,7 @@ impl App {
         let focus = self.driver.edit.focus;
         let roll = matches!(self.layout, Layout::Split | Layout::Piano)
             || self.roll_detached
-            || self.inline
+            || self.note_rows.contains_key(&focus.piano().map_or(TrackId::MASTER, |t| t.track))
             || self.sheet_showing();
         let covered = match self.layout {
             Layout::Piano => !self.roll_detached,
@@ -4200,7 +4205,7 @@ impl App {
         let open = |app: &Self| app.piano_target().map(Focus::Piano);
         let shown = |app: &Self| app.shown_targets().first().copied().map(Focus::Piano);
         // Where the roll is, a recording's notes may be.
-        let sung = roll && !self.inline && self.voice_target().is_some();
+        let sung = roll && self.note_rows.is_empty() && self.voice_target().is_some();
         let behind = |app: &Self| match covered {
             true if sung => Focus::Panel(voice_roll::PANEL),
             true => (open(app).or(shown(app))).unwrap_or(Focus::Panel(EMPTY_ROLL)),
@@ -4208,6 +4213,8 @@ impl App {
         };
         let to = match focus {
             Focus::Piano(_) if !roll || sung => behind(self),
+            // Notes open on the timeline are on screen whatever else is.
+            Focus::Piano(t) if self.in_row(t) => focus,
             Focus::Piano(t) => match self.piano_targets().contains(&t) || self.in_kit_shown(t) {
                 true => focus,
                 false => open(self).unwrap_or(behind(self)),
@@ -4797,6 +4804,29 @@ impl App {
                 self.settings.overview = !self.settings.overview;
                 self.save_settings();
             }
+            "audio.projects-in-tabs"
+            | "audio.random-colours"
+            | "audio.knobs-in-columns"
+            | "audio.keys-in-windows"
+            | "audio.strips-over-windows" => {
+                let s = &mut self.settings;
+                let (switch, says) = match id {
+                    "audio.projects-in-tabs" => (&mut s.open_in_tabs, "Projects open in new tabs"),
+                    "audio.random-colours" => {
+                        (&mut s.colour_new_tracks, "New tracks get a random colour")
+                    }
+                    "audio.knobs-in-columns" => {
+                        (&mut s.plugin_columns, "Plugins' parameters in columns")
+                    }
+                    "audio.keys-in-windows" => {
+                        (&mut s.window_keys, "A keyboard under each instrument")
+                    }
+                    _ => (&mut s.plugin_strip, "A strip over each plugin's own window"),
+                };
+                *switch = !*switch;
+                self.status = format!("{says}: {}", if *switch { "on" } else { "off" });
+                self.save_settings();
+            }
             "view.toggle-seconds" => {
                 self.settings.even_in_seconds = !self.settings.even_in_seconds;
                 self.save_settings();
@@ -5029,27 +5059,7 @@ impl App {
                     false => "Knife away".into(),
                 };
             }
-            "view.toggle-inline" => {
-                self.inline = !self.inline;
-                // An inline roll needs a row of at least `INLINE_ROW_H`. The old
-                // height comes back when inline editing is turned off.
-                match self.inline {
-                    true if self.view.row_h < INLINE_ROW_H => {
-                        self.row_h_before = Some(self.view.row_h);
-                        self.view.row_h = INLINE_ROW_H;
-                    }
-                    false => {
-                        if let Some(h) = self.row_h_before.take() {
-                            self.view.row_h = h;
-                        }
-                    }
-                    true => {}
-                }
-                self.status = match self.inline {
-                    true => "Editing notes in the track row".into(),
-                    false => "Inline note editing off".into(),
-                };
-            }
+            "view.toggle-inline" => self.toggle_notes(),
             "view.open-piano" => {
                 // A toggle: the key that opens the full roll also closes it.
                 if self.layout == Layout::Piano && !self.roll_detached {
@@ -5102,6 +5112,41 @@ impl App {
         self.status = match showing {
             true => "Takes shown — click one to hear it instead".into(),
             false => "Takes hidden".into(),
+        };
+    }
+
+    /// Open the notes of the selected tracks on the timeline, or shut them.
+    fn toggle_notes(&mut self) {
+        let doc = self.session.document();
+        let midi = |t: &TrackId| doc.track(*t).is_some_and(|t| t.kind == TrackKind::Midi);
+        let sel = &self.driver.edit.selection;
+        let tracks: Vec<_> = sel.tracks().sorted().filter(midi).collect();
+        // The first says which, as it does for the automation lanes. With none
+        // selected there may be some to shut.
+        let opening = match tracks.first() {
+            Some(t) => !self.note_rows.contains_key(t),
+            None if self.note_rows.is_empty() => {
+                self.status = "select a MIDI track to edit its notes here".into();
+                return;
+            }
+            None => false,
+        };
+        match (opening, tracks.is_empty()) {
+            (true, _) => {
+                let h = self.settings.notes_height.unwrap_or(crate::arrange::notes::NOTES_H);
+                for t in tracks {
+                    self.note_rows.entry(t).or_insert_with(|| crate::arrange::notes::Open::new(h));
+                }
+                if !matches!(self.layout, Layout::Arrange | Layout::Split) {
+                    self.layout = Layout::Arrange;
+                }
+            }
+            (false, true) => self.note_rows.clear(),
+            (false, false) => self.note_rows.retain(|t, _| !tracks.contains(t)),
+        }
+        self.status = match opening {
+            true => "Notes open on the timeline".into(),
+            false => "Notes shut".into(),
         };
     }
 
@@ -6323,9 +6368,17 @@ impl App {
     pub fn piano_target(&self) -> Option<PianoTarget> {
         let all = self.piano_targets();
         match self.driver.edit.focus {
-            Focus::Piano(t) if all.contains(&t) => Some(t),
+            Focus::Piano(t) if all.contains(&t) || self.in_row(t) => Some(t),
             _ => all.first().copied(),
         }
+    }
+
+    /// Whether `t` is among the notes open on the timeline, and the timeline is
+    /// there to be seen.
+    fn in_row(&self, t: PianoTarget) -> bool {
+        matches!(self.layout, Layout::Arrange | Layout::Split)
+            && self.note_rows.contains_key(&t.track)
+            && self.clip_of(t).is_some()
     }
 
     /// Every clip the roll is showing, top to bottom: the selected MIDI clips,
@@ -6653,6 +6706,12 @@ impl App {
                     .collect()
             });
             crate::offer::set_refused(ui.ctx(), refused);
+            let own = self.own_switches();
+            let switches = command_bar::Switches { own: &own };
+            let thrown = self.with_ctx(|reg, _, ctx| {
+                (reg.all().iter()).filter_map(|a| Some((a.id, switches.of(a, ctx)?))).collect()
+            });
+            crate::offer::set_thrown(ui.ctx(), thrown);
         }
         // The keyboard, before anything is drawn, so this frame's paint shows
         // what a shortcut did.
@@ -7800,20 +7859,27 @@ mod tests {
     }
 
     #[test]
-    fn turning_inline_editing_off_gives_the_tracks_their_height_back() {
-        // Turning inline editing on raises the row height; turning it off must
-        // put it back.
+    fn notes_open_on_the_tracks_that_are_selected_and_shut_again() {
+        use applause_edit::{action::Edit, Selection};
         let mut app = App::demo(Shape::demo());
+        let tracks = app.session.document().tracks.iter();
+        let tracks: Vec<_> = tracks.filter(|t| t.kind == TrackKind::Midi).map(|t| t.id).collect();
         let before = app.view.row_h;
-        app.dispatch(vec![Intent::act("view.toggle-inline")]);
-        assert!(app.inline);
-        assert!(
-            app.view.row_h > before,
-            "an inline roll in a {before}-point row"
-        );
-        app.dispatch(vec![Intent::act("view.toggle-inline")]);
-        assert!(!app.inline);
-        assert_eq!(app.view.row_h, before, "the tracks stayed stretched");
+        let mut sel = Selection::new();
+        sel.select_track(tracks[1]);
+        app.dispatch(vec![
+            Intent::cursor(Edit::Selection(sel)),
+            Intent::act("view.toggle-inline"),
+        ]);
+        assert_eq!(app.note_rows.keys().copied().collect::<Vec<_>>(), [tracks[1]]);
+        assert_eq!(app.own_switch("view.toggle-inline"), Some(true));
+        assert_eq!(app.view.row_h, before, "the other tracks were stretched");
+        // With nothing selected it shuts what there is.
+        app.dispatch(vec![
+            Intent::cursor(Edit::Selection(Selection::new())),
+            Intent::act("view.toggle-inline"),
+        ]);
+        assert!(app.note_rows.is_empty());
     }
 
     #[test]

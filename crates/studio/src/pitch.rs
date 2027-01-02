@@ -14,7 +14,7 @@
 //!
 //! # Everything takes the canvas height
 //!
-//! There is no `height` field: an inline roll and a split roll can be on
+//! There is no `height` field: a roll on the timeline and a split roll can be on
 //! screen together, looking at the same clip at two different sizes, and both
 //! use the one value.
 

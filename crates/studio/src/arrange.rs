@@ -35,6 +35,7 @@
 mod links;
 pub mod levels;
 pub mod moments;
+pub mod notes;
 pub mod stretch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,8 +69,6 @@ use crate::hold::{self, Held, COPY, FREE};
 use crate::growing::Recordings;
 use crate::intent::Intent;
 use crate::offer;
-use crate::piano::Roll;
-use crate::piano::RollState;
 use crate::rename;
 use crate::rows::{Band, Row, Rows};
 use crate::settings::Tools;
@@ -80,6 +79,10 @@ use crate::view::{Ticks, View};
 
 /// The ruler strip's height, in points.
 pub const RULER_H: f32 = 22.0;
+
+/// How much of a tall row its header takes: under that, where the notes of a track
+/// are open, there is nothing more for it to say.
+const HEADER_MOST: f32 = 132.0;
 
 /// How wide the bar of a track's colour is, down the left of its header.
 const COLOUR_BAR_W: f32 = 3.0;
@@ -199,11 +202,10 @@ pub struct Arrange<'a> {
     /// The timeline's grid. Alt lets go of it, whatever is dragged here, for as
     /// long as it is held.
     pub snap: Snap,
-    /// The grid of the notes, for a roll in a track's row.
+    /// The grid of the notes, for those that are open on a track.
     pub notes: Snap,
-    /// The piano roll's tool, used if an inline roll is open. A copy: inline
-    /// there is no sidebar to change it from.
-    pub tools: Tools,
+    /// The piano roll's tools, for the same.
+    pub tools: &'a mut Tools,
     /// Mutable because pan and zoom are the view's own business: routing them
     /// through an intent would put a frame of latency on scrolling.
     pub view: &'a mut View,
@@ -212,21 +214,15 @@ pub struct Arrange<'a> {
     /// id minted by an abandoned gesture is simply burnt.
     pub ids: &'a mut IdAlloc,
 
-    /// A clip to edit **in its own track row** — the inline placement of
-    /// [`Roll`]. `None` is the ordinary arrangement. The roll shares this
-    /// canvas's `view`, so its notes line up with the ruler.
-    pub inline: Option<PianoTarget>,
-    /// The inline clip's roll state — its keyboard — when `inline` is set.
-    pub inline_state: Option<&'a mut RollState>,
-    /// Every clip on the inline clip's track the roll edits, pooled.
-    pub inline_open: &'a [ClipId],
+    /// The tracks whose notes are open to be written on under their clips, and
+    /// what is known of each this frame: see [`notes`].
+    pub note_rows: &'a mut notes::Rows,
+    pub written: Vec<notes::Written>,
     /// The tracks that share a drum kit with another.
     pub kits: &'a crate::kits::Signs,
-    /// The inline roll's lanes, if its track is drums.
-    pub inline_kit: Option<&'a applause_edit::drums::Kit>,
     /// How a clip seen for the first time is framed.
     pub fit: crate::settings::RollFit,
-    /// Which surface has the keyboard, so an inline roll can say so.
+    /// Which surface has the keyboard, so that open notes can say so.
     pub focus: Focus,
     /// Whether the knife is out: a click splits the clip under the pointer.
     pub knife: bool,
@@ -303,6 +299,8 @@ enum Under {
     Row(TrackId, MusicalTime),
     /// Nothing, in the stretch of time that is selected.
     Time,
+    /// Under the last of the tracks.
+    Nothing,
 }
 
 /// What an empty project's canvas says. Every line names something that is
@@ -519,46 +517,32 @@ impl<'a> Arrange<'a> {
             );
             auto::tools(ui, strip, self.lanes, "arrange");
         }
+        let names = Rect::from_min_max(
+            pos2(full.min.x, ruler.max.y),
+            pos2(ruler.min.x - 1.0, full.min.y + top),
+        );
+        if names.height() > 1.0 {
+            out.extend(self.names_menu(ui, names));
+        }
         out.extend(self.evenness(ui, ruler));
 
         // Before the rows are laid out, because a vertical zoom changes how
         // tall they are, and laying out first would show the zoom a frame late.
-        let content = Rows::of(
-            self.doc,
-            self.shown,
-            self.open,
-            self.takes_open,
-            self.view.row_h,
-            LANE_H,
-            &self.lanes.heights,
-            0.0,
-            0.0,
-        )
-        .content_h();
+        let content = self.rows(0.0, 0.0).content_h();
         self.navigate_headers(ui, headers, content);
         if let Some(lane) = self.lanes.sought.take() {
             self.scroll_to_lane(lane, canvas.height(), content);
         }
+        self.show_opened(canvas.height(), content);
 
         spot(ui, GridOf::Timeline, Spot::Canvas(canvas));
         let vis = self.view.visible(canvas.width());
-        let rows = Rows::of(
-            self.doc,
-            self.shown,
-            self.open,
-            self.takes_open,
-            self.view.row_h,
-            LANE_H,
-            &self.lanes.heights,
-            self.view.scroll_y,
-            canvas.height(),
-        );
+        let rows = self.rows(self.view.scroll_y, canvas.height());
         let lines = grid::lines(&self.doc.tempo, &vis, self.view);
-        let inline = self.inline_rect(canvas, &rows);
 
         // Input first, so this frame's pan and zoom are painted this frame.
         //
-        // Everything the pointer does inside an inline roll, an automation
+        // Everything the pointer does inside a track's open notes, an automation
         // lane or a take row belongs to that surface, including the wheel;
         // otherwise one notch would scroll the tracks and the pitches at once.
         let resp = ui.interact(
@@ -573,15 +557,15 @@ impl<'a> Arrange<'a> {
         // frame's layout, which is wrong on the frame a lane first appears.)
         let pointer = ui.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()));
         let theirs = pointer.is_some_and(|p| {
-            inline.is_some_and(|(r, _)| r.contains(p))
-                || rows
-                    .at(p.y - canvas.min.y)
-                    .is_some_and(|b| !b.row.is_track() && canvas.x_range().contains(p.x))
+            (rows.at(p.y - canvas.min.y))
+                .is_some_and(|b| !b.row.is_track() && canvas.x_range().contains(p.x))
         });
         // A drag that began on the canvas is the canvas's wherever it goes: over
         // a lane it would otherwise be let go of unseen, and forgotten.
         let theirs = theirs && !resp.dragged() && !resp.drag_stopped();
-        let rolling = pointer.is_some_and(|p| inline.is_some_and(|(r, _)| r.contains(p)));
+        let rolling = pointer.is_some_and(|p| {
+            canvas.contains(p) && rows.at(p.y - canvas.min.y).is_some_and(|b| b.row.is_notes())
+        });
         // Only a roll has a wheel of its own.
         if !theirs || !rolling && ui.rect_contains_pointer(canvas) {
             self.navigate(ui, &resp, canvas, rows.content_h());
@@ -605,9 +589,6 @@ impl<'a> Arrange<'a> {
         out.extend(self.stretch_marks(ui, canvas, &rows, &vis, over, placing, going));
         out.extend(self.lanes(ui, canvas, &rows, &vis));
         out.extend(self.take_rows(ui, canvas, &rows, &vis));
-        if let Some((rect, target)) = inline {
-            out.extend(self.inline_roll(ui, rect, target));
-        }
         if !theirs {
             if let Some(going) = &moment {
                 out.extend(self.carry_moment(ui, &resp, canvas, going));
@@ -635,6 +616,8 @@ impl<'a> Arrange<'a> {
             Self::paint_welcome(ui, canvas);
         }
         out.extend(self.paint_headers(ui, headers, &rows));
+        // After the headers, since their keys are in that column.
+        out.extend(self.open_notes(ui, headers.union(canvas), canvas.min.x, &rows, content));
         crate::header::edge(ui, headers, full.width(), self.headers.width);
         out.extend(self.drops(ui, canvas, headers, &rows));
         out.extend(self.loop_drops(ui, canvas, &rows));
@@ -1090,58 +1073,20 @@ impl<'a> Arrange<'a> {
         out
     }
 
-    // -- the inline roll ---------------------------------------------------
-
-    /// Where the inline roll goes, if it is showing and its track is on screen.
-    fn inline_rect(&self, canvas: Rect, rows: &Rows) -> Option<(Rect, PianoTarget)> {
-        let target = self.inline?;
-        let row = self.doc.tracks.iter().position(|t| t.id == target.track)?;
-        let band = rows.find(Row::Track(row))?;
-        let rect = Rect::from_min_size(
-            pos2(canvas.min.x, canvas.min.y + band.top + 1.0),
-            vec2(canvas.width(), band.h - 2.0),
-        );
-        Some((rect.intersect(canvas), target))
-    }
-
-    /// The roll, drawn in the track row, sharing this canvas's time axis.
-    ///
-    /// No gutter and no velocity lane: the track header is already in that
-    /// column and a row has no room for a second strip. Otherwise the same
-    /// widget and the same gestures — see [`Roll`].
-    fn inline_roll(&mut self, ui: &mut Ui, rect: Rect, target: PianoTarget) -> Vec<Intent> {
-        let Some(state) = self.inline_state.as_deref_mut() else {
-            return Vec::new();
-        };
-        Roll {
-            doc: self.doc,
-            sel: self.sel,
-            transient: self.transient,
-            snap: self.notes,
-            tools: &mut self.tools,
-            open: self.inline_open,
-            target,
-            view: self.view,
-            state,
-            own_time: false,
-            ids: self.ids,
-            focus: self.focus,
-            gutter: 0.0,
-            velocity: false,
-            // No lane inline, so nothing to remember about one.
-            lane: &mut crate::piano::LaneView::default(),
-            lanes: self.lanes,
-            param_names: None,
-            detached: false,
-            // Inline, the row is too small for a key to read.
-            scale: None,
-            harmony: None,
-            fit: self.fit,
-            growing: self.growing,
-            kit: self.inline_kit,
-            more: Default::default(),
-        }
-        .show_in(ui, rect)
+    /// The rows of this frame, from `scroll` down.
+    fn rows(&self, scroll: f32, height: f32) -> Rows {
+        Rows::of(
+            self.doc,
+            self.shown,
+            self.open,
+            self.takes_open,
+            |t| self.note_rows.get(&t).map(|n| n.h),
+            self.view.row_h,
+            LANE_H,
+            &self.lanes.heights,
+            scroll,
+            height,
+        )
     }
 
     // -- gestures ----------------------------------------------------------
@@ -1376,6 +1321,7 @@ impl<'a> Arrange<'a> {
                 let (x, y) = (p.x - canvas.min.x, p.y - canvas.min.y);
                 match self.at(rows, x, y) {
                     Some(h) => Some(Under::Clip(h.track, h.clip)),
+                    None if rows.at(y).is_none() && y >= 0.0 => Some(Under::Nothing),
                     None => {
                         let band = rows.at(y).filter(|b| b.row.is_track())?;
                         let t = self.strip(band.row);
@@ -1419,9 +1365,20 @@ impl<'a> Arrange<'a> {
         resp.context_menu(|ui| {
             match under {
                 Under::Time => {}
+                Under::Nothing => {
+                    ui.small("New track");
+                    self.new_tracks(ui, &mut out);
+                    ui.separator();
+                    let (_, all) =
+                        crate::transport::staying_under("Show on the Timeline").ui(ui, offer::shows);
+                    out.extend(all.into_iter().flat_map(|i| i.inner).map(Intent::act));
+                }
                 Under::Clip(track, clip) => {
                     let t = self.doc.track(track);
                     let midi = t.is_some_and(|t| t.clips.iter().any(|c| c.id == clip));
+                    if midi && offer::row_on(ui, "Edit Notes Here", "view.toggle-inline") {
+                        out.push(Intent::act("view.toggle-inline"));
+                    }
                     if midi && offer::row(ui, "Open in Piano Roll", "view.open-piano") {
                         out.push(Intent::cursor(Edit::Focus(Focus::Piano(PianoTarget {
                             track,
@@ -1701,18 +1658,7 @@ impl<'a> Arrange<'a> {
             if let Some(row) = rows.at(y).filter(|b| b.row.is_track()) {
                 let t = self.strip(row.row);
                 if t.kind == TrackKind::Midi {
-                    let (start, len) = self.free_bar(t, self.view.tick_at(x));
-                    let clip = self.ids.clip();
-                    let mut sel = self.sel.clone();
-                    sel.select_clip(t.id, clip);
-                    out.push(Intent::Command(vec![ClipCommand::AddMidi {
-                        track: t.id,
-                        clip,
-                        start,
-                        len,
-                    }
-                    .into()]));
-                    out.push(Intent::cursor(Edit::Selection(sel)));
+                    out.extend(self.new_clip(t, self.view.tick_at(x)));
                 }
             }
             return out;
@@ -2561,18 +2507,7 @@ impl<'a> Arrange<'a> {
     /// Scroll by the least that has all of `lane` in sight, and its track too if
     /// there is room for both.
     fn scroll_to_lane(&mut self, lane: LaneId, height: f32, content: f32) {
-        let heights = &self.lanes.heights;
-        let all = Rows::of(
-            self.doc,
-            self.shown,
-            self.open,
-            self.takes_open,
-            self.view.row_h,
-            LANE_H,
-            heights,
-            0.0,
-            f32::INFINITY,
-        );
+        let all = self.rows(0.0, f32::INFINITY);
         let here = all.bands().iter().find(|b| match b.row {
             Row::Lane { lane: j, .. } => {
                 let lanes = &crate::rows::strip(self.doc, b.row).lanes;
@@ -2773,13 +2708,6 @@ impl<'a> Arrange<'a> {
         grid::paint(&p, tracks, self.view, lines, &subs);
 
         for b in rows.bands().iter().filter(|b| b.row.is_track()) {
-            // The inline roll covers its whole row.
-            if self
-                .inline
-                .is_some_and(|t| t.track == self.strip(b.row).id)
-            {
-                continue;
-            }
             self.paint_folded(&p, canvas, vis, *b);
             self.paint_clips(&p, &columns, vis, *b, live, placing, going);
             let t = self.strip(b.row);
@@ -3061,7 +2989,9 @@ impl<'a> Arrange<'a> {
         // Measured against the clip's **true** width, not the clipped one,
         // so a long clip's notes do not vanish as it scrolls off screen.
         let full_w = self.view.width(c.start, c.start + c.len);
-        if full_w >= MIN_NOTES_W && r.height() >= MIN_NOTES_H && !c.notes.is_empty() {
+        // Its notes are under it while they are open.
+        let room = r.height() >= MIN_NOTES_H && r.height() > crate::rows::TITLES_H;
+        if full_w >= MIN_NOTES_W && room && !c.notes.is_empty() {
             paint_notes(p, under_name(r, c.name.as_deref()), canvas, c, self.view);
         }
         if let Some(name) = c.name.as_deref().filter(|_| r.width() >= MIN_LABEL_W) {
@@ -3258,6 +3188,16 @@ impl<'a> Arrange<'a> {
                 true => theme::row_focus(),
                 false => theme::row_alt(),
             };
+            // Over its open notes too, beside their keys; and said once, for
+            // whichever of the two rows is on screen.
+            let Some(r) = self.beside_notes(rows, b, r) else {
+                continue;
+            };
+            let whole = r;
+            let r = Rect::from_min_max(
+                r.min,
+                pos2(r.max.x - self.keys_w(t.id, rect.width()), r.max.y.min(r.min.y + HEADER_MOST)),
+            );
             if t.id == TrackId::MASTER {
                 out.extend(self.masters_header(ui, &p, r, fill));
                 continue;
@@ -3266,10 +3206,10 @@ impl<'a> Arrange<'a> {
                 true => crate::growing::header(fill),
                 false => fill,
             };
-            p.rect_filled(r, 2.0, fill);
+            p.rect_filled(whole, 2.0, fill);
             if let Some(c) = t.colour {
                 p.rect_filled(
-                    Rect::from_min_size(r.min, vec2(COLOUR_BAR_W, r.height())),
+                    Rect::from_min_size(r.min, vec2(COLOUR_BAR_W, whole.height())),
                     1.0,
                     theme::rgb(c),
                 );
@@ -3279,7 +3219,7 @@ impl<'a> Arrange<'a> {
                 let bus = self.doc.track(to).filter(|b| b.kind == TrackKind::Bus);
                 if let Some(bus) = bus {
                     let at = r.min + vec2(COLOUR_BAR_W + 0.5, 0.0);
-                    let bar = Rect::from_min_size(at, vec2(1.5, r.height()));
+                    let bar = Rect::from_min_size(at, vec2(1.5, whole.height()));
                     p.rect_filled(bar, 0.0, bus.colour.map_or(theme::text_dim(), theme::rgb));
                 }
             }
@@ -3345,7 +3285,7 @@ impl<'a> Arrange<'a> {
             // declared after it, so they are on top and take their own clicks.
             // Dragged, it takes the track somewhere else in the list.
             let click = ui.interact(
-                r,
+                whole,
                 ui.id().with(("hdr", b.row.track())),
                 Sense::click_and_drag(),
             );
@@ -3541,25 +3481,34 @@ impl<'a> Arrange<'a> {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
         egui::containers::menu::MenuButton::from_button(button)
             .ui(&mut child, |ui| {
-                for (id, label) in [
-                    ("track.add-midi", "MIDI Track"),
-                    ("track.add-drums", "Drum Track"),
-                    ("track.add-audio", "Audio Track"),
-                    ("track.add-bus", "Bus"),
-                    ("track.add-external", "External Instrument"),
-                    ("reference.add", "Reference Song…"),
-                ] {
-                    if ui.button(label).clicked() {
-                        out.push(Intent::act(id));
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                out.extend(saved_tracks(ui, self.saved_tracks));
+                self.new_tracks(ui, &mut out);
             })
             .0
             .on_hover_text("Add a track");
         out
+    }
+
+    /// The kinds of track there are to add, and what a new one is like.
+    fn new_tracks(&self, ui: &mut Ui, out: &mut Vec<Intent>) {
+        for (id, label) in [
+            ("track.add-midi", "MIDI Track"),
+            ("track.add-drums", "Drum Track"),
+            ("track.add-audio", "Audio Track"),
+            ("track.add-bus", "Bus"),
+            ("track.add-external", "External Instrument"),
+            ("reference.add", "Reference Song…"),
+        ] {
+            if ui.button(label).clicked() {
+                out.push(Intent::act(id));
+                ui.close();
+            }
+        }
+        ui.separator();
+        out.extend(saved_tracks(ui, self.saved_tracks));
+        ui.separator();
+        if offer::tick(ui, "New Tracks Get a Random Colour", "audio.random-colours") {
+            out.push(Intent::act("audio.random-colours"));
+        }
     }
 
     /// The master channel's row: its name, to pick it by, and the chip that
@@ -3610,7 +3559,6 @@ impl<'a> Arrange<'a> {
         // A row with no room for a line of them has the ones that are on, over
         // the end of the name: a muted track must not look like any other.
         let short = r.height() < 34.0;
-        let w = 22.0;
         let y = match short {
             true => r.center().y - 7.5,
             false => r.max.y - 18.0,
@@ -3629,6 +3577,10 @@ impl<'a> Arrange<'a> {
             // show.
             ("A", open, theme::lane_curve(), "view.toggle-automation"),
         ];
+        if t.kind == TrackKind::Midi {
+            let written = self.note_rows.contains_key(&t.id);
+            chips.push(("N", written, theme::lane_curve(), "view.toggle-inline"));
+        }
         // A bus that others play into has, where a track is armed, what folds
         // them away under it.
         let folded = self.shown.behind(t.id) > 0;
@@ -3661,13 +3613,15 @@ impl<'a> Arrange<'a> {
             chips.retain(|(i, _)| !short || group || *i != 2);
         }
         let all = chips.len();
+        // Narrower where there are many of them, so that there is room for all.
+        let most = chips.last().map_or(1, |(i, _)| i + 1) as f32;
+        let w = ((r.width() - 6.0) / most - 3.0).clamp(10.0, 22.0);
         for (place, (i, (glyph, on, color, action))) in chips.into_iter().enumerate() {
             let x = match short {
                 true => r.max.x - 6.0 - (all - place) as f32 * (w + 3.0),
                 false => r.min.x + 6.0 + i as f32 * (w + 3.0),
             };
             let cr = Rect::from_min_size(pos2(x, y), vec2(w, 15.0));
-            // To the point, because all six fit exactly.
             if cr.max.x > r.max.x + 0.5 {
                 break;
             }
@@ -3687,6 +3641,7 @@ impl<'a> Arrange<'a> {
                 "R" => ("Arm", crate::abbrev::ARM.text()),
                 "▸" | "▾" => ("Fold", fold_tip(self.shown.behind(t.id))),
                 "A" => ("Automation", crate::abbrev::AUTOMATION.text()),
+                "N" => ("Notes", crate::abbrev::NOTES.text()),
                 "T" => ("Takes", crate::abbrev::TAKES.text()),
                 _ => (
                     "Version",
@@ -3739,6 +3694,8 @@ impl<'a> Arrange<'a> {
         let r = Align2::RIGHT_CENTER.anchor_size(at, text.size());
         let button = r.expand2(vec2(4.0, 2.0));
         let resp = ui.interact(button, evenness_id(), Sense::click());
+        let mut asked = Vec::new();
+        resp.context_menu(|ui| self.about_time(ui, &mut asked));
         let (fill, ink) = match resp.hovered() {
             true => (theme::row_focus(), theme::text()),
             false => (theme::row(), theme::text_dim()),
@@ -3935,6 +3892,36 @@ impl<'a> Arrange<'a> {
     /// in at the playhead from the Transport menu, and a loop was an alt-drag
     /// nobody is told about. (A marker chip has a menu of its own, and wins
     /// the click.)
+    /// The switches of the time axis itself: how it is laid out, whether it keeps
+    /// up with the song, and what is shown along it.
+    fn about_time(&self, ui: &mut Ui, out: &mut Vec<Intent>) {
+        for (label, verb) in [
+            ("Timeline Even in Seconds", "view.toggle-seconds"),
+            ("Follow the Playhead", "view.toggle-follow"),
+        ] {
+            if offer::tick(ui, label, verb) {
+                out.push(Intent::act(verb));
+            }
+        }
+        let (_, inner) = crate::transport::staying_under("Show on the Timeline").ui(ui, offer::shows);
+        out.extend(inner.into_iter().flat_map(|i| i.inner).map(Intent::act));
+    }
+
+    /// The names at the left of the ruler and of the lanes under it: a right-click
+    /// on any of them is about what is shown there.
+    fn names_menu(&self, ui: &Ui, names: Rect) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let resp = ui.interact(names, crate::pane::id("lane-names"), Sense::click());
+        crate::a11y::button(&resp, "What the timeline shows");
+        let resp = resp.on_hover_text("Right-click: what is shown here");
+        let menu = egui::Popup::context_menu(&resp)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        if let Some(asked) = menu.show(offer::shows) {
+            out.extend(asked.inner.into_iter().map(Intent::act));
+        }
+        out
+    }
+
     fn ruler_menu(&self, ui: &Ui, rect: Rect, ruler: &Response) -> Vec<Intent> {
         let mut out = Vec::new();
         // Where the press was, kept while the menu is open: by the time a row
@@ -3951,11 +3938,15 @@ impl<'a> Arrange<'a> {
         };
         let here = Intent::Live(TransientCommand::Locate { at });
         ruler.context_menu(|ui| {
+            self.about_time(ui, &mut out);
+            ui.separator();
             // The two that are the playhead's verbs, with the playhead put
             // here first: the marker one asks for its name in the palette.
             for (label, verb) in [
                 ("Play from Here", "transport.play"),
                 ("Add Marker Here…", "marker.add-at-playhead"),
+                ("Add Tempo Change Here…", "tempo.add-segment-at-playhead"),
+                ("Add Time Signature Here…", "tempo.add-time-signature-at-playhead"),
             ] {
                 if ui.button(label).clicked() {
                     out.push(here.clone());

@@ -686,6 +686,9 @@ pub struct Settings {
     pub plugin_strip: bool,
     /// How wide the arrangement's track headers are — see [`crate::header`].
     pub header_width: f32,
+    /// How tall the notes of a track open on the timeline, as they were last
+    /// dragged — see [`crate::arrange::notes`].
+    pub notes_height: Option<f32>,
     /// Whether New, Open, Open Recent and a project from the sidebar go into a
     /// tab of their own rather than replacing the project in front. On out of
     /// the box: it is the choice that loses nothing. (A project nobody has
@@ -801,6 +804,7 @@ impl Default for Settings {
             window_keys: true,
             plugin_strip: true,
             header_width: crate::header::NARROW,
+            notes_height: None,
             open_in_tabs: true,
             theme: crate::theme::Theme::Dark,
             harmony: Default::default(),

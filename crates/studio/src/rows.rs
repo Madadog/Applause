@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use applause_edit::ops::groups::Shown;
 use applause_model::document::Document;
 use applause_model::ids::{LaneId, TrackId};
-use applause_model::track::Track;
+use applause_model::track::{Track, TrackKind};
 
 /// A row's identity, as indices into the document.
 ///
@@ -34,6 +34,9 @@ pub enum Row {
     /// One row of stashed takes, drawn under its track — see
     /// [`crate::takes`].
     Take { track: usize, row: usize },
+    /// The track's notes, open to be written on, right under its clips: see
+    /// [`crate::arrange::notes`].
+    Notes { track: usize },
 }
 
 impl Row {
@@ -41,7 +44,7 @@ impl Row {
     pub fn track(self) -> usize {
         match self {
             Row::Track(i) => i,
-            Row::Lane { track, .. } | Row::Take { track, .. } => track,
+            Row::Lane { track, .. } | Row::Take { track, .. } | Row::Notes { track } => track,
         }
     }
 
@@ -57,6 +60,10 @@ impl Row {
     pub fn is_take(self) -> bool {
         matches!(self, Row::Take { .. })
     }
+
+    pub fn is_notes(self) -> bool {
+        matches!(self, Row::Notes { .. })
+    }
 }
 
 /// The strip a row belongs to: a track, or past the last of them the master
@@ -65,6 +72,10 @@ pub fn strip(doc: &Document, row: Row) -> &Track {
     let track = doc.tracks.get(row.track());
     track.unwrap_or(&doc.master.strip)
 }
+
+/// How tall a track's own row is while its notes are open under it: its clips'
+/// names, to take hold of them by.
+pub const TITLES_H: f32 = 20.0;
 
 /// How tall the master channel's own row is: its name, over its lanes.
 pub const MASTER_H: f32 = 22.0;
@@ -106,13 +117,15 @@ impl Rows {
     /// `open` is the set of tracks showing their automation lanes and `takes`
     /// the set showing their stashed takes (window state, not the document's).
     /// A lane is as tall as it has been `dragged`, and `lane_h` if it never
-    /// was; a take row is as tall as that too.
+    /// was; a take row is as tall as that too. `notes` is how tall the notes of
+    /// a track are that has them open.
     #[allow(clippy::too_many_arguments)]
     pub fn of(
         doc: &Document,
         shown: &Shown,
         open: &BTreeSet<TrackId>,
         takes: &BTreeSet<TrackId>,
+        notes: impl Fn(TrackId) -> Option<f32>,
         row_h: f32,
         lane_h: f32,
         dragged: &BTreeMap<LaneId, f32>,
@@ -133,12 +146,18 @@ impl Rows {
             if shown.hides(t.id) {
                 continue;
             }
+            let written = notes(t.id).filter(|_| t.kind == TrackKind::Midi);
             let h = match i < doc.tracks.len() {
+                true if written.is_some() => TITLES_H,
                 true => row_h,
                 false => MASTER_H,
             };
             push(Row::Track(i), y, h);
             y += h;
+            if let Some(h) = written {
+                push(Row::Notes { track: i }, y, h);
+                y += h;
+            }
             if takes.contains(&t.id) {
                 for row in 0..crate::takes::rows(t) {
                     push(Row::Take { track: i, row }, y, lane_h);
@@ -212,7 +231,7 @@ mod tests {
     use super::*;
     use applause_model::automation::{AutomationCommand, AutomationTarget};
     use applause_model::ids::LaneId;
-    use applause_model::track::{TrackCommand, TrackKind};
+    use applause_model::track::TrackCommand;
 
     /// Four tracks; the second has two automation lanes.
     fn doc() -> (Document, Vec<TrackId>) {
@@ -253,7 +272,7 @@ mod tests {
         height: f32,
     ) -> Rows {
         let shown = Shown::of(doc, &BTreeSet::new());
-        Rows::of(doc, &shown, lanes, takes, row_h, lane_h, dragged, scroll_y, height)
+        Rows::of(doc, &shown, lanes, takes, |_| None, row_h, lane_h, dragged, scroll_y, height)
     }
 
     fn open(of: &[TrackId]) -> BTreeSet<TrackId> {
@@ -460,9 +479,24 @@ mod tests {
         }
         let shown = Shown::of(&doc, &open(&[ids[2]]));
         let none = BTreeMap::new();
-        let r = Rows::of(&doc, &shown, &open(&ids), &open(&[]), 60.0, 30.0, &none, 0.0, 1000.0);
+        let r = Rows::of(&doc, &shown, &open(&ids), &open(&[]), |_| None, 60.0, 30.0, &none, 0.0, 1000.0);
         let rows: Vec<Row> = r.bands().iter().map(|b| b.row).collect();
         assert_eq!(rows, [Row::Track(0), Row::Track(2)]);
         assert_eq!(r.content_h(), 120.0);
+    }
+
+    #[test]
+    fn a_track_with_its_notes_open_is_its_clips_names_and_the_notes() {
+        let (doc, ids) = doc();
+        let shown = Shown::of(&doc, &BTreeSet::new());
+        let none = BTreeSet::new();
+        let notes = |t| (t == ids[1]).then_some(200.0);
+        let (lanes, scroll, h) = (BTreeMap::new(), 0.0, 2000.0);
+        let rows = Rows::of(&doc, &shown, &none, &none, notes, 64.0, 40.0, &lanes, scroll, h);
+        assert_eq!(rows.content_h(), 3.0 * 64.0 + TITLES_H + 200.0);
+        let at = |row| rows.find(row).map(|b| (b.top, b.h));
+        assert_eq!(at(Row::Track(1)), Some((64.0, TITLES_H)));
+        assert_eq!(at(Row::Notes { track: 1 }), Some((64.0 + TITLES_H, 200.0)));
+        assert_eq!(rows.track_at(200.0), Some(1));
     }
 }

@@ -145,7 +145,7 @@ per_project! {
         layout: Layout,
         before_piano: Layout,
         sheet: crate::sheet::State,
-        inline: bool,
+        note_rows: crate::arrange::notes::Rows,
         open: BTreeSet<TrackId>,
         takes_open: BTreeSet<TrackId>,
         /// Its lanes' heights and whatever is being done to one. The tool in
@@ -184,7 +184,6 @@ per_project! {
         naming_preset: Option<(super::Naming, String)>,
         canvas_w: f32,
         fit_roll_time: bool,
-        row_h_before: Option<f32>,
         untitled: u32,
         visualiser: crate::visualiser::Visualiser,
         graph: crate::graph::Graph,
@@ -658,6 +657,9 @@ impl App {
         match asked {
             Asked::Show(id) => self.switch_to(id),
             Asked::Close(id) => self.close_tab(id),
+            Asked::InTabs => {
+                self.run("audio.projects-in-tabs", None);
+            }
             Asked::New => {
                 self.new_tab();
             }

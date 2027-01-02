@@ -412,6 +412,10 @@ impl SectionsLane<'_> {
             ui.separator();
             row(ui, "Move to Playhead", "marker.move-selected-to-playhead");
             row(ui, "Remove", "marker.remove-selected");
+            if section {
+                ui.separator();
+                row(ui, "Hide the Song Sections", "view.toggle-sections");
+            }
         });
         out.extend(begin.into_iter().flatten());
     }

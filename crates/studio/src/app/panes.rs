@@ -24,10 +24,12 @@
 
 use egui::{Align2, CursorIcon, FontId, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 
-use applause_model::ids::{ClipId, IdAlloc};
+use applause_edit::GridOf;
+use applause_model::ids::{IdAlloc, TrackId};
 
 use super::{App, Layout, ROLL_H, ROLL_MIN_H};
 use crate::arrange::Arrange;
+use crate::grids::Shown;
 use crate::intent::Intent;
 use crate::tabs::TabId;
 use crate::theme;
@@ -402,7 +404,6 @@ impl App {
             self.shown_last.clone_from(&targets);
         }
         let groups = self.roll_groups(&targets);
-        let inline = self.inline.then(|| self.piano_target()).flatten();
 
         // The split pane stays open with nothing to show — it is toggled, not
         // summoned by a clip — and follows the selection while it is open.
@@ -446,20 +447,16 @@ impl App {
                 return;
             }
 
-            let inline_open: Vec<ClipId> = inline
-                .and_then(|t| groups.iter().find(|(_, open)| open.contains(&t.clip)))
-                .map(|(_, open)| open.clone())
-                .unwrap_or_default();
-            let inline_kit = inline.and_then(|t| {
-                let kit = self.kits.shown(&self.session, t.track)?;
-                Some(kit.only(t.track))
-            });
+            let written = self.written();
             let kits = self.kits.signs(&self.session);
             let marks = crate::apart::Marks::of(&self.session);
             let showing = self.showing_editors();
             let saved_tracks = self.kept_in("track.add-saved");
-            let inline_state = inline.map(|t| self.rolls.entry(t.track).or_default());
             let was_w = self.settings.header_width;
+            let tall = |rows: &crate::arrange::notes::Rows| -> Vec<(TrackId, f32)> {
+                rows.iter().map(|(t, n)| (*t, n.h)).collect()
+            };
+            let were = tall(&self.note_rows);
             let folded = &self.session.prefs().folded;
             let shown = applause_edit::ops::groups::Shown::of(self.session.document(), folded);
             out.extend(
@@ -471,14 +468,12 @@ impl App {
                     silenced: self.session.document().silenced_by_solo(),
                     snap: self.driver.edit.snap,
                     notes: self.driver.edit.notes,
-                    tools: self.settings.roll_tools,
+                    tools: &mut self.settings.roll_tools,
                     renaming: &mut self.renaming,
                     view: &mut self.view,
                     ids,
-                    inline,
-                    inline_state,
-                    inline_open: &inline_open,
-                    inline_kit: inline_kit.as_ref(),
+                    note_rows: &mut self.note_rows,
+                    written,
                     kits: &kits,
                     fit: self.settings.roll_fit,
                     focus: self.driver.edit.focus,
@@ -525,7 +520,55 @@ impl App {
             );
             // Written down when the edge is let go.
             self.browsers_changed |= self.settings.header_width != was_w;
+            // The next track's notes open as tall as the last were made.
+            let now = tall(&self.note_rows);
+            if let Some((_, h)) = now.iter().find(|n| !were.contains(n)) {
+                self.settings.notes_height = Some(*h);
+                self.browsers_changed = true;
+            }
         });
+        out
+    }
+
+    /// What there is to know of each track whose notes are open on the timeline.
+    fn written(&mut self) -> Vec<crate::arrange::notes::Written> {
+        let tracks: Vec<TrackId> = self.note_rows.keys().copied().collect();
+        if tracks.is_empty() {
+            return Vec::new();
+        }
+        let behind = self.behind.notes(&self.session);
+        let asked = self.driver.edit.focus.piano().filter(|t| self.in_row(*t)).map(|t| t.track);
+        let mut out = Vec::new();
+        for track in tracks {
+            let kit = self.kits.shown(&self.session, track).map(|k| k.only(track));
+            let doc = self.session.document();
+            let harmony = match kit {
+                Some(_) => None,
+                None => self.harmony.in_roll(doc, track, self.settings.harmony),
+            };
+            let sung = match self.settings.roll_tools.sounds {
+                true => self.sung.of(&self.session, track),
+                false => None,
+            };
+            let edit = &self.driver.edit;
+            let lines = self.settings.roll_tools.snap_to == crate::settings::SnapTo::Lines;
+            let more = crate::piano::More {
+                heard: Some(edit.heard.clone()),
+                revision: self.session.revision(),
+                grid: Some(Shown::of(edit, self.session.prefs(), GridOf::Notes, lines)),
+                groove: edit.groove,
+                typing: self.step.on,
+                lit: self.roll_keys.lit(doc, &self.boards, track, kit.as_ref()),
+                named: self.roll_keys.named(doc, track),
+                sung,
+                behind: behind.iter().filter(|b| b.track != track).cloned().collect(),
+                // Where no pane has it, a panel asked for opens here.
+                ask: (asked == Some(track)).then(|| self.shape_ask.take()).flatten(),
+                ..Default::default()
+            };
+            let scale = self.session.prefs().scale;
+            out.push(crate::arrange::notes::Written { track, kit, scale, harmony, more });
+        }
         out
     }
 }

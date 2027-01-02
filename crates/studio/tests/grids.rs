@@ -494,8 +494,7 @@ fn a_loop_is_drawn_on_the_grid_though_alt_is_what_draws_it() {
 #[test]
 fn notes_in_a_tracks_row_have_their_grid_on_the_bar() {
     let (mut a, track, clip) = open(Tool::Cursor, Layout::Arrange);
-    a.inline = true;
-    a.view.row_h = 132.0;
+    a.note_rows.insert(track, applause_studio::arrange::notes::Open::new(240.0));
     a.driver.edit.focus = Focus::Piano(applause_edit::focus::PianoTarget { track, clip });
     let mut hand = Hand::at(a, FULL);
     assert!(hand.says("Note grid: 1/16"));

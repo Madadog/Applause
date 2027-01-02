@@ -180,6 +180,10 @@ impl TempoLane<'_> {
             }
             ui.separator();
             out.extend(gradual(ui, self.map, at));
+            ui.separator();
+            if crate::offer::row(ui, "Hide the Tempo Lane", "view.toggle-tempo") {
+                out.push(Intent::act("view.toggle-tempo"));
+            }
         });
 
         let segments = self.map.segments();

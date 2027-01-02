@@ -2041,11 +2041,19 @@ const ARR_Y0: f32 = PANEL_Y0 + applause_studio::arrange::top_h(true, true, true)
 /// The middle of the arrangement's ruler, and of the tempo lane under it.
 const RULER_Y: f32 = PANEL_Y0 + 7.0;
 const TEMPO_Y: f32 = PANEL_Y0 + applause_studio::arrange::top_h(true, false, false) + TEMPO_H * 0.5;
-/// The track row an inline roll is drawn in, when `row_h` is 132.
-const INLINE_H: f32 = 130.0;
+/// How tall the open notes of a track are in these tests, where their canvas is
+/// under the top of the track, and how much of them that is.
+const NOTES_H: f32 = 240.0;
+const NOTES_Y: f32 = applause_studio::rows::TITLES_H + applause_studio::piano::STRIP_H;
+const NOTES_CANVAS_H: f32 = NOTES_H - 1.0 - applause_studio::piano::STRIP_H - 40.0;
+
+/// Open the notes of a track on the timeline.
+fn open_notes(a: &mut App, track: TrackId) {
+    a.note_rows.insert(track, applause_studio::arrange::notes::Open::new(NOTES_H));
+}
 
 #[test]
-fn an_inline_roll_takes_the_clicks_that_land_in_its_row() {
+fn notes_open_on_the_timeline_take_the_clicks_that_land_in_them() {
     // The placement that shares a canvas with something else, which is the one
     // that can go wrong: the arrangement's own click handler covers the same
     // pixels, and if both act on a press the click selects a clip *and* a note,
@@ -2057,8 +2065,7 @@ fn an_inline_roll_takes_the_clicks_that_land_in_its_row() {
     sel.select_clip(track, clip);
     a.driver.edit.selection = sel;
     a.settings.roll_tools.tool = Tool::Cursor;
-    a.inline = true;
-    a.view.row_h = 132.0;
+    open_notes(&mut a, track);
     a.view.px_per_beat = 150.0;
     a.mixer = false;
     let mut h = app(a);
@@ -2067,9 +2074,10 @@ fn an_inline_roll_takes_the_clicks_that_land_in_its_row() {
     let mid = n.start + MusicalTime(n.len.0 / 2);
     let (x, y) = {
         let s = h.state();
+        let pitch = s.note_rows[&track].state.pitch;
         (
             ARR_X0 + s.view.x_of(clip_start(&h, clip) + mid),
-            ARR_Y0 + 1.0 + s.pitch().y_of(n.pitch, INLINE_H) + s.pitch().key_h * 0.5,
+            ARR_Y0 + NOTES_Y + pitch.y_of(n.pitch, NOTES_CANVAS_H) + pitch.key_h * 0.5,
         )
     };
     click(&mut h, pos2(x, y));
@@ -2077,7 +2085,7 @@ fn an_inline_roll_takes_the_clicks_that_land_in_its_row() {
     assert_eq!(
         h.state().driver.edit.focus,
         Focus::Piano(PianoTarget { track, clip }),
-        "a click in the inline roll did not reach it"
+        "a click in the open notes did not reach it"
     );
     assert!(
         h.state()
@@ -2091,49 +2099,7 @@ fn an_inline_roll_takes_the_clicks_that_land_in_its_row() {
 }
 
 #[test]
-fn an_inline_roll_shows_the_rest_of_its_track_and_opens_what_is_pressed() {
-    // The inline roll *is* its row: the arrangement paints no clips under it.
-    // The roll left the track's other clips out too ("already drawn in the
-    // row around it"), so the rest of the track vanished while one clip was
-    // being edited — and a press on the blank where a clip was still opened
-    // it. They are drawn now (the `piano-inline` picture has one), and this is
-    // the half a picture cannot show: what a press on one does.
-    let mut a = App::demo(Shape::demo());
-    let track = a.session.document().tracks[0].id;
-    let (c0, c1) = {
-        let clips = &a.session.document().tracks[0].clips;
-        (clips[0].id, clips[1].id)
-    };
-    let mut sel = applause_edit::Selection::new();
-    sel.select_clip(track, c0);
-    a.driver.edit.selection = sel;
-    a.settings.roll_tools.tool = Tool::Cursor;
-    a.inline = true;
-    a.view.row_h = 132.0;
-    a.mixer = false;
-    let mut h = app(a);
-    h.run();
-
-    let other = h.state().session.document().tracks[0].clips[1].clone();
-    let x = ARR_X0
-        + h.state()
-            .view
-            .x_of(other.start + MusicalTime(other.len.0 / 2));
-    assert!(x < 1200.0, "the second clip is meant to be on screen");
-    click(&mut h, pos2(x, ARR_Y0 + INLINE_H * 0.5));
-    h.run();
-
-    let sel = &h.state().driver.edit.selection;
-    assert!(
-        sel.clips().contains(c1) && !sel.clips().contains(c0),
-        "pressing the track's other clip in the inline roll opens it in place of the first"
-    );
-}
-
-#[test]
-fn the_click_that_opens_a_ghost_clip_does_not_also_draw_in_it() {
-    // With the pencil out, the press opened the ghost and the click that
-    // finished it then found itself inside an open clip and wrote a note.
+fn every_clip_of_a_track_can_be_written_in_while_its_notes_are_open() {
     let mut a = App::demo(Shape::demo());
     let track = a.session.document().tracks[0].id;
     let c0 = a.session.document().tracks[0].clips[0].id;
@@ -2141,49 +2107,148 @@ fn the_click_that_opens_a_ghost_clip_does_not_also_draw_in_it() {
     sel.select_clip(track, c0);
     a.driver.edit.selection = sel;
     a.settings.roll_tools.tool = Tool::Pencil;
-    a.inline = true;
-    a.view.row_h = 132.0;
+    open_notes(&mut a, track);
     a.mixer = false;
     let mut h = app(a);
     h.run();
 
     let other = h.state().session.document().tracks[0].clips[1].clone();
-    let x = ARR_X0
-        + h.state()
-            .view
-            .x_of(other.start + MusicalTime(other.len.0 / 2));
+    let x = ARR_X0 + h.state().view.x_of(other.start + MusicalTime(other.len.0 / 2));
+    assert!(x < 1200.0, "the second clip is meant to be on screen");
     let count =
         |h: &Harness<'static, App>| h.state().session.document().tracks[0].clips[1].notes.len();
     let before = count(&h);
-    // Near the top of the row: a high pitch, where the demo has no notes.
-    let p = pos2(x, ARR_Y0 + 10.0);
-    click(&mut h, p);
+    // Near the top: a high pitch, where the demo has no notes.
+    click(&mut h, pos2(x, ARR_Y0 + NOTES_Y + 10.0));
     h.run();
-    assert!(
-        h.state().driver.edit.selection.clips().contains(other.id),
-        "the click did not open the ghost"
-    );
-    assert_eq!(
-        count(&h),
-        before,
-        "the click that opened the clip also drew in it"
-    );
-
-    // Open now, the next click draws as the pencil does.
-    click(&mut h, p);
-    h.run();
-    assert_eq!(
-        count(&h),
-        before + 1,
-        "a click in the opened clip did not draw"
-    );
+    assert_eq!(count(&h), before + 1, "the click drew nothing in the second clip");
+    let edit = &h.state().driver.edit;
+    let here = PianoTarget { track, clip: other.id };
+    assert_eq!(edit.focus, Focus::Piano(here), "what is pasted goes to the first clip");
+    assert!(edit.selection.clips().contains(other.id));
 }
 
 #[test]
-fn the_arrangement_does_not_also_act_on_a_click_inside_the_inline_roll() {
+fn the_notes_of_one_track_open_by_its_button_and_the_others_keep_their_height() {
+    let mut a = App::demo(Shape::demo());
+    a.mixer = false;
+    let (t0, name) = {
+        let t = &a.session.document().tracks[0];
+        (t.id, t.name.clone())
+    };
+    let next = a.session.document().tracks[1].name.clone();
+    let mut h = app(a);
+    h.run();
+    let row_h = h.state().view.row_h;
+    let top = |h: &Harness<'static, App>| {
+        h.get_by_label(&format!("Track {next}")).rect().min.y
+    };
+    let was = top(&h);
+    h.get_by_label(&format!("Notes {name}")).click();
+    h.run();
+    assert_eq!(h.state().note_rows.keys().copied().collect::<Vec<_>>(), [t0]);
+    assert_eq!(h.state().view.row_h, row_h);
+    let opened = applause_studio::rows::TITLES_H + applause_studio::arrange::notes::NOTES_H;
+    assert!((top(&h) - was - (opened - row_h)).abs() < 1.5);
+
+    // Dragged by their foot, and the next to be opened is as tall.
+    let grip = h.get_by_label(&format!("Height of the notes of {name}")).rect().center();
+    drag(&mut h, grip, grip + vec2(0.0, 60.0));
+    h.run();
+    let tall = h.state().note_rows[&t0].h;
+    assert!((tall - applause_studio::arrange::notes::NOTES_H - 60.0).abs() < 4.0, "{tall}");
+    assert_eq!(h.state().settings.notes_height, Some(tall));
+
+    h.get_by_label(&format!("Notes {name}")).click();
+    h.run();
+    assert!(h.state().note_rows.is_empty());
+    assert!((top(&h) - was).abs() < 0.5);
+}
+
+#[test]
+fn a_clip_is_moved_by_its_name_while_its_notes_are_open() {
+    let mut a = App::demo(Shape::demo());
+    let track = a.session.document().tracks[0].id;
+    open_notes(&mut a, track);
+    a.mixer = false;
+    let mut h = app(a);
+    h.run();
+    let clip = h.state().session.document().tracks[0].clips[0].clone();
+    let x = ARR_X0 + h.state().view.x_of(clip.start) + 30.0;
+    let from = pos2(x, ARR_Y0 + applause_studio::rows::TITLES_H * 0.5);
+    drag(&mut h, from, from + vec2(120.0, 0.0));
+    h.run();
+    let now = h.state().session.document().tracks[0].clips[0].clone();
+    assert!(now.start > clip.start, "the clip stayed where it was");
+    assert_eq!(now.notes, clip.notes);
+}
+
+#[test]
+fn a_right_click_on_the_ruler_makes_the_timeline_even_in_seconds() {
+    let mut a = App::demo(Shape::demo());
+    a.mixer = false;
+    let mut h = app(a);
+    h.run();
+    for now in [true, false] {
+        right_click(&mut h, pos2(ARR_X0 + 200.0, RULER_Y));
+        h.run();
+        // The switch before the ruler has the name as well; the menu's is the last.
+        h.get_all_by_label("Timeline Even in Seconds").last().unwrap().click();
+        h.run();
+        assert_eq!(h.state_mut().switch("view.toggle-seconds"), Some(now));
+        h.key_press(Key::Escape);
+        h.run();
+    }
+}
+
+#[test]
+fn things_with_a_setting_have_it_in_a_right_click_on_them() {
+    let mut a = App::demo(Shape::demo());
+    a.mixer = false;
+    let track = a.session.document().tracks[0].id;
+    open_notes(&mut a, track);
+    let mut h = app(a);
+    h.run();
+    let canvas = ARR_Y0 + NOTES_Y;
+    let keys = pos2(ARR_X0 - 20.0, canvas + 40.0);
+    let velocities = pos2(ARR_X0 + 300.0, canvas + NOTES_CANVAS_H + 20.0);
+    let names = pos2(ARR_X0 - 20.0, RULER_Y + 42.0);
+    let record = h.get_by_label("Record").rect().center();
+    for (at, row) in [
+        (record, "Monitor Inputs While Armed"),
+        (names, "Song sections"),
+        (keys, "Play Notes from the Computer Keyboard"),
+        (velocities, "Each on its own"),
+    ] {
+        assert!(h.query_by_label(row).is_none(), "{row} is there with no menu");
+        right_click(&mut h, at);
+        h.run();
+        assert!(h.query_by_label(row).is_some(), "no {row}");
+        h.key_press(Key::Escape);
+        h.run();
+    }
+}
+
+#[test]
+fn a_track_with_no_notes_says_how_to_begin_and_a_double_click_does() {
+    let mut a = App::new();
+    a.dispatch(vec![Intent::act("track.add-midi")]);
+    let track = a.session.document().tracks[0].id;
+    open_notes(&mut a, track);
+    a.mixer = false;
+    let mut h = app(a);
+    h.run();
+    let p = pos2(ARR_X0 + 40.0, ARR_Y0 + NOTES_Y + 60.0);
+    double_click(&mut h, p);
+    h.run();
+    assert_eq!(h.state().session.document().tracks[0].clips.len(), 1);
+}
+
+#[test]
+fn the_arrangement_does_not_also_act_on_a_click_inside_open_notes() {
     // Two widgets over the same pixels, and egui decides which is on top from
     // the **previous** frame's layout. That is right for a stable window and
-    // wrong for the frame an inline roll first appears in: the roll is not in
+    // wrong for the frame a roll first appears in: the roll is not in
     // last frame's map, so the arrangement wins a click that visibly landed on
     // a note, and selects the clip out from under it.
     //
@@ -2202,7 +2267,7 @@ fn the_arrangement_does_not_also_act_on_a_click_inside_the_inline_roll() {
         track: t0,
         clip: c0,
     });
-    // Both selected, the first focused: the inline roll is on c0, in the top
+    // Both selected, the first focused: the roll is on c0, in the top
     // row, and c3 is the lead an arrangement click would replace.
     let mut sel = applause_edit::Selection::new();
     sel.select_clip(t0, c0);
@@ -2213,8 +2278,7 @@ fn the_arrangement_does_not_also_act_on_a_click_inside_the_inline_roll() {
     let mut h = app(a);
 
     // Now, and only now, the roll appears — in the same frame as the click.
-    h.state_mut().inline = true;
-    h.state_mut().view.row_h = 132.0;
+    open_notes(h.state_mut(), t0);
     let p = pos2(ARR_X0 + 320.0, ARR_Y0 + 60.0);
     h.input_mut().events.push(egui::Event::PointerMoved(p));
     for pressed in [true, false] {
@@ -2230,7 +2294,7 @@ fn the_arrangement_does_not_also_act_on_a_click_inside_the_inline_roll() {
     assert_eq!(
         h.state().driver.edit.selection.clip(),
         Some(c3),
-        "the arrangement took a click that landed inside the inline roll"
+        "the arrangement took a click that landed inside the roll"
     );
 }
 
@@ -7325,6 +7389,13 @@ fn every_switch_reads_what_its_action_writes() {
     let ids: Vec<&'static str> = registry().all().iter().map(|a| a.id).collect();
     let mut thrown = Vec::new();
     for id in ids {
+        // Only a track of notes has any to open.
+        let selected = h.state().driver.edit.selection.clone();
+        if id == "view.toggle-inline" {
+            let doc = h.state().session.document();
+            let midi = doc.tracks.iter().find(|t| !t.clips.is_empty()).unwrap().id;
+            h.state_mut().driver.edit.selection.select_track(midi);
+        }
         let Some(before) = h.state_mut().switch(id) else {
             continue;
         };
@@ -7342,6 +7413,7 @@ fn every_switch_reads_what_its_action_writes() {
              reading something its action does not change ({})",
             h.state().status
         );
+        h.state_mut().driver.edit.selection = selected;
         thrown.push(id);
         // Back as it was, so the next one starts from the same project.
         if !alternatives(id) {
@@ -8545,7 +8617,7 @@ fn clicking_a_stashed_take_makes_it_the_one_heard() {
         .any(|c| c.id == stashed));
 
     // The T chip, which only a track with something stashed has, shows them.
-    let chip = widget(&h, applause_studio::arrange::chip_id(track, 4));
+    let chip = widget(&h, applause_studio::arrange::chip_id(track, 5));
     click(&mut h, chip.center());
     h.run();
     assert!(h.state().takes_open.contains(&track), "the takes are shown");

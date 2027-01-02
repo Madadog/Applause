@@ -223,7 +223,7 @@ impl Roll<'_> {
 
     /// The rows of either menu. With nothing shown (`now`), only what no lane
     /// shows yet.
-    fn choices(
+    pub(super) fn choices(
         &mut self,
         ui: &mut Ui,
         now: Option<LaneShows>,

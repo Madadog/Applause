@@ -173,7 +173,22 @@ impl<'a> Inspector<'a> {
             .show(ui.ctx(), |ui| {
                 let name = self.doc.track(track).map_or("", |t| t.name.as_str());
                 let place = format!("{name} · {slot}");
-                crate::plate::title(ui, self.trim.gauges, self.processor, &place);
+                let row = ui.scope(|ui| {
+                    crate::plate::title(ui, self.trim.gauges, self.processor, &place);
+                });
+                let row = row.response.interact(egui::Sense::click());
+                crate::a11y::button(&row, "About this window");
+                row.on_hover_text("Right-click: what such a window shows").context_menu(|ui| {
+                    for (label, verb) in [
+                        ("Parameters in Columns", "audio.knobs-in-columns"),
+                        ("A Keyboard Under Each Instrument", "audio.keys-in-windows"),
+                        ("A Strip Over Each Plugin's Own Window", "audio.strips-over-windows"),
+                    ] {
+                        if crate::offer::tick(ui, label, verb) {
+                            out.intents.push(Intent::act(verb));
+                        }
+                    }
+                });
                 ui.horizontal(|ui| {
                     out.intents
                         .extend(crate::plate::bypass(ui, track, slot, instance));

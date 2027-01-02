@@ -90,8 +90,7 @@ pub const MIN_LANE_ROLL_H: f32 = 170.0;
 /// A roll shorter than this has no chord lane either.
 pub const MIN_CHORDS_ROLL_H: f32 = 180.0;
 /// How thick the scrollbars are, down the right of the notes and along their
-/// bottom. Only a placement with a gutter has them: inline, the track row's
-/// own scrolling is the roll's.
+/// bottom.
 pub const SCROLL_W: f32 = 10.0;
 /// The ruler over the notes, in a placement with a gutter: bar numbers, the
 /// playhead, and the clip's extent with its end to drag.
@@ -116,6 +115,8 @@ const SIDE_OUT_W: f32 = 6.0;
 const TOOL_W: f32 = 26.0;
 const TOOL_H: f32 = 20.0;
 const TOOLS_Y: f32 = 22.0 + 4.0 * 18.0 + 6.0;
+/// From one tool to the next on the strip of a row of the timeline.
+const ROW_TOOL_W: f32 = 24.0;
 /// What the two tools that draw on notes do, in the gutter while one is in hand.
 const BEND_SAID: &str = "Drag from a note to bend it: it goes where the pointer goes. Shift keeps to \
     whole keys. Click for a point to drag; right-click or right-drag to take points out; \
@@ -300,12 +301,10 @@ pub struct Roll<'a> {
     ///
     /// The keyboard is [`KEYS_W`] wide and sits at the right of this column,
     /// which matches the arrangement's track headers so that a tick is at the
-    /// same *pixel* in both canvases. Zero draws no gutter at all, which is the
-    /// inline placement — and no scrollbars, zoom buttons or tools either,
-    /// since inline the track row's scrolling is the roll's.
+    /// same *pixel* in both canvases. On the timeline it is the keyboard alone.
+    /// Zero draws no gutter at all, and no scrollbars, zoom buttons or tools.
     pub gutter: f32,
-    /// Draw the lane under the notes — velocity, or a controller. Off inline,
-    /// where there is no room for it.
+    /// Draw the lane under the notes — velocity, or a controller.
     pub velocity: bool,
     /// How tall that lane is, and what it shows. Dragging its top edge
     /// changes the height; its menu changes what it shows.
@@ -336,8 +335,8 @@ pub struct Roll<'a> {
 }
 
 /// The rest of what a roll is told. All of it has a default that is the roll
-/// as it was before there was any of it, which is what the inline placement
-/// and the loop browser's picture want.
+/// as it was before there was any of it, which is what the loop browser's
+/// picture wants.
 #[derive(Clone, Default)]
 pub struct More {
     /// The song's keys and chords, for holding a note to them. Apart from
@@ -361,6 +360,9 @@ pub struct More {
     /// A roll under another in a stack: the tools and their options are on
     /// the one above, and are not said again.
     pub under: bool,
+    /// Open on the timeline, in its track's own row: the keys alone beside it,
+    /// no ruler, and its tools on the strip.
+    pub in_row: bool,
     /// Where the strip's left end is this frame, over the gutter: the tools
     /// go there when there is a strip, and leave the gutter to their options.
     pub(crate) tools_at: Option<Rect>,
@@ -759,8 +761,8 @@ impl<'a> Roll<'a> {
         self.show_in(ui, rect)
     }
 
-    /// Draw into a given rectangle. The inline placement, and what [`show`]
-    /// calls.
+    /// Draw into a given rectangle. A track's notes on the timeline, and what
+    /// [`show`] calls.
     ///
     /// [`show`]: Roll::show
     pub fn show_in(self, ui: &mut Ui, rect: Rect) -> Vec<Intent> {
@@ -865,8 +867,10 @@ impl<'a> Roll<'a> {
         let lane_h: f32 = lanes.iter().sum();
         let bar = if gutter_w > 0.0 { SCROLL_W } else { 0.0 };
         // The scrollbar in time is a picture of the part.
-        let foot = if gutter_w > 0.0 { overview::height(rect.height()) } else { 0.0 };
-        let ruler_h = if gutter_w > 0.0 { RULER_H } else { 0.0 };
+        // Neither in a row of the timeline, which has both already.
+        let own = gutter_w > 0.0 && !self.more.in_row;
+        let foot = if own { overview::height(rect.height()) } else { 0.0 };
+        let ruler_h = if own { RULER_H } else { 0.0 };
         // The strip of switches, where the roll is tall enough to spare it.
         let strip_h = match self.more.strip && gutter_w > 0.0 && rect.height() >= strip::MIN_ROLL_H
         {
@@ -920,7 +924,9 @@ impl<'a> Roll<'a> {
                 pos2(canvas.max.x, canvas.max.y + foot),
             );
             self.scroll_pitch(ui, pitch, canvas.height());
-            self.scroll_part(ui, time, canvas.width(), &parts);
+            if foot > 0.0 {
+                self.scroll_part(ui, time, canvas.width(), &parts);
+            }
             (pitch, time)
         });
 
@@ -978,11 +984,16 @@ impl<'a> Roll<'a> {
         }
         if let Some((pitch, time)) = bars {
             self.paint_scroll_pitch(ui, pitch, canvas.height());
-            self.paint_part(ui, time, canvas.width(), &parts);
+            if foot > 0.0 {
+                self.paint_part(ui, time, canvas.width(), &parts);
+            }
         }
         if strip_h > 0.0 {
             let strip = Rect::from_min_max(whole.min, pos2(whole.max.x, rect.min.y));
-            out.extend(self.switches(ui, strip, gutter_w, &parts));
+            out.extend(self.switches(ui, strip, gutter_w + self.tools_w(), &parts));
+            if self.more.in_row {
+                out.extend(self.row_tools(ui, strip, gutter_w, canvas, &parts));
+            }
         }
         if gutter_w > 0.0 {
             let keys = Rect::from_min_max(
@@ -998,7 +1009,7 @@ impl<'a> Roll<'a> {
         let rect = whole;
 
         // The focus ring, last, so it sits over everything the roll drew. In
-        // every placement including inline, because focus decides what
+        // every placement, because focus decides what
         // `Delete` deletes.
         if self.has_focus() {
             ui.painter().rect_stroke(
@@ -1139,8 +1150,7 @@ impl<'a> Roll<'a> {
     /// A placement with a gutter notes its canvas height, and when that
     /// changes — the split pane dragged, the full editor opened, the window
     /// resized — keeps the same pitches in view rather than the same key
-    /// height. (Inline does not: it shares the track's state with the panel at
-    /// another height, and the two would resize each other every frame.)
+    /// height.
     ///
     /// A roll seen for the first time is framed: its notes on screen with the
     /// Fit preferences' room around them, and scrolled to if it is off
@@ -3003,31 +3013,8 @@ impl<'a> Roll<'a> {
             return self.writes(&mut ui, free);
         }
         for (i, tool) in Tool::ALL.into_iter().enumerate() {
-            let r = Rect::from_min_size(
-                pos2(x0 + i as f32 * (tool_w + GAP), top),
-                vec2(tool_w, TOOL_H),
-            );
-            let resp = ui
-                .interact(r, tool_id(self.key(), tool), Sense::click())
-                .on_hover_text(format!("{}  ({})", tool.name(), i + 1))
-                .on_hover_cursor(CursorIcon::PointingHand);
-            crate::a11y::button(&resp, format!("{} tool", tool.name()));
-            let on = self.tools.tool == tool;
-            let p = ui.painter_at(r);
-            p.rect_filled(
-                r,
-                3.0,
-                match (on, resp.hovered()) {
-                    (true, _) => theme::selected().gamma_multiply(0.85),
-                    (false, true) => theme::row_focus(),
-                    (false, false) => theme::row(),
-                },
-            );
-            let ink = if on { theme::void() } else { theme::text_dim() };
-            tool_icon(&p, r.shrink2(vec2(tool_w * 0.15, 4.0)), tool, ink);
-            if resp.clicked() {
-                self.tools.tool = tool;
-            }
+            let at = pos2(x0 + i as f32 * (tool_w + GAP), top);
+            self.tool_button(ui, Rect::from_min_size(at, vec2(tool_w, TOOL_H)), tool);
         }
 
         let opts = Rect::from_min_max(pos2(x0, below), pos2(x0 + free, column.max.y - 4.0));
@@ -3118,6 +3105,82 @@ impl<'a> Roll<'a> {
         self.writes(&mut ui, free)
     }
 
+    /// One tool's button.
+    fn tool_button(&mut self, ui: &Ui, r: Rect, tool: Tool) {
+        let place = Tool::ALL.iter().position(|t| *t == tool).unwrap_or(0);
+        let resp = ui
+            .interact(r, tool_id(self.key(), tool), Sense::click())
+            .on_hover_text(format!("{}  ({})", tool.name(), place + 1))
+            .on_hover_cursor(CursorIcon::PointingHand);
+        crate::a11y::button(&resp, format!("{} tool", tool.name()));
+        let on = self.tools.tool == tool;
+        let p = ui.painter_at(r);
+        p.rect_filled(
+            r,
+            3.0,
+            match (on, resp.hovered()) {
+                (true, _) => theme::selected().gamma_multiply(0.85),
+                (false, true) => theme::row_focus(),
+                (false, false) => theme::row(),
+            },
+        );
+        let ink = if on { theme::void() } else { theme::text_dim() };
+        tool_icon(&p, r.shrink2(vec2(r.width() * 0.15, 4.0)), tool, ink);
+        if resp.clicked() {
+            self.tools.tool = tool;
+        }
+    }
+
+    /// On the timeline: the tools at the left of the strip, and over the keys what
+    /// puts all the notes in sight.
+    fn row_tools(
+        &mut self,
+        ui: &Ui,
+        strip: Rect,
+        gutter_w: f32,
+        canvas: Rect,
+        parts: &[Part],
+    ) -> Option<Intent> {
+        let drums = self.kit.is_some();
+        let (x0, y) = (strip.min.x + gutter_w + 6.0, strip.center().y);
+        for (i, tool) in self.row_has().iter().enumerate() {
+            let middle = pos2(x0 + (i as f32 + 0.5) * ROW_TOOL_W, y);
+            let r = Rect::from_center_size(middle, vec2(ROW_TOOL_W - 2.0, TOOL_H));
+            match drums {
+                true => self.hit_tool(ui, r, *tool),
+                false => self.tool_button(ui, r, *tool),
+            }
+        }
+        let fit = Rect::from_center_size(
+            pos2(strip.min.x + gutter_w * 0.5, y),
+            vec2(gutter_w - 6.0, 14.0),
+        );
+        let tip = "Put all the notes in sight\nRight-click: how much is shown";
+        let fit = chip_at(ui, fit, zoom_id(self.key(), "fit"), "Fit", tip);
+        let mut asked = None;
+        fit.context_menu(|ui| asked = self.fit_rows(ui));
+        if fit.clicked() {
+            match drums {
+                true => (self.state.drums.row, self.state.drums.y) = (0.0, 0.0),
+                false => self.fit_pitch_to(parts, canvas.height()),
+            }
+        }
+        asked
+    }
+
+    /// The tools on a strip in a row of the timeline.
+    fn row_has(&self) -> &'static [Tool] {
+        if self.kit.is_some() { &Tool::HITS } else { &Tool::ALL }
+    }
+
+    /// How much of the strip they have.
+    fn tools_w(&self) -> f32 {
+        match self.more.in_row {
+            true => 6.0 + self.row_has().len() as f32 * ROW_TOOL_W,
+            false => 0.0,
+        }
+    }
+
     // -- the lane under the notes -------------------------------------------
 
     /// The lane under the notes: velocity, or one of the track's automation
@@ -3143,7 +3206,12 @@ impl<'a> Roll<'a> {
                 .find(|l| l.target == target)
         });
         match (target, lane) {
-            (None, _) => out.extend(self.stalks(ui, full, gutter_w, parts)),
+            (None, _) => {
+                out.extend(self.stalks(ui, full, gutter_w, parts));
+                if let Some(stalks) = ui.ctx().read_response(self.stalks_id(ui)) {
+                    out.extend(self.velocities_menu(&stalks));
+                }
+            }
             (Some(_), Some(lane)) => {
                 let p = ui.painter_at(full);
                 p.rect_filled(full, 0.0, theme::roll_black());
@@ -3280,6 +3348,11 @@ impl<'a> Roll<'a> {
 
     // -- the lanes of stalks -------------------------------------------------
 
+    fn stalks_id(&self, ui: &Ui) -> egui::Id {
+        let release = self.lane.shows == LaneShows::Release;
+        ui.id().with((if release { "roll-rel" } else { "roll-vel" }, self.key()))
+    }
+
     /// A stalk per note, for its velocity or for how fast its key comes up, and
     /// a drag that sets one.
     ///
@@ -3315,11 +3388,14 @@ impl<'a> Roll<'a> {
                 FontId::proportional(10.0),
                 theme::text_dim(),
             );
-            ui.interact(label, ui.id().with(("vel-tip", self.key())), Sense::hover())
-                .on_hover_text(match release {
-                    true => "Release velocity: how fast each key comes up".to_string(),
-                    false => crate::abbrev::VELOCITY.text().to_string(),
-                });
+            let about = match release {
+                true => "Release velocity: how fast each key comes up",
+                false => &crate::abbrev::VELOCITY.text(),
+            };
+            let name = ui
+                .interact(label.expand(4.0), ui.id().with(("vel-tip", self.key())), Sense::click())
+                .on_hover_text(format!("{about}\nRight-click for what is shown here"));
+            out.extend(self.velocities_menu(&name));
         }
 
         // Notes that start together would stand on one another's stalks, and
@@ -3393,7 +3469,7 @@ impl<'a> Roll<'a> {
             p.circle_filled(pos2(x, top), 2.5, color);
         }
 
-        let key = ui.id().with((if release { "roll-rel" } else { "roll-vel" }, self.key()));
+        let key = self.stalks_id(ui);
         let resp = ui.interact(rect, key, Sense::click_and_drag());
         let sweep = key.with("sweep");
         let what = if release { "release" } else { "velocity" };
@@ -3702,6 +3778,7 @@ impl<'a> Roll<'a> {
             };
             egui::WidgetInfo::labeled(egui::WidgetType::Other, true, label)
         });
+        out.extend(self.about_keys(&resp, h, parts));
         let over = resp.hover_pos().filter(|at| rect.contains(*at));
         let over = over.and_then(|at| self.state.pitch.at(at.y - rect.min.y, h));
         let says = over.and_then(|key| {
@@ -3733,12 +3810,78 @@ impl<'a> Roll<'a> {
 
         // And it sounds, for as long as it is held. Derived from the pointer
         // rather than remembered, so nothing can be left sounding.
-        if resp.is_pointer_button_down_on() {
+        if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down()) {
             if let Some(pos) = resp.interact_pointer_pos() {
                 if let Some(pitch) = self.state.pitch.at(pos.y - rect.min.y, h) {
                     out.push(self.holding(pitch, DEFAULT_VELOCITY));
                 }
             }
+        }
+        out
+    }
+
+    /// What the keys and the rows beside them are like, on a right-click on them.
+    fn about_keys(&mut self, resp: &Response, h: f32, parts: &[Part]) -> Vec<Intent> {
+        let mut out = Vec::new();
+        resp.context_menu(|ui| {
+            ui.menu_button("Rows", |ui| {
+                for fold in crate::settings::Fold::ALL {
+                    if ui.radio_value(&mut self.tools.fold, fold, fold.name()).clicked() {
+                        ui.close();
+                    }
+                }
+            });
+            for (label, verb) in [
+                ("Highlight the Scale and Chords", "roll.toggle-highlight"),
+                ("Follow the Song's Key and Chords", "roll.follow-harmony"),
+                ("Play Notes from the Computer Keyboard", "view.toggle-keyboard"),
+            ] {
+                if crate::offer::tick(ui, label, verb) {
+                    out.push(Intent::act(verb));
+                }
+            }
+            if crate::offer::row(ui, "Set the Scale…", "edit.set-scale") {
+                out.push(Intent::act("edit.set-scale"));
+            }
+            ui.separator();
+            if ui.button("Put All the Notes in Sight").clicked() {
+                self.fit_pitch_to(parts, h);
+                ui.close();
+            }
+            out.extend(self.fit_rows(ui));
+        });
+        out
+    }
+
+    /// How much Fit shows, to set where Fit is.
+    fn fit_rows(&mut self, ui: &mut Ui) -> Option<Intent> {
+        let was = self.fit;
+        ui.menu_button("How Much Fit Shows", |ui| crate::prefs_ui::roll_fit(ui, &mut self.fit));
+        (self.fit != was).then_some(Intent::RollFit(self.fit))
+    }
+
+    /// What a lane of velocities shows and how they change together, on a
+    /// right-click on them or on their name.
+    fn velocities_menu(&mut self, resp: &Response) -> Vec<Intent> {
+        let mut out = Vec::new();
+        let shows = self.lane.shows;
+        let mut ask = None;
+        resp.context_menu(|ui| {
+            ui.menu_button("Show Here", |ui| ask = self.choices(ui, Some(shows), &mut out));
+            ui.separator();
+            ui.label(egui::RichText::new("Selected velocities").color(theme::text_dim()));
+            for mode in VelocityEdit::ALL {
+                if ui
+                    .radio_value(&mut self.tools.velocity, mode, mode.name())
+                    .on_hover_text(mode.hint())
+                    .clicked()
+                {
+                    ui.close();
+                }
+            }
+        });
+        if let Some(shows) = ask {
+            self.more.ask_lanes = Some(lanes::Ask::Show(shows));
         }
         out
     }
@@ -3924,6 +4067,21 @@ impl<'a> Roll<'a> {
         );
         crate::a11y::button(&strip, "Roll ruler");
         self.take_keys(&strip, &mut out);
+        strip.context_menu(|ui| {
+            for (label, verb) in [
+                ("Follow the Playhead", "view.toggle-follow"),
+                ("Timeline Even in Seconds", "view.toggle-seconds"),
+                ("Show the Chords and Key", "view.toggle-harmony"),
+            ] {
+                // Its own time axis is in beats whatever the timeline's is.
+                if verb == "view.toggle-seconds" && self.own_time {
+                    continue;
+                }
+                if crate::offer::tick(ui, label, verb) {
+                    out.push(Intent::act(verb));
+                }
+            }
+        });
         if let Some(pos) = strip.interact_pointer_pos() {
             let at = self.view.tick_at(pos.x - rect.min.x);
             if ui.input(|i| i.modifiers.shift) {
@@ -4181,7 +4339,9 @@ impl<'a> Roll<'a> {
             true => "Fit the clips in both directions",
             false => "Fit the notes vertically — the split view keeps the arrangement's zoom",
         };
-        if chip(ui, fit, zoom_id(self.key(), "fit"), "Fit", tip) {
+        let fit = chip_at(ui, fit, zoom_id(self.key(), "fit"), "Fit", tip);
+        fit.context_menu(|ui| out.extend(self.fit_rows(ui)));
+        if fit.clicked() {
             match self.own_time {
                 true => self.fit_time(start, end - start, w),
                 // Scrolled to, not zoomed to: the time axis is the
@@ -4352,9 +4512,6 @@ impl<'a> Roll<'a> {
 
         // The track's other clips: a faint body each, their edges, and their
         // notes — what the part is being written against, and a click away.
-        // In every placement, inline too: the inline roll *is* the row, and
-        // the arrangement paints no clips under it, so without these the
-        // rest of the track would vanish while one clip is being edited.
         {
             for g in ghosts {
                 if !self.view.spans(&vis, g.start, g.len) {
@@ -4662,6 +4819,12 @@ impl<'a> Roll<'a> {
     /// least the minimum span — all from [`crate::settings::RollFit`]. An
     /// empty clip is framed around middle C.
     pub fn fit_pitch(&mut self, notes: &[Note], h: f32) {
+        // A row of the timeline is low, and its notes are to be big enough to take
+        // hold of.
+        let (octaves, margin) = match self.more.in_row {
+            true => (self.fit.min_octaves.min(2), self.fit.margin.min(3)),
+            false => (self.fit.min_octaves, self.fit.margin),
+        };
         let (lo, hi) = match notes.is_empty() {
             true => (60, 60),
             false => notes
@@ -4670,7 +4833,7 @@ impl<'a> Roll<'a> {
         };
         self.state
             .pitch
-            .fit(lo, hi, h, self.fit.min_octaves * 12, self.fit.margin);
+            .fit(lo, hi, h, octaves * 12, margin);
     }
 
     /// [`fit_pitch`](Self::fit_pitch) on every note the roll edits.
@@ -4990,7 +5153,7 @@ fn draw_len(snap: Snap) -> MusicalTime {
 }
 
 /// What the roll shows when it has nothing to edit.
-fn hint(ui: &Ui, rect: Rect, text: &str) {
+pub(crate) fn hint(ui: &Ui, rect: Rect, text: &str) {
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, theme::void());
     p.text(
