@@ -58,7 +58,7 @@ fn project<const N: usize>(id: &'static str, title: &'static str) -> Action {
 
 fn clip<const N: usize>(id: &'static str, title: &'static str) -> Action {
     Action::new(id, title, Category::Clip, set::<N>)
-        .when(|c| !audio(c).is_empty())
+        .needs(|c| !audio(c).is_empty(), "Select an audio clip first")
         .switch(|c| {
             audio(c)
                 .first()

@@ -32,7 +32,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("select some notes, or a MIDI clip with notes in it"),
             }
         })
-        .when(|c| picked(c).is_some())
+        .needs(|c| picked(c).is_some(), "Select notes or a MIDI clip first")
         .asking(ActionParam::Path {
             prompt: "Save to (.mid)",
             default: None,

@@ -72,13 +72,13 @@ pub fn install(r: &mut Registry) {
         })
         .switch(|c| c.doc.master.strip.mute),
         Action::new("master.fade-out", "Fade Out the End of the Song…", t, |c| fade(c, true))
-            .when(has_a_song)
+            .needs(has_a_song, "There is nothing in the song yet")
             .asking(ActionParam::Number {
                 prompt: "Over how many bars",
                 default: Some(|_| 4.0),
             }),
         Action::new("master.fade-in", "Fade In the Beginning of the Song…", t, |c| fade(c, false))
-            .when(has_a_song)
+            .needs(has_a_song, "There is nothing in the song yet")
             .asking(ActionParam::Number {
                 prompt: "Over how many bars",
                 default: Some(|_| 4.0),
@@ -109,12 +109,12 @@ pub fn install(r: &mut Registry) {
         Action::new("mixer.rough-levels", "Set Rough Levels", routing, |_| {
             Outcome::request(Request::RoughLevels)
         })
-        .when(has_a_song),
+        .needs(has_a_song, "There is nothing in the song yet"),
         // --- two mixes, and scenes ------------------------------------------
         Action::new("scene.compare", "Hear the Other Mix (A/B)", routing, |_| {
             Outcome::command(RoutingCommand::SwapMix)
         })
-        .when(has_tracks_at_all)
+        .needs(has_tracks_at_all, "There are no tracks yet")
         .switch(|c| c.doc.other_mix.as_ref().is_some_and(|o| o.hears_b)),
         Action::new("scene.compare-even", "Make This Mix as Loud as the Other", routing, |_| {
             Outcome::request(Request::EvenMixes)
@@ -135,7 +135,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("a scene needs a name"),
             }
         })
-        .when(has_tracks_at_all)
+        .needs(has_tracks_at_all, "There are no tracks yet")
         .asking(ActionParam::Text {
             prompt: "Scene name",
             default: Some(|c| format!("Scene {}", c.doc.scenes.len() + 1)),
@@ -149,7 +149,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("no such scene"),
             },
         )
-        .when(has_scene)
+        .needs(has_scene, "No mixer scene has been kept yet")
         .asking(ActionParam::Text {
             prompt: "Scene name",
             default: None,
@@ -163,14 +163,14 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("no such scene"),
             },
         )
-        .when(has_scene)
+        .needs(has_scene, "No mixer scene has been kept yet")
         .asking(ActionParam::Text {
             prompt: "Scene name",
             default: None,
         }),
         // **compound** — a scene has no id, so renaming names both ends.
         Action::new("scene.rename", "Rename Mixer Scene…", routing, rename_scene)
-            .when(has_scene)
+            .needs(has_scene, "No mixer scene has been kept yet")
             .asking(ActionParam::Text {
                 prompt: "Scene name, new name",
                 default: None,
@@ -199,7 +199,7 @@ pub fn install(r: &mut Registry) {
             p,
             load_soundfont,
         )
-        .when(is_midi_track)
+        .needs(is_midi_track, "Select a MIDI track first")
         .asking(ActionParam::Path {
             prompt: "SoundFont (.sf2, .sf3)",
             default: Some(|c| match soundfont_of(c) {
@@ -210,7 +210,7 @@ pub fn install(r: &mut Registry) {
         }),
         // Its window has a list of them.
         Action::new("plugin.external-port", "Plug the External Instrument Into…", p, plug_in)
-            .when(|c| outside(c).is_some())
+            .needs(|c| outside(c).is_some(), "Select a track that plays an external instrument")
             .asking(ActionParam::Text {
                 prompt: "MIDI port",
                 default: Some(|c| {
@@ -220,7 +220,7 @@ pub fn install(r: &mut Registry) {
             }),
         // A voice for the speech synth, which keeps everything else it has.
         Action::new("plugin.load-voice", "Load Voice File…", p, load_voice)
-            .when(|c| speech_of(c).is_some())
+            .needs(|c| speech_of(c).is_some(), "Select a track that plays the speech synth")
             .asking(ActionParam::Path {
                 prompt: "Voice (.onnx, .flitevox, .htsvoice, or any file of a voice's folder)",
                 default: Some(|c| {
@@ -244,7 +244,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("that slot is empty"),
             },
         )
-        .when(has_plugin)
+        .needs(has_plugin, "The selected track has no plugin on it")
         .asking(ActionParam::Text {
             prompt: "Slot (instrument, or fx 1)",
             default: Some(|_| "instrument".into()),
@@ -266,7 +266,7 @@ pub fn install(r: &mut Registry) {
                 }
             },
         )
-        .when(has_hosted)
+        .needs(has_hosted, "The selected track has no plugin that is not one of Applause's own")
         .asking(ActionParam::Text {
             prompt: "Slot (instrument, or fx 1)",
             default: Some(|_| "instrument".into()),
@@ -286,7 +286,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("that slot is empty"),
             },
         )
-        .when(has_hosted)
+        .needs(has_hosted, "The selected track has no plugin that is not one of Applause's own")
         .asking(ActionParam::Text {
             prompt: "Slot (instrument, or fx 1)",
             default: Some(|_| "instrument".into()),
@@ -297,17 +297,17 @@ pub fn install(r: &mut Registry) {
             p,
             toggle_bypass,
         )
-        .when(has_plugin)
+        .needs(has_plugin, "The selected track has no plugin on it")
         .asking(ActionParam::Text {
             prompt: "Slot (instrument, or fx 1)",
             default: Some(|_| "fx 1".into()),
         }),
         Action::new("plugin.duplicate", "Duplicate Plugin…", p, duplicate_plugin)
-            .when(|c| {
+            .needs(|c| {
                 c.strip()
                     .and_then(|id| c.doc.track(id))
                     .is_some_and(|t| !t.fx.is_empty())
-            })
+            }, "The selected track has no effects")
             .asking(ActionParam::Text {
                 prompt: "Effect slot (fx 1, fx 2…)",
                 default: Some(|_| "fx 1".into()),
@@ -321,7 +321,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("that slot is empty"),
             }
         })
-        .when(has_plugin)
+        .needs(has_plugin, "The selected track has no plugin on it")
         .asking(ActionParam::Text {
             prompt: "Slot (instrument, or fx 1)",
             default: Some(|_| "fx 1".into()),
@@ -332,7 +332,7 @@ pub fn install(r: &mut Registry) {
             p,
             set_oversampling,
         )
-        .when(has_sounding)
+        .needs(has_sounding, "The selected track has no plugin that makes or changes sound")
         .asking(ActionParam::Text {
             prompt: "Slot, times: 1, 2, 4 or 8 (fx 1, 4 or fx 1, 4, export)",
             default: Some(|_| "fx 1, 4".into()),
@@ -343,7 +343,7 @@ pub fn install(r: &mut Registry) {
             p,
             write_notes,
         )
-        .when(|c| shaped_tracks(c).next().is_some()),
+        .needs(|c| shaped_tracks(c).next().is_some(), "The selected track has no effect for its notes"),
         // **compound** — a side-chain names a slot *and* a source track.
         Action::new(
             "plugin.set-sidechain-selected",
@@ -351,13 +351,13 @@ pub fn install(r: &mut Registry) {
             p,
             set_sidechain,
         )
-        .when(has_plugin)
+        .needs(has_plugin, "The selected track has no plugin on it")
         .asking(ActionParam::Text {
             prompt: "Slot, source track",
             default: None,
         }),
         Action::new("plugin.duck-under", "Duck Under Another Track…", p, duck_under)
-            .when(|c| c.strip().is_some() && c.doc.tracks.len() > 1)
+            .needs(|c| c.strip().is_some() && c.doc.tracks.len() > 1, "Select a track first, with another to duck under")
             .asking(ActionParam::Text {
                 prompt: "The track to make room for",
                 default: Some(|c| {
@@ -382,7 +382,7 @@ pub fn install(r: &mut Registry) {
                 }
             },
         )
-        .when(has_plugin)
+        .needs(has_plugin, "The selected track has no plugin on it")
         .asking(ActionParam::Text {
             prompt: "Slot (instrument, or fx 1)",
             default: Some(|_| "fx 1".into()),

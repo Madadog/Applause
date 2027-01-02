@@ -46,7 +46,7 @@ pub fn install(r: &mut Registry) {
                     .collect(),
             )
         })
-        .when(has_track),
+        .needs(has_track, "Select a track first"),
         Action::new("track.rename-selected", "Rename Track…", t, |c| {
             let Some(name) = c.text().map(str::trim).filter(|s| !s.is_empty()) else {
                 return Outcome::refused("a track needs a name");
@@ -61,7 +61,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("no track selected"),
             }
         })
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Text {
             prompt: "Track name",
             default: Some(|c| lead(c).map(|t| t.name.clone()).unwrap_or_default()),
@@ -73,7 +73,7 @@ pub fn install(r: &mut Registry) {
             let db = db.clamp(applause_model::automation::GAIN_OFF, 12.0) as f32;
             each(c, |id| TrackCommand::SetGain { id, db }.into())
         })
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Number {
             prompt: "Gain (dB)",
             default: Some(|c| lead(c).map_or(0.0, |t| t.gain_db as f64)),
@@ -85,7 +85,7 @@ pub fn install(r: &mut Registry) {
             let pan = pan.clamp(-1.0, 1.0) as f32;
             each(c, |id| TrackCommand::SetPan { id, pan }.into())
         })
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Number {
             prompt: "Pan (-1 left … 1 right)",
             default: Some(|c| lead(c).map_or(0.0, |t| t.pan as f64)),
@@ -98,7 +98,7 @@ pub fn install(r: &mut Registry) {
             let width = (percent / 100.0).clamp(0.0, most) as f32;
             each(c, |id| TrackCommand::SetWidth { id, width }.into())
         })
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Number {
             prompt: "Stereo width (0% mono, 100% as it is, 200% widest)",
             default: Some(|c| lead(c).map_or(100.0, |t| f64::from(t.width) * 100.0)),
@@ -106,7 +106,7 @@ pub fn install(r: &mut Registry) {
         Action::new("track.set-low-shelf-selected", "Set Low Shelf…", t, |c| {
             shelf(c, Shelf::Low)
         })
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Number {
             prompt: "Low shelf (dB, -12 to 12)",
             default: Some(|c| lead(c).map_or(0.0, |t| f64::from(t.shelves.low_db))),
@@ -114,7 +114,7 @@ pub fn install(r: &mut Registry) {
         Action::new("track.set-high-shelf-selected", "Set High Shelf…", t, |c| {
             shelf(c, Shelf::High)
         })
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Number {
             prompt: "High shelf (dB, -12 to 12)",
             default: Some(|c| lead(c).map_or(0.0, |t| f64::from(t.shelves.high_db))),
@@ -122,7 +122,7 @@ pub fn install(r: &mut Registry) {
         Action::new("track.set-low-shelf-frequency-selected", "Set Low Shelf Frequency…", t, |c| {
             shelf_frequency(c, Shelf::Low)
         })
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Number {
             prompt: "Low shelf (Hz, 20 to 2000)",
             default: Some(|c| {
@@ -132,7 +132,7 @@ pub fn install(r: &mut Registry) {
         Action::new("track.set-high-shelf-frequency-selected", "Set High Shelf Frequency…", t, |c| {
             shelf_frequency(c, Shelf::High)
         })
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Number {
             prompt: "High shelf (Hz, 500 to 20000)",
             default: Some(|c| {
@@ -151,7 +151,7 @@ pub fn install(r: &mut Registry) {
                 each(c, |id| TrackCommand::SetInputTrim { id, db }.into())
             },
         )
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Number {
             prompt: "Input trim (dB)",
             default: Some(|c| lead(c).map_or(0.0, |t| t.input_trim_db as f64)),
@@ -163,13 +163,13 @@ pub fn install(r: &mut Registry) {
             let mute = !lead(c).is_some_and(|t| t.mute);
             each(c, |id| TrackCommand::SetMute { id, mute }.into())
         })
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .switch(|c| lead(c).is_some_and(|t| t.mute)),
         Action::new("track.toggle-solo-selected", "Solo", t, |c| {
             let solo = !lead(c).is_some_and(|t| t.solo);
             each(c, |id| TrackCommand::SetSolo { id, solo }.into())
         })
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .switch(|c| lead(c).is_some_and(|t| t.solo)),
         // Exclusive solo: these on, every other track's off.
         Action::new(
@@ -194,19 +194,19 @@ pub fn install(r: &mut Registry) {
                 )
             },
         )
-        .when(|c| {
+        .needs(|c| {
             let chosen = tracks(c);
             !chosen.is_empty()
                 && c.doc
                     .tracks
                     .iter()
                     .any(|t| t.solo != chosen.contains(&t.id))
-        }),
+        }, "Select the tracks to hear first"),
         Action::new("track.toggle-arm-selected", "Record Arm", t, |c| {
             let arm = !lead(c).is_some_and(|t| t.arm);
             each(c, |id| TrackCommand::SetArm { id, arm }.into())
         })
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .switch(|c| lead(c).is_some_and(|t| t.arm)),
         Action::new(
             "track.toggle-polarity-selected",
@@ -217,7 +217,7 @@ pub fn install(r: &mut Registry) {
                 each(c, |id| TrackCommand::SetPolarity { id, invert }.into())
             },
         )
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .switch(|c| lead(c).is_some_and(|t| t.polarity)),
         Action::new(
             "track.toggle-solo-isolate-selected",
@@ -228,7 +228,7 @@ pub fn install(r: &mut Registry) {
                 each(c, |id| TrackCommand::SetSoloIsolate { id, isolate }.into())
             },
         )
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .switch(|c| lead(c).is_some_and(|t| t.solo_isolate)),
         Action::new("track.clear-all-solos", "Clear All Solos", t, |c| {
             all(
@@ -237,7 +237,7 @@ pub fn install(r: &mut Registry) {
                 |id| TrackCommand::SetSolo { id, solo: false }.into(),
             )
         })
-        .when(|c| c.doc.tracks.iter().any(|t| t.solo)),
+        .needs(|c| c.doc.tracks.iter().any(|t| t.solo), "No track is soloed"),
         Action::new("track.clear-all-mutes", "Clear All Mutes", t, |c| {
             all(
                 c,
@@ -245,7 +245,7 @@ pub fn install(r: &mut Registry) {
                 |id| TrackCommand::SetMute { id, mute: false }.into(),
             )
         })
-        .when(|c| c.doc.tracks.iter().any(|t| t.mute)),
+        .needs(|c| c.doc.tracks.iter().any(|t| t.mute), "No track is muted"),
         Action::new("track.clear-all-arms", "Disarm All Tracks", t, |c| {
             all(
                 c,
@@ -253,9 +253,9 @@ pub fn install(r: &mut Registry) {
                 |id| TrackCommand::SetArm { id, arm: false }.into(),
             )
         })
-        .when(|c| c.doc.tracks.iter().any(|t| t.arm)),
+        .needs(|c| c.doc.tracks.iter().any(|t| t.arm), "No track is armed"),
         Action::new("track.assign-vca-selected", "Assign VCA…", t, assign_vca)
-            .when(has_track)
+            .needs(has_track, "Select a track first")
             .asking(ActionParam::Text {
                 prompt: "VCA master track",
                 default: None,
@@ -263,13 +263,13 @@ pub fn install(r: &mut Registry) {
         Action::new("track.clear-vca-selected", "Clear VCA", t, |c| {
             each(c, |id| TrackCommand::ClearVca { id }.into())
         })
-        .when(|c| {
+        .needs(|c| {
             tracks(c)
                 .iter()
                 .any(|id| c.doc.track(*id).is_some_and(|t| t.vca.is_some()))
-        }),
+        }, "The selected track follows no VCA"),
         Action::new("track.set-route", "Route Output To…", t, set_route)
-            .when(has_track)
+            .needs(has_track, "Select a track first")
             .asking(ActionParam::Text {
                 prompt: "Destination (a track name, or master)",
                 default: Some(|c| match lead(c).map(|t| t.route) {
@@ -282,15 +282,15 @@ pub fn install(r: &mut Registry) {
         Action::new("track.send-to-new-reverb", "Send to a New Reverb", Category::Routing, |c| {
             send_to_new(c, "Reverb", Some((BuiltinId::Reverb, Reverb::MIX)))
         })
-        .when(has_track),
+        .needs(has_track, "Select a track first"),
         Action::new("track.send-to-new-delay", "Send to a New Delay", Category::Routing, |c| {
             send_to_new(c, "Delay", Some((BuiltinId::Delay, Delay::MIX)))
         })
-        .when(has_track),
+        .needs(has_track, "Select a track first"),
         Action::new("track.send-to-new-bus", "Send to a New Bus", Category::Routing, |c| {
             send_to_new(c, "Bus", None)
         })
-        .when(has_track),
+        .needs(has_track, "Select a track first"),
         // **compound** — "destination, level". Two targets, so a scalar prompt
         // cannot express it; see the note in `super`.
         Action::new(
@@ -299,7 +299,7 @@ pub fn install(r: &mut Registry) {
             Category::Routing,
             set_send_level,
         )
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Text {
             prompt: "Destination, level dB",
             default: None,
@@ -329,7 +329,7 @@ pub fn install(r: &mut Registry) {
                 })
             },
         )
-        .when(has_send)
+        .needs(has_send, "The selected track has no sends")
         .asking(ActionParam::Text {
             prompt: "Destination track",
             default: None,
@@ -348,7 +348,7 @@ pub fn install(r: &mut Registry) {
                 }
             },
         )
-        .when(has_send)
+        .needs(has_send, "The selected track has no sends")
         .asking(ActionParam::Text {
             prompt: "Destination track",
             default: None,
@@ -359,8 +359,8 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("no track selected"),
             }
         })
-        .when(has_track),
-        Action::new("track.duplicate-selected", "Duplicate Tracks", t, duplicate).when(has_track),
+        .needs(has_track, "Select a track first"),
+        Action::new("track.duplicate-selected", "Duplicate Tracks", t, duplicate).needs(has_track, "Select a track first"),
         Action::new("track.save-selected", "Save Tracks for Other Songs…", t, |c| {
             match c.text().map(str::trim).filter(|s| !s.is_empty()) {
                 Some(path) => Outcome::request(Request::SaveTracks {
@@ -370,7 +370,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("no path given"),
             }
         })
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Path {
             prompt: "Save tracks to (.applause)",
             default: Some(|c| lead(c).map(|t| t.name.clone()).unwrap_or_default()),
@@ -393,17 +393,17 @@ pub fn install(r: &mut Registry) {
         Action::new("track.move-up-selected", "Move Tracks Up", t, |c| {
             shift(c, true)
         })
-        .when(|c| can_shift(c, true)),
+        .needs(|c| can_shift(c, true), "They are at the top"),
         Action::new("track.move-down-selected", "Move Tracks Down", t, |c| {
             shift(c, false)
         })
-        .when(|c| can_shift(c, false)),
-        Action::new("track.group-selected", "Group Tracks", t, group).when(has_track),
-        Action::new("track.ungroup-selected", "Ungroup Tracks", t, ungroup).when(|c| {
+        .needs(|c| can_shift(c, false), "They are at the bottom"),
+        Action::new("track.group-selected", "Group Tracks", t, group).needs(has_track, "Select a track first"),
+        Action::new("track.ungroup-selected", "Ungroup Tracks", t, ungroup).needs(|c| {
             (c.doc.tracks.iter()).any(|t| c.edit.selection.tracks().contains(t.id) && is_group(c, t))
-        }),
+        }, "Select the bus of a group first"),
         Action::new("track.toggle-fold-selected", "Fold Group", t, fold)
-            .when(|c| !foldable(c).is_empty())
+            .needs(|c| !foldable(c).is_empty(), "Select a bus that other tracks play into")
             .switch(|c| foldable(c).first().is_some_and(|t| c.prefs.folded.contains(t))),
         Action::new("track.sounds-apart", "Give Each Drum or Pad Its Own Track", t, |c| {
             sounds_apart(c, None)
@@ -416,7 +416,8 @@ pub fn install(r: &mut Registry) {
         .or_say(|c| match offers(c) {
             Some(t) if outs::played(t, c.offers).is_empty() => Some("Nothing is played on it yet"),
             Some(_) => Some("Each of them has a track of its own already"),
-            None => c.track().map(|_| "Its instrument plays no sounds that can be had apart"),
+            None if c.track().is_none() => Some("Select a track first"),
+            None => Some("Its instrument plays no sounds that can be had apart"),
         }),
         Action::new("track.sound-apart", "A Sound of It on a Track of Its Own…", t, |c| {
             let Some(name) = c.text().map(str::trim).filter(|s| !s.is_empty()) else {
@@ -425,7 +426,7 @@ pub fn install(r: &mut Registry) {
             let name = name.to_owned();
             sounds_apart(c, Some(&name))
         })
-        .when(|c| offers(c).is_some())
+        .needs(|c| offers(c).is_some(), "The instrument of the selected track has no sounds to be had apart")
         .asking(ActionParam::Text {
             prompt: "Which sound (Snare; again to put it back)",
             default: Some(|c| {
@@ -440,25 +441,25 @@ pub fn install(r: &mut Registry) {
         Action::new("track.select-next", "Select Next Track", t, |c| {
             neighbour(c, 1)
         })
-        .when(has_tracks_at_all),
+        .needs(has_tracks_at_all, "There are no tracks yet"),
         Action::new("track.select-previous", "Select Previous Track", t, |c| {
             neighbour(c, -1)
         })
-        .when(has_tracks_at_all),
+        .needs(has_tracks_at_all, "There are no tracks yet"),
         Action::new(
             "track.extend-down",
             "Select Down to the Next Track",
             t,
             |c| extend(c, 1),
         )
-        .when(has_tracks_at_all),
+        .needs(has_tracks_at_all, "There are no tracks yet"),
         Action::new(
             "track.extend-up",
             "Select Up to the Previous Track",
             t,
             |c| extend(c, -1),
         )
-        .when(has_tracks_at_all),
+        .needs(has_tracks_at_all, "There are no tracks yet"),
         Action::new(
             "track.set-colour-selected",
             "Set Track Colour…",
@@ -468,7 +469,7 @@ pub fn install(r: &mut Registry) {
                 Err(why) => Outcome::refused(why),
             },
         )
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Text {
             prompt: "Colour: a name (red, teal…) or #rrggbb",
             default: Some(|c| {
@@ -484,11 +485,11 @@ pub fn install(r: &mut Registry) {
             t,
             |c| each(c, |id| TrackCommand::SetColour { id, colour: None }.into()),
         )
-        .when(|c| {
+        .needs(|c| {
             tracks(c)
                 .into_iter()
                 .any(|id| c.doc.track(id).is_some_and(|t| t.colour.is_some()))
-        }),
+        }, "The selected track has no colour of its own"),
     ]);
 }
 

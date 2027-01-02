@@ -17,6 +17,7 @@
 //! bypass a modifier key holds. Both go out, because a grid that only changed
 //! after a round trip through the session would lag the key that changed it.
 
+use crate::many;
 use applause_model::command::Category;
 use applause_model::prefs::PrefsCommand;
 use applause_time::MusicalTime;
@@ -139,12 +140,12 @@ pub fn install(r: &mut Registry) {
             true => super::track::copy(c),
             false => forward(c, "copy"),
         })
-        .when(|c| copies(c) || tracks_only(c)),
+        .needs(|c| copies(c) || tracks_only(c), "Nothing is selected"),
         Action::new("edit.cut", "Cut", p, |c| match takes_tracks(c) {
             true => super::track::cut(c),
             false => forward(c, "cut"),
         })
-        .when(|c| copies(c) || tracks_only(c)),
+        .needs(|c| copies(c) || tracks_only(c), "Nothing is selected"),
         // Clips or notes when there are some; otherwise, in the arrangement
         // or the mixer, the selected tracks — so Ctrl+D on a track does what
         // it does in every other DAW.
@@ -153,10 +154,10 @@ pub fn install(r: &mut Registry) {
             What::Nothing | What::Markers if clips_in_roll(c) => super::clip::duplicate_selection(c),
             What::Nothing | What::Markers => super::track::duplicate(c),
         })
-        .when(|c| copies(c) || tracks_only(c) || clips_in_roll(c)),
+        .needs(|c| copies(c) || tracks_only(c) || clips_in_roll(c), "Nothing is selected"),
         // Duplicate, N times over: copies laid end to end after the selection.
         Action::new("edit.repeat", "Repeat…", p, repeat)
-            .when(|c| matches!(what(c), What::Clips | What::Notes))
+            .needs(|c| matches!(what(c), What::Clips | What::Notes), "Select clips or notes first")
             .asking(ActionParam::Number {
                 prompt: "Copies",
                 default: Some(|_| 3.0),
@@ -164,7 +165,7 @@ pub fn install(r: &mut Registry) {
         // Paste is available only when the focused surface accepts the typed
         // clipboard. A split piano roll must not send a clip paste through the
         // visible-but-unfocused arrangement (or vice versa).
-        Action::new("edit.paste", "Paste", p, paste).when(can_paste),
+        Action::new("edit.paste", "Paste", p, paste).needs(can_paste, "Nothing that goes here has been copied"),
         Action::new("edit.insert-bars", "Insert Bars at Playhead…", p, |c| {
             bars(c, true)
         })
@@ -175,7 +176,7 @@ pub fn install(r: &mut Registry) {
         Action::new("edit.delete-bars", "Delete Bars at Playhead…", p, |c| {
             bars(c, false)
         })
-        .when(|c| !c.doc.tracks.is_empty() || !c.doc.markers.is_empty())
+        .needs(|c| !c.doc.tracks.is_empty() || !c.doc.markers.is_empty(), "There is nothing in the song yet")
         .asking(ActionParam::Number {
             prompt: "Bars to delete",
             default: Some(|_| 1.0),
@@ -189,21 +190,21 @@ pub fn install(r: &mut Registry) {
             p,
             split_at_ends,
         )
-        .when(|c| c.edit.selection.span().is_some()),
+        .needs(|c| c.edit.selection.span().is_some(), "Drag over a stretch of time first"),
         Action::new("edit.repeat-time", "Repeat Time", p, repeat_time)
-            .when(|c| stretch(c).is_some()),
+            .needs(|c| stretch(c).is_some(), "Drag over a stretch of time first, or set a loop"),
         Action::new("edit.insert-silence", "Insert Silence", p, |c| {
             time(c, true)
         })
-        .when(|c| stretch(c).is_some()),
+        .needs(|c| stretch(c).is_some(), "Drag over a stretch of time first, or set a loop"),
         Action::new("edit.delete-time", "Delete Time", p, |c| time(c, false))
-            .when(|c| stretch(c).is_some()),
+            .needs(|c| stretch(c).is_some(), "Drag over a stretch of time first, or set a loop"),
         Action::new("edit.select-loop", "Select the Loop's Time", p, |c| {
             let mut s = c.edit.selection.clone();
             s.set_span(c.doc.loop_region);
             Outcome::edit(Edit::Selection(s))
         })
-        .when(|c| c.doc.loop_region.is_some()),
+        .needs(|c| c.doc.loop_region.is_some(), "No loop has been set"),
         Action::new("edit.select-all", "Select All", p, select_all),
         Action::new(
             "edit.select-track-clips",
@@ -211,7 +212,7 @@ pub fn install(r: &mut Registry) {
             p,
             |c| select_clips(c, MusicalTime::ZERO),
         )
-        .when(|c| c.track().is_some()),
+        .needs(|c| c.track().is_some(), "Select a track first"),
         Action::new(
             "edit.select-after-playhead",
             "Select Clips After Playhead",
@@ -221,7 +222,7 @@ pub fn install(r: &mut Registry) {
         Action::new("edit.select-none", "Select None", p, |_| {
             Outcome::edit(Edit::Selection(Selection::new()))
         })
-        .when(|c| !c.edit.selection.is_empty()),
+        .needs(|c| !c.edit.selection.is_empty(), "Nothing is selected"),
         // --- the grids ------------------------------------------------------
         // Two of them, and the same verbs for each. An id with `snap` in it is
         // the timeline's and one with `quantize` or `note-grid` the notes';
@@ -478,49 +479,49 @@ fn forward(c: &mut Ctx, verb: &str) -> Outcome {
         (What::Markers, "delete") => {
             use applause_model::marker::MarkerCommand;
             let gone: Vec<_> = c.edit.selection.markers().iter().collect();
-            let said = format!("Deleted {} marker(s)", gone.len());
+            let said = format!("Deleted {}", many(gone.len(), "marker"));
             Outcome::commands(gone.into_iter().map(|id| MarkerCommand::Remove { id }.into()).collect())
                 .saying(said)
         }
         (What::Clips, "delete") => {
             let sel = clips(c);
-            Outcome::commands(clips::delete(&sel)).saying(format!("Deleted {} clip(s)", sel.len()))
+            Outcome::commands(clips::delete(&sel)).saying(format!("Deleted {}", many(sel.len(), "clip")))
         }
         (What::Clips, "copy") => {
             Outcome::edit(Edit::Clipboard(Clipboard::Clips(clips::copy(&clips(c)))))
-                .saying(format!("Copied {} clip(s)", c.edit.selection.clips().len()))
+                .saying(format!("Copied {}", many(c.edit.selection.clips().len(), "clip")))
         }
         (What::Clips, "cut") => {
             let sel = clips(c);
             Outcome::commands(clips::delete(&sel))
                 .with(Edit::Clipboard(Clipboard::Clips(clips::copy(&sel))))
-                .saying(format!("Cut {} clip(s)", sel.len()))
+                .saying(format!("Cut {}", many(sel.len(), "clip")))
         }
         (What::Clips, "duplicate") => super::clip::duplicate_selection(c),
 
         (What::Notes, "delete") => Outcome::commands(notes::delete(&notes(c)))
-            .saying(format!("Deleted {} note(s)", c.edit.selection.note_count())),
+            .saying(format!("Deleted {}", many(c.edit.selection.note_count(), "note"))),
         (What::Notes, "copy") => {
             Outcome::edit(Edit::Clipboard(Clipboard::Notes(notes::copy(&notes(c)))))
-                .saying(format!("Copied {} note(s)", c.edit.selection.note_count()))
+                .saying(format!("Copied {}", many(c.edit.selection.note_count(), "note")))
         }
         (What::Notes, "cut") => {
             let g = notes(c);
             Outcome::commands(notes::delete(&g))
                 .with(Edit::Clipboard(Clipboard::Notes(notes::copy(&g))))
-                .saying(format!("Cut {} note(s)", c.edit.selection.note_count()))
+                .saying(format!("Cut {}", many(c.edit.selection.note_count(), "note")))
         }
         (What::Notes, "duplicate") => super::note::duplicate_selection(c),
 
         (What::Points, "duplicate") => super::automation::duplicate(c),
         (What::Points, "delete") => Outcome::commands(points::delete(&points(c)))
-            .saying(format!("Deleted {} point(s)", c.edit.selection.point_count())),
+            .saying(format!("Deleted {}", many(c.edit.selection.point_count(), "point"))),
         (What::Points, "copy") => super::automation::copy(c),
         (What::Points, "cut") => {
             let copied = super::automation::copy(c);
             let mut out = Outcome::commands(points::delete(&points(c)));
             out.edits = copied.edits;
-            out.status = Some(format!("Cut {} point(s)", c.edit.selection.point_count()));
+            out.status = Some(format!("Cut {}", many(c.edit.selection.point_count(), "point")));
             out
         }
 
@@ -604,7 +605,7 @@ fn repeat(c: &mut Ctx) -> Outcome {
     }
     match cmds.is_empty() {
         true => Outcome::refused("nothing to repeat"),
-        false => Outcome::selecting(cmds, selection).saying(format!("Repeated {n} time(s)")),
+        false => Outcome::selecting(cmds, selection).saying(format!("Repeated {}", many(n, "time"))),
     }
 }
 
@@ -799,7 +800,7 @@ fn select_clips(c: &mut Ctx, from: MusicalTime) -> Outcome {
         }
     }
     let n = s.clips().len();
-    Outcome::edit(Edit::Selection(s)).saying(format!("Selected {n} clip(s)"))
+    Outcome::edit(Edit::Selection(s)).saying(format!("Selected {}", many(n, "clip")))
 }
 
 fn select_all(c: &mut Ctx) -> Outcome {

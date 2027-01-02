@@ -7,6 +7,7 @@
 //! [`TransportCommand`]; the metronome and count-in are preferences and go out
 //! as [`Request::Prefs`]. Three destinations, one namespace.
 
+use crate::many;
 use applause_model::command::Category;
 use applause_model::prefs::{Passes, PrefsCommand};
 use applause_model::track::{Track, TrackCommand, TrackKind};
@@ -26,11 +27,11 @@ pub fn install(r: &mut Registry) {
         Action::new("transport.play", "Play", t, |_| {
             Outcome::request(Request::Play)
         })
-        .when(|c| !c.transient.playing),
+        .needs(|c| !c.transient.playing, "The song is playing"),
         Action::new("transport.stop", "Stop", t, |_| {
             Outcome::request(Request::Stop)
         })
-        .when(|c| c.transient.playing),
+        .needs(|c| c.transient.playing, "The song is not playing"),
         Action::new("transport.rewind", "Return to Start", t, |_| {
             Outcome::request(Request::Locate(MusicalTime::ZERO))
         }),
@@ -61,7 +62,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("nothing selected to play from"),
             },
         )
-        .when(|c| selection_start(c).is_some()),
+        .needs(|c| selection_start(c).is_some(), "Nothing is selected"),
         Action::new("transport.record", "Record", t, record)
         .switch(|c| c.transient.recording),
         Action::new("transport.record-takes", "Recording Over Makes Takes", t, |_| {
@@ -118,14 +119,14 @@ pub fn install(r: &mut Registry) {
         Action::new("transport.clear-loop", "Clear Loop", t, |c| {
             Outcome::command(TransportCommand::ClearLoop).with(manual(c))
         })
-        .when(|c| c.doc.loop_region.is_some()),
+        .needs(|c| c.doc.loop_region.is_some(), "No loop has been set"),
         Action::new(
             "transport.loop-selection",
             "Loop the Selection",
             t,
             loop_selection,
         )
-        .when(|c| has_clip(c) || c.edit.selection.span().is_some()),
+        .needs(|c| has_clip(c) || c.edit.selection.span().is_some(), "Select a clip first, or drag over a stretch of time"),
         Action::new("transport.toggle-metronome", "Metronome", t, |c| {
             Outcome::request(Request::Prefs(PrefsCommand::SetMetronome {
                 on: !c.prefs.metronome,
@@ -153,7 +154,7 @@ pub fn install(r: &mut Registry) {
                 _ => 0,
             };
             Outcome::request(Request::Prefs(PrefsCommand::SetCountIn { bars }))
-                .saying(format!("Count-in: {bars} bar(s)"))
+                .saying(format!("Count-in: {}", many(bars, "bar")))
         }),
         Action::new("transport.quantize-recorded", "Quantize as It Is Recorded", t, |c| {
             let on = !c.prefs.quantize_recorded;

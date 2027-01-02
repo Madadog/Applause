@@ -769,6 +769,8 @@ pub struct Action {
     /// What to say to somebody who asks for it where it cannot be done, if
     /// there is something better than that it cannot.
     pub why: Option<fn(&Ctx) -> Option<&'static str>>,
+    /// The same where it is always that, or nothing.
+    pub wants: &'static str,
     /// Resolve the context into an [`Outcome`].
     pub resolve: fn(&mut Ctx) -> Outcome,
     /// For an action that is a **switch**: which way it is thrown here.
@@ -818,6 +820,7 @@ impl Action {
             param: None,
             enabled: |_| true,
             why: None,
+            wants: "",
             resolve,
             on: None,
             discards: false,
@@ -840,6 +843,18 @@ impl Action {
     pub fn when(mut self, enabled: fn(&Ctx) -> bool) -> Self {
         self.enabled = enabled;
         self
+    }
+
+    /// Restrict it likewise, and say what it wants where it cannot be done: what to select
+    /// first, or what there is none of.
+    pub fn needs(self, enabled: fn(&Ctx) -> bool, wants: &'static str) -> Self {
+        Self { wants, ..self.when(enabled) }
+    }
+
+    /// Why it cannot be done here, if it says.
+    pub fn refusal(&self, ctx: &Ctx) -> Option<&'static str> {
+        let why = self.why.and_then(|why| why(ctx));
+        why.or(Some(self.wants).filter(|w| !w.is_empty()))
     }
 
     /// Say `why` where it cannot be done.
@@ -997,7 +1012,7 @@ impl Registry {
         let action = self.get(id)?;
         if !(action.enabled)(ctx) {
             return Some(Outcome::refused(
-                match action.why.and_then(|why| why(ctx)) {
+                match action.refusal(ctx) {
                     Some(why) => why.to_string(),
                     None => format!("{} is not available here", action.title),
                 },
@@ -1025,6 +1040,7 @@ mod tests {
             param: None,
             enabled: |_| true,
             why: None,
+            wants: "",
             resolve: |_| Outcome::request(Request::App("dummy")),
             on: None,
             discards: false,
@@ -1053,6 +1069,7 @@ mod tests {
             param: None,
             enabled: |_| false,
             why: None,
+            wants: "",
             resolve: |_| panic!("resolve must not be reached for a disabled action"),
             on: None,
             discards: false,

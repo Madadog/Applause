@@ -92,6 +92,9 @@ pub struct Palette {
     pub cursor: usize,
     /// What has been typed into the prompt.
     pub input: String,
+    /// Whether what is asked was asked from outside the list: by a key, a menu or
+    /// a click on the thing.
+    alone: bool,
 }
 
 impl Palette {
@@ -114,10 +117,8 @@ impl Palette {
     /// remembered the last query would make the first keystroke of the next
     /// search append to something you cannot see.
     pub fn open(&mut self) {
+        *self = Self::default();
         self.mode = Mode::Listing;
-        self.query.clear();
-        self.input.clear();
-        self.cursor = 0;
     }
 
     pub fn close(&mut self) {
@@ -169,10 +170,11 @@ impl Palette {
     /// Escape: back out of the prompt, or close.
     ///
     /// One level at a time, so abandoning a mistyped argument returns you to
-    /// the list with your query intact rather than to the arrangement.
+    /// the list with your query intact rather than to the arrangement. What a
+    /// key or a menu asked had no list behind it, and is just closed.
     pub fn cancel(&mut self) -> Step {
         match self.mode {
-            Mode::Prompting { .. } => {
+            Mode::Prompting { .. } if !self.alone => {
                 self.mode = Mode::Listing;
                 self.input.clear();
                 Step::Nothing
@@ -298,6 +300,7 @@ impl Palette {
         };
         match action.prompt(ctx) {
             Some(prompt) => {
+                self.alone |= !self.is_open();
                 self.mode = Mode::Prompting {
                     action: action.id,
                     prompt: prompt.clone(),
@@ -546,6 +549,27 @@ mod tests {
                 value: Some(Value::Number(120.0))
             }
         );
+    }
+
+    /// Nobody who pressed a key for the tempo and changed their mind asked for a list
+    /// of commands.
+    #[test]
+    fn escape_from_a_question_asked_by_itself_closes_it() {
+        let registry = Registry::standard();
+        let doc = Document::default();
+        let edit = EditState::new();
+        let mut ids = IdAlloc::new();
+        let ctx = Ctx::new(&edit, &doc, &mut ids);
+        let mut p = Palette::new();
+        assert!(matches!(p.invoke(&registry, &ctx, "tempo.set"), Step::Ask(_)));
+        assert_eq!(p.cancel(), Step::Closed);
+        assert!(!p.is_open());
+
+        // The next one, out of the list, goes back to it as ever.
+        p.open();
+        assert!(matches!(p.invoke(&registry, &ctx, "tempo.set"), Step::Ask(_)));
+        assert_eq!(p.cancel(), Step::Nothing);
+        assert!(p.is_open());
     }
 
     #[test]

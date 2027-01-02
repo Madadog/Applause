@@ -38,7 +38,7 @@ pub fn install(r: &mut Registry) {
             p,
             |c| sample(c, Place::Anew),
         )
-        .when(is_midi_track)
+        .needs(is_midi_track, "Select a MIDI track first")
         .asking(ask(
             "A recording (WAV, MP3, FLAC…)",
             Picking::open("Open", &ENDINGS),
@@ -49,7 +49,7 @@ pub fn install(r: &mut Registry) {
             p,
             |c| sample(c, Place::Beside),
         )
-        .when(|c| sampler(c).is_some())
+        .needs(|c| sampler(c).is_some(), "Select a track that plays the sampler")
         .asking(ask(
             "One more recording (WAV, MP3, FLAC…)",
             Picking::open("Add", &ENDINGS),
@@ -60,7 +60,7 @@ pub fn install(r: &mut Registry) {
             p,
             |c| sample(c, Place::Anew),
         )
-        .when(is_midi_track)
+        .needs(is_midi_track, "Select a MIDI track first")
         .asking(ask(
             "A folder, whose files' names say which key each is",
             Picking {
@@ -77,7 +77,7 @@ pub fn install(r: &mut Registry) {
             p,
             |c| sample(c, Place::Anew),
         )
-        .when(is_midi_track)
+        .needs(is_midi_track, "Select a MIDI track first")
         .asking(ask(
             "An instrument for the sampler (.sfz, .sf2, .sf3)",
             Picking::open("Open", &INSTRUMENTS),
@@ -88,7 +88,7 @@ pub fn install(r: &mut Registry) {
             p,
             slices_to_clip,
         )
-        .when(|c| sampler(c).is_some_and(|i| slices(i).is_some())),
+        .needs(|c| sampler(c).is_some_and(|i| slices(i).is_some()), "Select a track whose sampler plays a loop in slices"),
         Action::new(
             "plugin.tempo-in-sampler",
             "Follow the Song's Tempo in the Sampler",
@@ -98,21 +98,21 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("there is no recording in a sampler on this track"),
             },
         )
-        .when(has_its_own),
+        .needs(has_its_own, "The selected track has no sampler with a recording of its own"),
         Action::new(
             "clip.to-sampler",
             "Turn This Clip into a Sampler",
             Category::Clip,
             |c| of_a_clip(c, |track, clip| Request::SampleClip { track, clip }),
         )
-        .when(|c| audio_clip(c).is_some()),
+        .needs(|c| audio_clip(c).is_some(), "Select an audio clip first"),
         Action::new(
             "clip.chop",
             "Chop This Clip into Notes",
             Category::Clip,
             |c| of_a_clip(c, |track, clip| Request::ChopClip { track, clip }),
         )
-        .when(|c| audio_clip(c).is_some()),
+        .needs(|c| audio_clip(c).is_some(), "Select an audio clip first"),
     ]);
 }
 

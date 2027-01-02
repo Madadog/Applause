@@ -56,7 +56,7 @@ pub fn install(r: &mut Registry) {
             let drums = here(c).is_some_and(|id| Kit::shown(c.doc, id).is_some());
             Outcome::commands(ops_drums::set_piano(c.doc, c.ids, &tracks, drums))
         })
-        .when(|c| midi_here(c).is_some())
+        .needs(|c| midi_here(c).is_some(), "Select a MIDI track first")
         .switch(|c| here(c).is_some_and(|id| Kit::shown(c.doc, id).is_some())),
         // Maps.
         Action::new("drums.set-map", "Set Drum Map…", t, |c| {
@@ -69,7 +69,7 @@ pub fn install(r: &mut Registry) {
                 Err(why) => Outcome::refused(why),
             }
         })
-        .when(|c| midi_here(c).is_some())
+        .needs(|c| midi_here(c).is_some(), "Select a MIDI track first")
         .asking(a_map("Read the notes as which kit's")),
         Action::new(
             "drums.retarget",
@@ -84,7 +84,7 @@ pub fn install(r: &mut Registry) {
                 Err(why) => Outcome::refused(why),
             },
         )
-        .when(|c| midi_here(c).is_some())
+        .needs(|c| midi_here(c).is_some(), "Select a MIDI track first")
         .asking(a_map("Rewrite the notes to play the same drums on")),
         Action::new(
             "drums.retarget-selected",
@@ -111,7 +111,7 @@ pub fn install(r: &mut Registry) {
                 Err(why) => Outcome::refused(why),
             },
         )
-        .when(|c| has_notes(c) && has_kit(c))
+        .needs(|c| has_notes(c) && has_kit(c), "Select notes on a track that is shown as drums")
         .asking(a_map("Rewrite these hits to play the same drums on")),
         Action::new(
             "drums.learn-map",
@@ -119,7 +119,7 @@ pub fn install(r: &mut Registry) {
             t,
             learn_map,
         )
-        .when(|c| lanes_played(c) > 0),
+        .needs(|c| lanes_played(c) > 0, "Select a track of drums with notes on it"),
         Action::new(
             "drums.plugin-map",
             "Use the Plugin's Own Drum Names",
@@ -133,7 +133,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("that track has no plugin to ask"),
             },
         )
-        .when(|c| hosted(c).is_some()),
+        .needs(|c| hosted(c).is_some(), "The plugin on the selected track has no names for its notes"),
         Action::new("drums.import-map", "Import Drum Map…", t, |c| {
             match c.text().map(PathBuf::from) {
                 Some(path) => Outcome::request(Request::ImportDrumMap {
@@ -143,7 +143,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("no file"),
             }
         })
-        .when(|c| midi_here(c).is_some())
+        .needs(|c| midi_here(c).is_some(), "Select a MIDI track first")
         .asking(ActionParam::Path {
             prompt: "A drum map: REAPER note names (.txt) or Cubase (.drm)",
             default: None,
@@ -162,7 +162,7 @@ pub fn install(r: &mut Registry) {
                 _ => Outcome::refused("that track has no drum map"),
             }
         })
-        .when(has_kit)
+        .needs(has_kit, "Select a track that is shown as drums first")
         .asking(ActionParam::Path {
             prompt: "Save the drum map as REAPER note names",
             default: None,
@@ -189,13 +189,13 @@ pub fn install(r: &mut Registry) {
                 Ok(())
             })
         })
-        .when(has_kit)
+        .needs(has_kit, "Select a track that is shown as drums first")
         .asking(ActionParam::Text {
             prompt: "Lane = new name",
             default: Some(|c| format!("{} = ", selected_lanes(c))),
         }),
         Action::new("drums.add-lane", "Add Drum Lane…", t, add_lane)
-            .when(has_kit)
+            .needs(has_kit, "Select a track that is shown as drums first")
             .asking(ActionParam::Text {
                 prompt: "Note number and name",
                 default: None,
@@ -209,7 +209,7 @@ pub fn install(r: &mut Registry) {
                 Ok(())
             })
         })
-        .when(has_kit)
+        .needs(has_kit, "Select a track that is shown as drums first")
         .asking(lanes("Lanes to hide while nothing plays them")),
         Action::new("drums.remove-lane", "Remove Drum Lane…", t, |c| {
             let text = c.text().unwrap_or_default().to_string();
@@ -218,17 +218,17 @@ pub fn install(r: &mut Registry) {
                 Ok(())
             })
         })
-        .when(has_kit)
+        .needs(has_kit, "Select a track that is shown as drums first")
         .asking(lanes("Lanes to take out of the drum map")),
         Action::new("drums.lane-up", "Move Drum Lane Up…", t, |c| {
             shift(c, true)
         })
-        .when(has_kit)
+        .needs(has_kit, "Select a track that is shown as drums first")
         .asking(lanes("Lane to move up")),
         Action::new("drums.lane-down", "Move Drum Lane Down…", t, |c| {
             shift(c, false)
         })
-        .when(has_kit)
+        .needs(has_kit, "Select a track that is shown as drums first")
         .asking(lanes("Lane to move down")),
         // Heard or not, as the tracks of a mixer are.
         Action::new("drums.mute-lane", "Mute or Unmute Drum Lane…", t, |c| {
@@ -242,19 +242,19 @@ pub fn install(r: &mut Registry) {
                 }
             })
         })
-        .when(has_kit)
+        .needs(has_kit, "Select a track that is shown as drums first")
         .asking(lanes("Lanes to mute, or to hear again")),
         Action::new("drums.solo-lane", "Hear Only This Drum Lane…", t, |c| {
             hush(c, |lanes, track, _| {
                 (0..128).filter(|n| !lanes.contains(&(track, *n))).collect()
             })
         })
-        .when(has_kit)
+        .needs(has_kit, "Select a track that is shown as drums first")
         .asking(lanes("Lanes to hear without the others")),
         Action::new("drums.hear-all", "Hear All Drum Lanes", t, |c| {
             hush(c, |_, _, _| BTreeSet::new())
         })
-        .when(|c| kit_tracks(c).iter().filter_map(|t| c.doc.track(*t)).any(|t| !t.hushed.is_empty())),
+        .needs(|c| kit_tracks(c).iter().filter_map(|t| c.doc.track(*t)).any(|t| !t.hushed.is_empty()), "No drum lane is muted"),
         // One track and many.
         Action::new(
             "drums.split-each",
@@ -262,14 +262,14 @@ pub fn install(r: &mut Registry) {
             t,
             |c| split(c, Split::Each),
         )
-        .when(|c| makes_tracks(c, &Split::Each)),
+        .needs(|c| makes_tracks(c, &Split::Each), "Select a track with more than one drum on it"),
         Action::new(
             "drums.split-families",
             "Split Drums to Tracks, One per Family",
             t,
             |c| split(c, Split::Family),
         )
-        .when(|c| makes_tracks(c, &Split::Family)),
+        .needs(|c| makes_tracks(c, &Split::Family), "Select a track with more than one kind of drum on it"),
         Action::new(
             "drums.split",
             "Split Drums to Tracks…",
@@ -279,7 +279,7 @@ pub fn install(r: &mut Registry) {
                 Err(why) => Outcome::refused(why),
             },
         )
-        .when(|c| makes_tracks(c, &Split::Each))
+        .needs(|c| makes_tracks(c, &Split::Each), "Select a track with more than one drum on it")
         .asking(ActionParam::Text {
             prompt: "Tracks to make, the rest on one more (kick, snare + clap, hats)",
             default: Some(|_| "kick, snare, hats".into()),
@@ -290,9 +290,9 @@ pub fn install(r: &mut Registry) {
             t,
             move_out,
         )
-        .when(|c| lanes_played(c) > 1)
+        .needs(|c| lanes_played(c) > 1, "Select a track with more than one drum on it")
         .asking(lanes("Lanes for a track of their own")),
-        Action::new("drums.merge", "Merge Drum Tracks", t, |c| merge(c, None)).when(mergeable),
+        Action::new("drums.merge", "Merge Drum Tracks", t, |c| merge(c, None)).needs(mergeable, "Select the tracks of a drum kit to put together first"),
         Action::new(
             "drums.merge-keeping",
             "Merge Drum Tracks, Keeping…",
@@ -302,7 +302,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("no such track"),
             },
         )
-        .when(mergeable)
+        .needs(mergeable, "Select the tracks of a drum kit to put together first")
         .asking(ActionParam::Text {
             prompt: "Keep the instrument of which track",
             default: Some(|c| {
@@ -316,26 +316,26 @@ pub fn install(r: &mut Registry) {
             let cmds = ops_drums::group(c.doc, c.ids, &chosen);
             Outcome::commands(cmds).saying(format!("{n} tracks are one drum kit"))
         })
-        .when(|c| {
+        .needs(|c| {
             let chosen = midi(c.doc, tracks(c));
             let kit = |id: &TrackId| c.doc.track(*id).and_then(|t| Some(t.drums.as_ref()?.kit));
             let first = chosen.first().and_then(kit);
             chosen.len() > 1 && (first.is_none() || chosen.iter().any(|id| kit(id) != first))
-        }),
+        }, "Select several MIDI tracks that are not one kit already"),
         Action::new("drums.ungroup", "Ungroup Drum Kit", t, |c| {
             let kits = kits_of_selected(c);
             let cmds = ops_drums::ungroup(c.doc, c.ids, &kits);
             Outcome::commands(cmds).saying("Each track is a kit of its own")
         })
-        .when(|c| kits_of_selected(c).len() > 1),
+        .needs(|c| kits_of_selected(c).len() > 1, "Select a track of a drum kit that is on several"),
         Action::new("drums.leave-kit", "Take Track Out of Drum Kit", t, |c| {
             let chosen = tracks(c);
             Outcome::commands(ops_drums::ungroup(c.doc, c.ids, &chosen))
         })
-        .when(|c| {
+        .needs(|c| {
             let whole = kits_of_selected(c).len();
             whole > 1 && tracks(c).len() < whole
-        }),
+        }, "Select some, but not all, of the tracks of a drum kit"),
         Action::new("drums.select-kit", "Select Tracks of Drum Kit", t, |c| {
             let mut selection = Selection::new();
             for id in kits_of_selected(c) {
@@ -343,10 +343,10 @@ pub fn install(r: &mut Registry) {
             }
             Outcome::edit(Edit::Selection(selection))
         })
-        .when(|c| kits_of_selected(c).len() > 1),
+        .needs(|c| kits_of_selected(c).len() > 1, "Select a track of a drum kit that is on several"),
         // Hits.
-        Action::new("drums.accent", "Accent Hits", n, |c| strength(c, 1.0)).when(has_notes),
-        Action::new("drums.ghost", "Ghost Hits", n, |c| strength(c, 0.3)).when(has_notes),
+        Action::new("drums.accent", "Accent Hits", n, |c| strength(c, 1.0)).needs(has_notes, "Select some notes first"),
+        Action::new("drums.ghost", "Ghost Hits", n, |c| strength(c, 0.3)).needs(has_notes, "Select some notes first"),
         Action::new("drums.flam", "Flam", n, |c| {
             let sel = notes(c);
             match ops_drums::flam(&sel, c.ids) {
@@ -354,7 +354,7 @@ pub fn install(r: &mut Registry) {
                 cmds => Outcome::commands(cmds),
             }
         })
-        .when(|c| has_notes(c) && has_kit(c)),
+        .needs(|c| has_notes(c) && has_kit(c), "Select notes on a track that is shown as drums"),
         Action::new("drums.fill", "Roll to the Next Hit", n, |c| {
             let sel = notes(c);
             // Twice as fast as the grid, where that is not too fast to write.
@@ -365,7 +365,7 @@ pub fn install(r: &mut Registry) {
                 cmds => Outcome::commands(cmds),
             }
         })
-        .when(|c| has_notes(c) && has_kit(c)),
+        .needs(|c| has_notes(c) && has_kit(c), "Select notes on a track that is shown as drums"),
     ]);
 }
 

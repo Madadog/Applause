@@ -21,7 +21,7 @@ pub fn install(r: &mut Registry) {
             k,
             follow_chords,
         )
-        .when(|c| made(c).iter().any(|m| pitched(m.1))),
+        .needs(|c| made(c).iter().any(|m| pitched(m.1)), "Select a clip made from a loop that has notes of the key"),
         Action::new("loop.another-take", "Another Take of the Loop", k, |c| {
             let seed = (c.rand()() * 1000.0) as u32;
             write_again(c, |r| {
@@ -29,7 +29,7 @@ pub fn install(r: &mut Registry) {
                 r.reseed(if r.seed() == seed { seed + 1 } else { seed });
             })
         })
-        .when(has_made),
+        .needs(has_made, "Select a clip that was made from a loop first"),
         Action::new("loop.forget", "Forget Which Loop It Was", k, |c| {
             let forget = made(c).into_iter().map(|((track, clip), _)| {
                 let made = None;
@@ -37,7 +37,7 @@ pub fn install(r: &mut Registry) {
             });
             Outcome::commands(forget.collect())
         })
-        .when(has_made),
+        .needs(has_made, "Select a clip that was made from a loop first"),
     ]);
 }
 

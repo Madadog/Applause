@@ -24,7 +24,7 @@ pub fn install(r: &mut Registry) {
         Category::Plugin,
         take_apart,
     )
-    .when(has_spectral)
+    .needs(has_spectral, "The selected track does not play the Spectral synth")
     .asking(ActionParam::Path {
         prompt: "A short sound with a pitch (WAV, MP3, FLAC…)",
         default: None,

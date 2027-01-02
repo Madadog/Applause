@@ -1771,3 +1771,24 @@ fn the_marker_verbs_fall_back_to_the_nearest_one() {
         "and the far one did not"
     );
 }
+
+/// A grey row that does not say what it wants leaves somebody guessing.
+#[test]
+fn whatever_cannot_be_done_says_what_it_wants() {
+    let registry = Registry::standard();
+    let (empty, nothing) = (Document::default(), EditState::new());
+    let all = benches();
+    let mut places = vec![("nothing at all", &empty, &nothing)];
+    places.extend(all.iter().map(|b| (b.name, b.history.document(), &b.edit)));
+    let mut dumb = std::collections::BTreeSet::new();
+    for (place, doc, edit) in places {
+        let mut ids = IdAlloc::new();
+        let ctx = Ctx::new(edit, doc, &mut ids);
+        for a in registry.all().iter().filter(|a| !(a.enabled)(&ctx)) {
+            if a.refusal(&ctx).is_none_or(|why| why.ends_with('.') || why.len() < 8) {
+                dumb.insert(format!("{} ({place})", a.id));
+            }
+        }
+    }
+    assert!(dumb.is_empty(), "{dumb:#?}");
+}

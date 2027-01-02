@@ -4,6 +4,7 @@
 //! Both are filed under their own menus inside Notes, so that menu stays
 //! short enough to read.
 
+use crate::many;
 use applause_model::command::Category;
 use applause_model::ids::{ClipId, NoteId};
 use applause_model::note::Note;
@@ -29,42 +30,42 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("these notes are not one chord there is a name for"),
             },
         )
-        .when(|c| chord_name(c).is_some()),
+        .needs(|c| chord_name(c).is_some(), "Select the notes of a chord first"),
         Action::new("note.invert-up", "Turn Chords Over, Upwards", n, |c| {
             changed(
                 chords::invert(&notes(c), true),
                 "there is no chord selected",
             )
         })
-        .when(has_chord),
+        .needs(has_chord, "Select notes that are struck together first"),
         Action::new("note.invert-down", "Turn Chords Over, Downwards", n, |c| {
             changed(
                 chords::invert(&notes(c), false),
                 "there is no chord selected",
             )
         })
-        .when(has_chord),
+        .needs(has_chord, "Select notes that are struck together first"),
         Action::new("note.voice-close", "Voice Chords Close", n, |c| {
             changed(
                 chords::revoice(&notes(c), Voicing::Close),
                 "they are close already",
             )
         })
-        .when(|c| !chords::revoice(&notes(c), Voicing::Close).is_empty()),
+        .needs(|c| !chords::revoice(&notes(c), Voicing::Close).is_empty(), "Select chords that are not voiced like that already"),
         Action::new("note.voice-open", "Voice Chords Open", n, |c| {
             changed(
                 chords::revoice(&notes(c), Voicing::Open),
                 "they are open already",
             )
         })
-        .when(|c| !chords::revoice(&notes(c), Voicing::Open).is_empty()),
+        .needs(|c| !chords::revoice(&notes(c), Voicing::Open).is_empty(), "Select chords that are not voiced like that already"),
         Action::new("note.voice-drop2", "Voice Chords Drop 2", n, |c| {
             changed(
                 chords::revoice(&notes(c), Voicing::Drop2),
                 "they are voiced so already",
             )
         })
-        .when(|c| !chords::revoice(&notes(c), Voicing::Drop2).is_empty()),
+        .needs(|c| !chords::revoice(&notes(c), Voicing::Drop2).is_empty(), "Select chords of four notes or more"),
         Action::new("note.strum", "Strum Chords…", n, |c| match c.number() {
             Some(t) => changed(
                 chords::strum(&notes(c), MusicalTime(t as i64), SHORTEST),
@@ -72,14 +73,14 @@ pub fn install(r: &mut Registry) {
             ),
             None => Outcome::refused("no amount given"),
         })
-        .when(has_chord)
+        .needs(has_chord, "Select notes that are struck together first")
         .asking(ActionParam::Number {
             prompt: "Ticks from each note to the next (negative strums downwards, 0 squares up)",
             default: Some(|_| 60.0),
         }),
         // **compound** — a rate and an order, as `note.humanize` is two amounts.
         Action::new("note.arpeggiate", "Arpeggiate Chords…", n, arpeggiate)
-            .when(has_chord)
+            .needs(has_chord, "Select notes that are struck together first")
             .asking(ActionParam::Text {
                 prompt: "Note value, order (up, down, updown, downup, pedal, random), octaves",
                 default: Some(|_| "16, up, 1".into()),
@@ -88,41 +89,41 @@ pub fn install(r: &mut Registry) {
         Action::new("note.louder", "Make Notes Louder", n, |c| {
             louder(c, 8.0 / 127.0)
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.softer", "Make Notes Softer", n, |c| {
             louder(c, -8.0 / 127.0)
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new(
             "note.nudge-left-fine",
             "Nudge Notes Left, off the Grid",
             n,
             |c| Outcome::commands(notes::nudge(&notes(c), MusicalTime::ZERO - fine(c))),
         )
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new(
             "note.nudge-right-fine",
             "Nudge Notes Right, off the Grid",
             n,
             |c| Outcome::commands(notes::nudge(&notes(c), fine(c))),
         )
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.divide", "Divide Notes into…", n, |c| {
             let parts = c.number().map_or(2, |n| n as i64).clamp(1, 64) as u32;
             divide(c, parts)
         })
-        .when(|c| divides(c, 2))
+        .needs(|c| divides(c, 2), "Select notes long enough to divide")
         .asking(ActionParam::Number {
             prompt: "How many",
             default: Some(|_| 2.0),
         }),
         // The three a ratchet is usually made of, a key each.
         Action::new("note.divide-2", "Divide Notes in Two", n, |c| divide(c, 2))
-            .when(|c| divides(c, 2)),
+            .needs(|c| divides(c, 2), "Select notes long enough to divide"),
         Action::new("note.divide-3", "Divide Notes in Three", n, |c| divide(c, 3))
-            .when(|c| divides(c, 3)),
+            .needs(|c| divides(c, 3), "Select notes long enough to divide"),
         Action::new("note.divide-4", "Divide Notes in Four", n, |c| divide(c, 4))
-            .when(|c| divides(c, 4)),
+            .needs(|c| divides(c, 4), "Select notes long enough to divide"),
         // -- choosing ----------------------------------------------------
         Action::new(
             "note.select-top-line",
@@ -130,14 +131,14 @@ pub fn install(r: &mut Registry) {
             n,
             |c| pick_ids(c, |g| chords::line(std::slice::from_ref(g), true)),
         )
-        .when(can_pick),
+        .needs(can_pick, "Select some notes first, or the track or clip they are on"),
         Action::new(
             "note.select-bottom-line",
             "Select the Bottom Note of Each Chord",
             n,
             |c| pick_ids(c, |g| chords::line(std::slice::from_ref(g), false)),
         )
-        .when(can_pick),
+        .needs(can_pick, "Select some notes first, or the track or clip they are on"),
         Action::new(
             "note.select-same-note",
             "Select the Same Note in Every Octave",
@@ -163,18 +164,18 @@ pub fn install(r: &mut Registry) {
                 said(selection)
             },
         )
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.select-on-beat", "Select Notes on the Beat", n, |c| {
             on_beat(c, true)
         })
-        .when(can_pick),
+        .needs(can_pick, "Select some notes first, or the track or clip they are on"),
         Action::new(
             "note.select-off-beat",
             "Select Notes off the Beat",
             n,
             |c| on_beat(c, false),
         )
-        .when(can_pick),
+        .needs(can_pick, "Select some notes first, or the track or clip they are on"),
         Action::new("note.select-every", "Select Every Nth Note…", n, |c| {
             let nth = c.number().map_or(2, |n| n as i64).clamp(1, 1 << 20) as usize;
             pick_ids(c, |g| {
@@ -184,7 +185,7 @@ pub fn install(r: &mut Registry) {
                 chords.flatten().map(|i| (g.clip, g.notes[i].id)).collect()
             })
         })
-        .when(can_pick)
+        .needs(can_pick, "Select some notes first, or the track or clip they are on")
         .asking(ActionParam::Number {
             prompt: "Keep one in every",
             default: Some(|_| 2.0),
@@ -200,7 +201,7 @@ pub fn install(r: &mut Registry) {
                 pick(c, |_, n| n.velocity as f64 * 127.0 >= v)
             },
         )
-        .when(can_pick)
+        .needs(can_pick, "Select some notes first, or the track or clip they are on")
         .asking(ActionParam::Number {
             prompt: "Velocity, 1 to 127",
             default: Some(|_| 100.0),
@@ -216,7 +217,7 @@ pub fn install(r: &mut Registry) {
                 pick(c, |_, n| (n.velocity as f64 * 127.0) < v)
             },
         )
-        .when(can_pick)
+        .needs(can_pick, "Select some notes first, or the track or clip they are on")
         .asking(ActionParam::Number {
             prompt: "Velocity, 1 to 127",
             default: Some(|_| 64.0),
@@ -233,7 +234,7 @@ pub fn install(r: &mut Registry) {
                 pick(c, |_, n| n.len < len)
             },
         )
-        .when(can_pick)
+        .needs(can_pick, "Select some notes first, or the track or clip they are on")
         .asking(ActionParam::Number {
             prompt: "Beats",
             default: Some(|_| 0.25),
@@ -250,7 +251,7 @@ pub fn install(r: &mut Registry) {
                 pick(c, |_, n| n.len > len)
             },
         )
-        .when(can_pick)
+        .needs(can_pick, "Select some notes first, or the track or clip they are on")
         .asking(ActionParam::Number {
             prompt: "Beats",
             default: Some(|_| 1.0),
@@ -278,7 +279,7 @@ pub fn install(r: &mut Registry) {
                 })
             },
         )
-        .when(can_pick),
+        .needs(can_pick, "Select some notes first, or the track or clip they are on"),
         Action::new("note.select-inverse", "Select the Other Notes", n, |c| {
             let mut selection = c.edit.selection.clone();
             selection.clear_notes();
@@ -292,15 +293,15 @@ pub fn install(r: &mut Registry) {
             }
             said(selection)
         })
-        .when(can_pick),
+        .needs(can_pick, "Select some notes first, or the track or clip they are on"),
         Action::new("note.select-next", "Select the Next Note", n, |c| {
             walk(c, 1)
         })
-        .when(can_pick),
+        .needs(can_pick, "Select some notes first, or the track or clip they are on"),
         Action::new("note.select-previous", "Select the Previous Note", n, |c| {
             walk(c, -1)
         })
-        .when(can_pick),
+        .needs(can_pick, "Select some notes first, or the track or clip they are on"),
     ]);
 }
 
@@ -387,7 +388,7 @@ fn changed(cmds: Vec<applause_model::document::Command>, why: &str) -> Outcome {
 
 fn said(selection: crate::Selection) -> Outcome {
     let n = selection.note_count();
-    Outcome::edit(Edit::Selection(selection)).saying(format!("Selected {n} note(s)"))
+    Outcome::edit(Edit::Selection(selection)).saying(format!("Selected {}", many(n, "note")))
 }
 
 fn arpeggiate(c: &mut Ctx) -> Outcome {

@@ -27,7 +27,7 @@ pub fn install(r: &mut Registry) {
                     .collect(),
             )
         })
-        .when(has_marker),
+        .needs(has_marker, "There are no markers yet"),
         Action::new("marker.rename-selected", "Rename Marker…", m, |c| {
             let Some(name) = c.text().map(str::trim).filter(|s| !s.is_empty()) else {
                 return Outcome::refused("a marker needs a name");
@@ -40,7 +40,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("no marker"),
             }
         })
-        .when(has_marker)
+        .needs(has_marker, "There are no markers yet")
         .asking(ActionParam::Text {
             prompt: "What this part of the song is called",
             default: Some(|c| {
@@ -65,7 +65,7 @@ pub fn install(r: &mut Registry) {
                 )
             },
         )
-        .when(has_marker),
+        .needs(has_marker, "There are no markers yet"),
         Action::new(
             "marker.go-to-next",
             "Go to Next Marker",
@@ -75,7 +75,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("no marker after the playhead"),
             },
         )
-        .when(|c| next_marker(c, true).is_some()),
+        .needs(|c| next_marker(c, true).is_some(), "There is no marker after this"),
         Action::new(
             "marker.go-to-previous",
             "Go to Previous Marker",
@@ -85,7 +85,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("no marker before the playhead"),
             },
         )
-        .when(|c| next_marker(c, false).is_some()),
+        .needs(|c| next_marker(c, false).is_some(), "There is no marker before this"),
     ]);
 }
 

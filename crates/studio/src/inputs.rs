@@ -16,6 +16,7 @@
 //! Inputs window. The app reads that at the end of the frame
 //! ([`looked`]) and tells the session.
 
+use applause_edit::many;
 use egui::{pos2, vec2, Align2, FontId, Rect, RichText, Sense, Ui};
 
 use applause_model::ids::TrackId;
@@ -396,7 +397,7 @@ impl Window<'_> {
                     selected > 0,
                     egui::Button::new(match selected {
                         0 => "Deal inputs: select audio tracks first".to_string(),
-                        _ => format!("Deal inputs to {selected} selected track(s)"),
+                        _ => format!("Deal inputs to {}", many(selected, "selected track")),
                     }),
                 )
                 .on_hover_text(

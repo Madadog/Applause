@@ -29,7 +29,7 @@ pub fn install(r: &mut Registry) {
     let k = Category::Clip;
     r.extend([
         Action::new("clip.fit-to-bars", "Fit to Bars…", k, fit_to_bars)
-            .when(has_audio)
+            .needs(has_audio, "Select an audio clip first")
             .asking(ActionParam::Number {
                 prompt: "How many bars it is to last",
                 default: Some(bars_now),
@@ -40,7 +40,7 @@ pub fn install(r: &mut Registry) {
             k,
             match_tempo,
         )
-        .when(has_audio)
+        .needs(has_audio, "Select an audio clip first")
         .asking(ActionParam::Number {
             prompt: "The recording's own tempo, in BPM",
             default: Some(tempo_now),
@@ -48,39 +48,39 @@ pub fn install(r: &mut Registry) {
         Action::new("clip.match-tempo-heard", "Match the Song's Tempo by Ear", k, |c| {
             one_tempo(c, false)
         })
-        .when(has_audio),
+        .needs(has_audio, "Select an audio clip first"),
         Action::new("clip.tempo-from-recording", "Set the Song's Tempo from It", k, |c| {
             one_tempo(c, true)
         })
-        .when(has_audio),
+        .needs(has_audio, "Select an audio clip first"),
         Action::new("clip.own-speed", "Back to Its Own Speed", k, own_speed)
-            .when(is_changed)
+            .needs(is_changed, "Select an audio clip first")
             .or_say(|c| has_audio(c).then_some("It plays at its own speed already")),
         tighten::<1>("clip.tighten-beats", "Tighten to the Beats"),
         tighten::<2>("clip.tighten-eighths", "Tighten to Eighths"),
         tighten::<3>("clip.tighten-triplets", "Tighten to Eighth Triplets"),
         tighten::<4>("clip.tighten-sixteenths", "Tighten to Sixteenths"),
         Action::new("clip.line-up", "Line Up with Another Track…", k, line_up)
-            .when(|c| lead(c).is_some())
+            .needs(|c| lead(c).is_some(), "Select an audio clip first")
             .or_say(|c| has_audio(c).then_some("No other track has a recording at the same time"))
             .asking(ActionParam::Text {
                 prompt: "The track to be together with",
                 default: Some(|c| lead(c).map_or_else(String::new, |t| t.name.clone())),
             }),
         Action::new("clip.remove-noise", "Take Out Steady Noise", k, remove_noise)
-            .when(|c| has_audio(c) || c.number().is_some()),
+            .needs(|c| has_audio(c) || c.number().is_some(), "Select an audio clip first"),
         Action::new("clip.copy-groove", "Copy the Groove", k, copy_groove)
-            .when(|c| has_audio(c) || !played(c).is_empty()),
+            .needs(|c| has_audio(c) || !played(c).is_empty(), "Select an audio clip or notes first"),
         Action::new("clip.give-groove", "Play It in the Copied Groove", k, give_groove)
-            .when(|c| c.edit.groove.is_some() && (has_audio(c) || !played(c).is_empty()))
+            .needs(|c| c.edit.groove.is_some() && (has_audio(c) || !played(c).is_empty()), "Select an audio clip or notes first")
             .or_say(|c| c.edit.groove.is_none().then_some("Copy the groove of a clip first")),
-        Action::new("clip.loosen", "Half as Tight", k, |c| loosen(c, 0.5)).when(is_retimed),
+        Action::new("clip.loosen", "Half as Tight", k, |c| loosen(c, 0.5)).needs(is_retimed, "No selected recording has had its timing changed"),
         Action::new("clip.as-played", "As It Was Played", k, |c| loosen(c, 0.0))
-            .when(is_retimed)
+            .needs(is_retimed, "Select an audio clip first")
             .or_say(|c| has_audio(c).then_some("Nothing in it was moved")),
-        Action::new("clip.tune-voice", "Correct the Pitch of a Voice", k, tune).when(has_audio),
+        Action::new("clip.tune-voice", "Correct the Pitch of a Voice", k, tune).needs(has_audio, "Select an audio clip first"),
         Action::new("clip.as-sung", "Pitch as It Was Sung", k, as_sung)
-            .when(|c| clips(c).iter().any(|r| is_tuned(&r.kind)))
+            .needs(|c| clips(c).iter().any(|r| is_tuned(&r.kind)), "Select an audio clip first")
             .or_say(|c| has_audio(c).then_some("No note of it was changed")),
     ]);
 }
@@ -94,7 +94,7 @@ fn tighten<const N: i64>(id: &'static str, title: &'static str) -> Action {
         }
         None => Outcome::refused("no audio clip is selected"),
     })
-    .when(has_audio)
+    .needs(has_audio, "Select an audio clip first")
 }
 
 /// The track the selected recordings are most likely to be a double of.

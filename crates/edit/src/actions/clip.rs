@@ -10,6 +10,7 @@
 //! audio clip, so the palette greys them rather than accepting a value and
 //! emitting nothing.
 
+use crate::many;
 use applause_model::clip::ClipCommand;
 use applause_model::command::Category;
 use applause_model::track::TrackKind;
@@ -25,7 +26,7 @@ use crate::Selection;
 pub fn install(r: &mut Registry) {
     let k = Category::Clip;
     r.extend([
-        Action::new("clip.add-midi", "Add MIDI Clip", k, add_midi).when(is_midi_track),
+        Action::new("clip.add-midi", "Add MIDI Clip", k, add_midi).needs(is_midi_track, "Select a MIDI track first"),
         Action::new("clip.split-at-playhead", "Split at Playhead", k, split)
             .when(splittable)
             .or_say(|_| Some("The playhead is not in the selected clip")),
@@ -43,27 +44,27 @@ pub fn install(r: &mut Registry) {
                 false => Outcome::commands(cmds),
             }
         })
-        .when(|c| {
+        .needs(|c| {
             clips(c)
                 .iter()
                 .any(|r| c.edit.snap.nearest(r.start) != r.start)
-        }),
+        }, "The selected clips begin on the grid already, or there are none"),
         Action::new(
             "clip.trim-start-to-playhead",
             "Trim Clip Start to Playhead",
             k,
             |c| trim(c, true),
         )
-        .when(splittable),
+        .needs(splittable, "Put the playhead over a selected clip first"),
         Action::new(
             "clip.trim-end-to-playhead",
             "Trim Clip End to Playhead",
             k,
             |c| trim(c, false),
         )
-        .when(splittable),
+        .needs(splittable, "Put the playhead over a selected clip first"),
         Action::new("clip.paste-at-bar", "Paste Clips at Bar…", k, paste_at_bar)
-            .when(|c| matches!(c.edit.clipboard, Clipboard::Clips(_)))
+            .needs(|c| matches!(c.edit.clipboard, Clipboard::Clips(_)), "No clips have been copied")
             .asking(ActionParam::Number {
                 prompt: "Bar to paste at",
                 default: Some(|c| f64::from(c.doc.tempo.bar_beat_at(c.playhead()).bar)),
@@ -118,7 +119,7 @@ pub fn install(r: &mut Registry) {
             let muted = !sel.first().is_some_and(|r| r.muted);
             Outcome::commands(clips::set_muted(&sel, muted))
         })
-        .when(has_clip)
+        .needs(has_clip, "Select a clip first")
         .switch(|c| clips(c).first().is_some_and(|r| r.muted)),
         Action::new("clip.rename-selected", "Rename Clip…", k, |c| {
             let Some(r) = clips(c).into_iter().next() else {
@@ -135,7 +136,7 @@ pub fn install(r: &mut Registry) {
                 name,
             })
         })
-        .when(has_clip)
+        .needs(has_clip, "Select a clip first")
         .asking(ActionParam::Text {
             prompt: "Clip name (empty to clear)",
             default: Some(|c| {
@@ -148,11 +149,11 @@ pub fn install(r: &mut Registry) {
         Action::new("clip.nudge-left", "Nudge Clips Left", k, |c| {
             moved(c, MusicalTime::ZERO - c.step())
         })
-        .when(has_clip),
+        .needs(has_clip, "Select a clip first"),
         Action::new("clip.nudge-right", "Nudge Clips Right", k, |c| {
             moved(c, c.step())
         })
-        .when(has_clip),
+        .needs(has_clip, "Select a clip first"),
         Action::new(
             "clip.toggle-lanes-follow",
             "Automation Follows Clips",
@@ -178,7 +179,7 @@ pub fn install(r: &mut Registry) {
                 .unwrap_or(MusicalTime::ZERO);
             moved(c, c.playhead() - anchor)
         })
-        .when(has_clip),
+        .needs(has_clip, "Select a clip first"),
         // --- audio-only -----------------------------------------------------
         Action::new("clip.set-gain-selected", "Set Clip Gain…", k, |c| {
             let Some(db) = c.number() else {
@@ -186,7 +187,7 @@ pub fn install(r: &mut Registry) {
             };
             audio_mix(c, |m| m.gain_db = db.clamp(-60.0, 12.0) as f32)
         })
-        .when(has_audio)
+        .needs(has_audio, "Select an audio clip first")
         .asking(ActionParam::Number {
             prompt: "Clip gain (dB)",
             default: Some(|c| first_audio(c).map_or(0.0, |m| m.gain_db as f64)),
@@ -194,14 +195,14 @@ pub fn install(r: &mut Registry) {
         Action::new("clip.fade-in-to-playhead", "Fade In to Playhead", k, |c| {
             fade_to_playhead(c, true)
         })
-        .when(audio_under_playhead),
+        .needs(audio_under_playhead, "Put the playhead over a selected audio clip first"),
         Action::new(
             "clip.fade-out-from-playhead",
             "Fade Out from Playhead",
             k,
             |c| fade_to_playhead(c, false),
         )
-        .when(audio_under_playhead),
+        .needs(audio_under_playhead, "Put the playhead over a selected audio clip first"),
         Action::new("clip.set-fade-in-selected", "Set Fade In…", k, |c| {
             let Some(beats) = c.number() else {
                 return Outcome::refused("no length given");
@@ -209,7 +210,7 @@ pub fn install(r: &mut Registry) {
             let len = MusicalTime::from_beats(beats.max(0.0));
             audio_mix(c, |m| m.fade_in = len)
         })
-        .when(has_audio)
+        .needs(has_audio, "Select an audio clip first")
         .asking(ActionParam::Number {
             prompt: "Fade in (beats)",
             default: Some(|c| first_audio(c).map_or(0.0, |m| m.fade_in.beats())),
@@ -221,7 +222,7 @@ pub fn install(r: &mut Registry) {
             let len = MusicalTime::from_beats(beats.max(0.0));
             audio_mix(c, |m| m.fade_out = len)
         })
-        .when(has_audio)
+        .needs(has_audio, "Select an audio clip first")
         .asking(ActionParam::Number {
             prompt: "Fade out (beats)",
             default: Some(|c| first_audio(c).map_or(0.0, |m| m.fade_out.beats())),
@@ -244,7 +245,7 @@ pub fn install(r: &mut Registry) {
                 to,
             })
         })
-        .when(has_audio)
+        .needs(has_audio, "Select an audio clip first")
         .asking(ActionParam::Number {
             prompt: "Highest peak (dB)",
             default: Some(|_| -1.0),
@@ -256,7 +257,7 @@ pub fn install(r: &mut Registry) {
                 to,
             })
         })
-        .when(|c| audio(c).len() > 1),
+        .needs(|c| audio(c).len() > 1, "Select several audio clips: for one, use Volume Line > Even Out Inside Clips"),
         Action::new("clip.ride-levels", "Even Out Inside Clips…", k, |c| {
             let Some(much) = c.number() else {
                 return Outcome::refused("no amount given");
@@ -264,7 +265,7 @@ pub fn install(r: &mut Registry) {
             let much = (much as f32 / 100.0).clamp(0.0, 1.0);
             Outcome::request(Request::RideClips { clips: audio(c), much })
         })
-        .when(has_audio)
+        .needs(has_audio, "Select an audio clip first")
         .asking(ActionParam::Number {
             prompt: "How much of the way to all of it as loud (%)",
             default: Some(|_| 70.0),
@@ -288,7 +289,7 @@ pub fn install(r: &mut Registry) {
                 below,
             })
         })
-        .when(has_audio)
+        .needs(has_audio, "Select an audio clip first")
         .asking(ActionParam::Number {
             prompt: "Silence is under (dB)",
             default: Some(|_| -45.0),
@@ -296,15 +297,15 @@ pub fn install(r: &mut Registry) {
         Action::new("clip.melody-to-notes", "Write the Melody as Notes", k, |c| {
             Outcome::request(Request::WriteNotes { clips: audio(c), drums: false })
         })
-        .when(has_audio),
+        .needs(has_audio, "Select an audio clip first"),
         Action::new("clip.drums-to-notes", "Write the Drums as Notes", k, |c| {
             Outcome::request(Request::WriteNotes { clips: audio(c), drums: true })
         })
-        .when(has_audio),
+        .needs(has_audio, "Select an audio clip first"),
         // **compound** — a warp is two independent numbers, and setting one
         // without the other is what makes a clip drift out of time.
         Action::new("clip.set-warp-selected", "Set Length and Pitch…", k, stretch::set)
-            .when(has_audio)
+            .needs(has_audio, "Select an audio clip first")
             .asking(ActionParam::Text {
                 prompt: "How many times as long as recorded, semitones higher",
                 default: Some(|c| {
@@ -331,7 +332,7 @@ pub fn install(r: &mut Registry) {
                 .into()
             })
         })
-        .when(has_audio)
+        .needs(has_audio, "Select an audio clip first")
         .switch(|c| first_audio(c).is_some_and(|m| m.reversed)),
         Action::new(
             "clip.set-stretch-algo-selected",
@@ -344,7 +345,7 @@ pub fn install(r: &mut Registry) {
                 stretch::set_way(c, algo)
             },
         )
-        .when(has_audio)
+        .needs(has_audio, "Select an audio clip first")
         .asking(ActionParam::Text {
             prompt: "Stretch algorithm (resample / spectral / voice / wsola)",
             default: Some(|_| "resample".into()),
@@ -362,7 +363,7 @@ pub fn install(r: &mut Registry) {
                 })
             },
         )
-        .when(has_audio)
+        .needs(has_audio, "Select an audio clip first")
         .switch(stretch::keeps_pitch),
         Action::new("clip.set-offset-selected", "Set Audio Offset…", k, |c| {
             let Some(n) = c.number() else {
@@ -378,7 +379,7 @@ pub fn install(r: &mut Registry) {
                 .into()
             })
         })
-        .when(has_audio)
+        .needs(has_audio, "Select an audio clip first")
         .asking(ActionParam::Number {
             prompt: "Offset into the file (samples)",
             default: Some(|c| first_audio(c).map_or(0.0, |m| m.offset as f64)),
@@ -808,7 +809,8 @@ fn paste_at(c: &mut Ctx, at: MusicalTime) -> Outcome {
     match left {
         0 => out,
         n => out.saying(format!(
-            "Left out {n} automation clip(s), which move a plugin of the project they came from"
+            "Left out {}, which move a plugin of the project they came from",
+            many(n, "automation clip")
         )),
     }
 }
@@ -886,7 +888,8 @@ fn pasted(
     match over {
         0 => out,
         over => out.saying(format!(
-            "Pasted {n} clip(s) over {over} already there: only the top one is heard"
+            "Pasted {} over {over} already there: only the top one is heard",
+            many(n, "clip")
         )),
     }
 }

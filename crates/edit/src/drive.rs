@@ -39,6 +39,7 @@
 //! frame, which samples, commits finished passes and tells the session which
 //! lanes to stop driving.
 
+use crate::many;
 use std::path::{Path, PathBuf};
 
 use applause_model::tuning::{Keys, Scale, Tuning, TuningCommand};
@@ -819,7 +820,7 @@ impl Driver {
         }
         if let Some(f) = finished.last() {
             done.status = Some(match finished.len() {
-                1 => format!("Wrote {} automation point(s)", f.points.len()),
+                1 => format!("Wrote {}", many(f.points.len(), "automation point")),
                 n => format!("Wrote {n} automation passes"),
             });
         }
@@ -1131,8 +1132,8 @@ impl Driver {
                     .export_stems(&to, from, until)
                     .map_err(|e| format!("could not write stems to {}: {e}", to.display()))?;
                 done.status = Some(format!(
-                    "Exported {} stem(s) to {}",
-                    written.len(),
+                    "Exported {} to {}",
+                    many(written.len(), "stem"),
                     to.display()
                 ));
                 Vec::new()
@@ -1163,7 +1164,8 @@ impl Driver {
                     (true, _) => "They are that loud already".into(),
                     (_, applause_session::ClipLevel::Peak(to)) => {
                         format!(
-                            "Normalised {n} clip(s) to {} dB",
+                            "Normalised {} to {} dB",
+                            many(n, "clip"),
                             crate::action::tidy(to.into())
                         )
                     }
@@ -1184,7 +1186,7 @@ impl Driver {
                 }
                 done.status = Some(match cmds.len() {
                     0 => "They have that line already".into(),
-                    n => format!("Drew the volume line of {n} clip(s), to be changed by hand"),
+                    n => format!("Drew the volume line of {}, to be changed by hand", many(n, "clip")),
                 });
                 session.edit_all(cmds)
             }
@@ -1211,7 +1213,7 @@ impl Driver {
             }
             R::CutSilence { clips, below } => {
                 let (cmds, left) = session.without_silence(&clips, below)?;
-                done.status = Some(format!("Cut out the silence: {left} clip(s) left"));
+                done.status = Some(format!("Cut out the silence: {} left", many(left, "clip")));
                 session.edit_all(cmds)
             }
             R::Tighten { clips, grid } => {
@@ -1449,7 +1451,7 @@ impl Driver {
                 let name = name_of(&path);
                 std::fs::write(&path, phrase.to_file(&name, bpm))
                     .map_err(|e| format!("could not write {}: {e}", path.display()))?;
-                done.status = Some(format!("Saved {} note(s) as {name}", phrase.notes.len()));
+                done.status = Some(format!("Saved {notes} as {name}", notes = many(phrase.notes.len(), "note")));
                 Vec::new()
             }
             R::ExportScore(path) => {
@@ -1483,7 +1485,7 @@ impl Driver {
             }
             R::ImportDawProject(path) => {
                 let (events, brought) = session.import_daw_project(&path)?;
-                let said = format!("Imported {} track(s) from {}", brought.tracks, name_of(&path));
+                let said = format!("Imported {tracks} from {}", name_of(&path), tracks = many(brought.tracks, "track"));
                 done.status = Some(match &brought.missing[..] {
                     [] => said,
                     missing => format!("{said}. Not here: {}", missing.join(", ")),
@@ -1494,7 +1496,7 @@ impl Driver {
                 let before = session.document().tracks.len();
                 let events = session.import_midi(&path)?;
                 let added = session.document().tracks.len() - before;
-                done.status = Some(format!("Imported {added} track(s) from {}", name_of(&path)));
+                done.status = Some(format!("Imported {tracks} from {}", name_of(&path), tracks = many(added, "track")));
                 events
             }
 
@@ -1740,9 +1742,9 @@ pub fn complaint(saved: &applause_session::Saved) -> Option<String> {
     match &saved.result {
         Err(e) => Some(format!("could not save to {}: {e}", saved.path.display())),
         Ok(report) if !report.is_complete() => Some(format!(
-            "saved, but {} audio source(s) could not be packaged — the project will \
+            "saved, but {} could not be packaged — the project will \
              not open elsewhere",
-            report.unpackaged.len()
+            many(report.unpackaged.len(), "audio source")
         )),
         Ok(_) => None,
     }
@@ -1751,7 +1753,7 @@ pub fn complaint(saved: &applause_session::Saved) -> Option<String> {
 /// What a template or some saved tracks will not play when they are used.
 fn missing(report: &applause_model::SaveReport) -> Option<String> {
     let n = report.unpackaged.len();
-    (n > 0).then(|| format!("saved, but {n} audio source(s) could not be packaged with it"))
+    (n > 0).then(|| format!("saved, but {} could not be packaged with it", many(n, "audio source")))
 }
 
 type Control = (applause_model::ids::TrackId, applause_model::automation::AutomationTarget);

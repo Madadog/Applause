@@ -218,6 +218,31 @@ fn a_shortcut_on_a_verb_that_asks_for_something_opens_its_prompt() {
 }
 
 #[test]
+fn a_press_elsewhere_closes_what_was_asked_and_one_inside_does_not() {
+    let mut h = app(App::new());
+    h.key_press(Key::M);
+    h.run();
+    let mut press = |at: egui::Pos2| {
+        for pressed in [true, false] {
+            h.input_mut().events.extend([
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+            h.run();
+        }
+        h.state().palette.is_open()
+    };
+    let screen = egui::vec2(1280.0, 800.0);
+    assert!(press(egui::pos2(screen.x * 0.5, 95.0)), "a press in it closed it");
+    assert!(!press(egui::pos2(screen.x * 0.5, screen.y * 0.5)), "it stayed");
+}
+
+#[test]
 fn an_untouched_prompt_means_the_default_it_offered() {
     // The prefill is drawn as a hint rather than as text in the field, so
     // Enter on an untouched prompt has to mean "yes, that one" — otherwise
@@ -13221,7 +13246,7 @@ fn notes_picked_in_a_roll_that_is_shut_are_not_what_delete_means() {
         "the selected clip is what is on screen, and it is what goes"
     );
     assert_eq!(counts(&h).0, clips - 1);
-    assert_eq!(h.state().status, "Deleted 1 clip(s)");
+    assert_eq!(h.state().status, "Deleted 1 clip");
 }
 
 #[test]
@@ -13482,7 +13507,7 @@ fn a_paste_over_a_clip_says_which_is_heard() {
     let track = a.session.document().tracks[0].clone();
     a.driver.edit.selection.select_clip(track.id, track.clips[0].id);
     a.dispatch(vec![Intent::act("edit.copy"), Intent::act("edit.paste")]);
-    assert_eq!(a.status, "Pasted 1 clip(s) over 1 already there: only the top one is heard");
+    assert_eq!(a.status, "Pasted 1 clip over 1 already there: only the top one is heard");
 }
 
 /// The channel whose tick is taken away is not drawn, not taken by Select All,

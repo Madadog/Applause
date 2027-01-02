@@ -128,7 +128,11 @@ pub fn palette(
     let mut out = Outcome::Idle;
     let screen = ui.ctx().viewport_rect();
 
-    egui::Window::new("palette")
+    let id = egui::Id::new("palette");
+    let layer = egui::LayerId::new(egui::Order::Middle, id);
+    let was_there = ui.ctx().memory(|m| m.areas().visible_last_frame(&layer));
+    let shown = egui::Window::new("palette")
+        .id(id)
         .title_bar(false)
         .resizable(false)
         // A fixed width and a free height. (`fixed_size` with a zero height
@@ -156,7 +160,7 @@ pub fn palette(
                         out = o;
                     }
                 } else if ui.input(|i| i.key_pressed(Key::Escape)) {
-                    // Back to the list with the search intact.
+                    // Back to the list with the search intact, if there was one.
                     palette.cancel();
                 }
             }
@@ -197,7 +201,11 @@ pub fn palette(
                         for (i, m) in matches.iter().enumerate() {
                             let action = registry.get(m.id);
                             let on = action.and_then(|a| switches.of(a, ctx));
-                            let line = action.map_or("", |a| a.line);
+                            let mut line = action.map_or("", |a| a.line);
+                            // Of what cannot be done, the one in front says why.
+                            if !m.enabled && Some(i) == cursor {
+                                line = action.and_then(|a| a.refusal(ctx)).unwrap_or(line);
+                            }
                             if row(ui, m, Some(i) == cursor, on, line) {
                                 palette.cursor = i;
                                 if let Some(o) = step(palette.invoke(registry, ctx, m.id)) {
@@ -217,6 +225,17 @@ pub fn palette(
                 }
             }
         });
+    // A press anywhere else is done with it, as with a menu. Not the press that
+    // opened it, which can be of this same frame.
+    let elsewhere = shown.is_some_and(|w| {
+        ui.input(|i| {
+            let at = i.pointer.interact_pos();
+            i.pointer.any_pressed() && at.is_some_and(|at| !w.response.rect.contains(at))
+        })
+    });
+    if was_there && elsewhere && matches!(out, Outcome::Idle) {
+        palette.close();
+    }
     out
 }
 
@@ -381,7 +400,16 @@ fn menu_row(ui: &mut Ui, a: &Action, ctx: &Ctx, keymap: &Keymap, switches: Switc
             egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, on, &name)
         });
     }
-    row.response.clicked()
+    let why = || a.refusal(ctx).unwrap_or("Not possible here");
+    match enabled {
+        true => row.response.clicked(),
+        false => {
+            row.response.on_disabled_hover_ui(|ui| {
+                ui.label(why());
+            });
+            false
+        }
+    }
 }
 
 /// One group of rows inside a menu, separated from its neighbours by a rule.

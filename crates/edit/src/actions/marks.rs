@@ -15,7 +15,7 @@ pub fn install(r: &mut Registry) {
             };
             Outcome::commands(marks::write(&notes(c), &text))
         })
-        .when(has_notes)
+        .needs(has_notes, "Select some notes first")
         .asking(ActionParam::Text {
             prompt: "On every selected note: a syllable, or a way of playing",
             default: Some(|c| {
@@ -48,7 +48,7 @@ pub fn install(r: &mut Registry) {
                 }
             }
         })
-        .when(has_notes)
+        .needs(has_notes, "Select some notes first")
         .asking(ActionParam::Text {
             prompt: "Words, a syllable to each note from the selected one on; - holds the last",
             default: Some(|c| marks::line(c.doc, &marks::singing(c.doc, &notes(c)))),
@@ -64,7 +64,7 @@ pub fn install(r: &mut Registry) {
                 Err(why) => Outcome::refused(why),
             }
         })
-        .when(has_notes)
+        .needs(has_notes, "Select some notes first")
         .asking(ActionParam::Text {
             prompt: "A way of playing, such as mute, harmonic or pizz",
             default: None,
@@ -72,7 +72,7 @@ pub fn install(r: &mut Registry) {
         Action::new("note.unwrite", "Rub Out Writing on Notes", n, |c| {
             Outcome::commands(marks::write(&notes(c), ""))
         })
-        .when(written_on),
+        .needs(written_on, "No selected note has anything written on it"),
     ]);
 }
 

@@ -438,3 +438,11 @@ mod tests {
         assert!(edit.selection.dangling(&doc).is_empty());
     }
 }
+
+/// So many of them, in words: `1 clip`, `8 clips`.
+pub fn many(n: impl TryInto<u64>, what: &str) -> String {
+    match n.try_into().unwrap_or(u64::MAX) {
+        1 => format!("1 {what}"),
+        n => format!("{n} {what}s"),
+    }
+}

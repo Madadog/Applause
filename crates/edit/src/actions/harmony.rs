@@ -98,7 +98,7 @@ pub fn install(r: &mut Registry) {
                 Outcome::commands(cmds)
             },
         )
-        .when(|c| !c.doc.harmony.is_empty()),
+        .needs(|c| !c.doc.harmony.is_empty(), "No chord or key has been set by hand"),
         Action::new(
             "harmony.set-track-use",
             "Use Selected Tracks in Chords and Key…",
@@ -113,7 +113,7 @@ pub fn install(r: &mut Registry) {
                 Err(why) => Outcome::refused(why),
             },
         )
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Text {
             prompt: "Read the chords from these tracks: auto, always or never",
             default: Some(|c| {

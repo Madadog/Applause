@@ -13,6 +13,10 @@ section lists the known gaps.
   (Ctrl+P) and the keymap** — but has no dedicated control. The menu bar is
   generated from the registry itself (`command_bar::MENUS` files by category),
   so *every* action is one menu away; this tag means "no widget", not "hidden".
+  What is greyed out says what it wants first ("Select an audio clip"), in a
+  menu when the mouse rests on it and in the palette when it is the one in
+  front. Escape or a click anywhere else closes the palette and whatever a verb
+  asks (a tempo, a name).
 - **[Headless]** — the model or session can do it and **nothing is registered**:
   no widget, no action, no menu row.
 

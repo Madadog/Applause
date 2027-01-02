@@ -325,7 +325,7 @@ fn score_pdfs(r: &mut Registry) {
         Action::new(SCORE_PDF, "Export Score as PDF…", p, |_| {
             Outcome::request(Request::App(SCORE_PDF))
         })
-        .when(plays)
+        .needs(plays, "There are no notes in the song yet")
         .asking(ActionParam::Path {
             prompt: "Export to (.pdf)",
             default: None,
@@ -336,7 +336,7 @@ fn score_pdfs(r: &mut Registry) {
         Action::new(PARTS_PDF, "Export a PDF for Each Player…", p, |_| {
             Outcome::request(Request::App(PARTS_PDF))
         })
-        .when(plays)
+        .needs(plays, "There are no notes in the song yet")
         .asking(ActionParam::Path {
             prompt: "Folder for the parts",
             default: None,
@@ -347,7 +347,7 @@ fn score_pdfs(r: &mut Registry) {
         Action::new(CHORDS_PDF, "Export Chord Sheet as PDF…", p, |_| {
             Outcome::request(Request::App(CHORDS_PDF))
         })
-        .when(|c| applause_edit::ops::form::stretch(c.doc, None).is_some())
+        .needs(|c| applause_edit::ops::form::stretch(c.doc, None).is_some(), "There is nothing in the song yet")
         .asking(ActionParam::Path {
             prompt: "Export to (.pdf)",
             default: None,

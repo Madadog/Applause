@@ -150,7 +150,7 @@ fn silence_is_cut_out_and_what_is_left_is_heard_as_it_was() {
     let mut desk = Desk::new(&[(sound, 0, 5, 0)]);
     let before = desk.heard(5);
     let said = desk.run("clip.cut-silence-selected", Some(-45.0)).unwrap();
-    assert_eq!(said.as_deref(), Some("Cut out the silence: 2 clip(s) left"));
+    assert_eq!(said.as_deref(), Some("Cut out the silence: 2 clips left"));
     let clips = desk.clips();
     assert_eq!(clips.len(), 2);
     assert!(clips[0].start < BEAT && clips[0].start > BEAT * 9 / 10);

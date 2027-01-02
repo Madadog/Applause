@@ -4,6 +4,7 @@
 //! A scale is named, typed or read from a Scala file; what goes on beneath is in
 //! [`crate::ops::tuned`].
 
+use crate::many;
 use std::path::PathBuf;
 
 use applause_model::command::Category;
@@ -133,7 +134,7 @@ pub fn install(r: &mut Registry) {
                 Err(why) => Outcome::refused(why),
             }
         })
-        .when(has_track)
+        .needs(has_track, "Select a track first")
         .asking(ActionParam::Text {
             prompt: "Play these tracks in the song's tuning: auto, always or never",
             default: Some(|c| {
@@ -157,8 +158,8 @@ pub fn install(r: &mut Registry) {
                 selection.add_note(clip, id);
             }
             let said = match intervals[..] {
-                [one] => format!("{n} note(s) added at {}", cents_said(one)),
-                _ => format!("{n} note(s) added"),
+                [one] => format!("{notes} added at {}", cents_said(one), notes = many(n, "note")),
+                _ => format!("{} added", many(n, "note")),
             };
             Outcome::selecting(cmds, selection).saying(said)
         })
@@ -194,7 +195,7 @@ pub fn install(r: &mut Registry) {
                 _ => Outcome::refused(format!("a note can be {most} cents off its key at most")),
             }
         })
-        .when(has_notes)
+        .needs(has_notes, "Select some notes first")
         .asking(ActionParam::Number {
             prompt: "Cents above its key, or below (100 is a semitone)",
             default: Some(|c| {

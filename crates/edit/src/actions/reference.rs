@@ -35,7 +35,7 @@ pub fn install(r: &mut Registry) {
             let cmds = audio(c).map(|(id, _)| TrackCommand::SetReference { id, on }.into());
             Outcome::commands(cmds.collect())
         })
-        .when(|c| audio(c).next().is_some())
+        .needs(|c| audio(c).next().is_some(), "Select an audio track first")
         .switch(|c| audio(c).any(|(_, on)| on)),
         Action::new("reference.match", "Make the Reference as Loud as the Song", t, |_| {
             Outcome::request(Request::MatchReference { asked: true })

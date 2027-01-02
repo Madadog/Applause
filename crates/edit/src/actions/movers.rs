@@ -21,7 +21,7 @@ pub fn install(r: &mut Registry) {
             let movers = c.doc.movers().iter().map(|m| MoverCommand::Remove { id: m.id }.into());
             Outcome::commands(lanes.chain(movers).collect())
         })
-        .when(|c| !c.doc.movers().is_empty()),
+        .needs(|c| !c.doc.movers().is_empty(), "There are none"),
     ]);
 }
 

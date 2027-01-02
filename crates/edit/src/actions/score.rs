@@ -19,14 +19,14 @@ pub fn install(r: &mut Registry) {
         Action::new("note.step-up", "Move Notes Up a Step of the Key", n, |c| {
             step(c, 1)
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new(
             "note.step-down",
             "Move Notes Down a Step of the Key",
             n,
             |c| step(c, -1),
         )
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.write-as", "Set Written Length…", n, |c| {
             let Some(len) = c.text().and_then(Length::parse) else {
                 return Outcome::refused("a length is 1/4, 1/8. or 1/8t");
@@ -34,7 +34,7 @@ pub fn install(r: &mut Registry) {
             let (groups, mut score) = written(c);
             Outcome::commands(ops_score::write_as(c.doc, &groups, &mut score, len))
         })
-        .when(has_notes)
+        .needs(has_notes, "Select some notes first")
         .asking(ActionParam::Text {
             prompt: "Length (1/4, 1/8. dotted, 1/8t triplet)",
             default: Some(|_| "1/4".into()),
@@ -43,7 +43,7 @@ pub fn install(r: &mut Registry) {
             let (groups, mut score) = written(c);
             Outcome::commands(ops_score::dot(c.doc, &groups, &mut score))
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.tie", "Tie Notes to Another…", n, |c| {
             let Some(len) = c.text().and_then(Length::parse) else {
                 return Outcome::refused("a length is 1/4, 1/8. or 1/8t");
@@ -52,7 +52,7 @@ pub fn install(r: &mut Registry) {
             let by = MusicalTime(len.ticks());
             Outcome::commands(ops_score::tie(c.doc, &groups, &mut score, by))
         })
-        .when(has_notes)
+        .needs(has_notes, "Select some notes first")
         .asking(ActionParam::Text {
             prompt: "Length to add (1/4, 1/8. dotted, 1/8t triplet)",
             default: Some(|_| "1/4".into()),
@@ -66,16 +66,16 @@ pub fn install(r: &mut Registry) {
                 cmds => Outcome::commands(cmds),
             }
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         // Towards the thinnest string is up, as tablature has it.
         Action::new("note.string-up", "Play on the String Above", n, |c| {
             onto_string(c, 1)
         })
-        .when(has_tablature),
+        .needs(has_tablature, "Select notes on a track that is written as tablature too"),
         Action::new("note.string-down", "Play on the String Below", n, |c| {
             onto_string(c, -1)
         })
-        .when(has_tablature),
+        .needs(has_tablature, "Select notes on a track that is written as tablature too"),
         Action::new("note.string-any", "Play on Whichever String Suits", n, |c| {
             let set = |(g, n): (&ops::notes::Group, &applause_model::note::Note)| {
                 let (track, clip, note) = (g.track, g.clip, n.id);
@@ -86,11 +86,11 @@ pub fn install(r: &mut Registry) {
             let chosen = all.filter(|(_, n)| n.expression.string.is_some());
             Outcome::commands(chosen.map(set).collect())
         })
-        .when(|c| {
+        .needs(|c| {
             let groups = notes(c);
             let mut all = groups.iter().flat_map(|g| &g.notes);
             all.any(|n| n.expression.string.is_some())
-        }),
+        }, "No string has been chosen for the selected notes"),
         Action::new(
             "project.export-musicxml",
             "Export Score as MusicXML…",
@@ -102,7 +102,7 @@ pub fn install(r: &mut Registry) {
                 _ => Outcome::refused("no path given"),
             },
         )
-        .when(|c| c.doc.tracks.iter().any(|t| !t.clips.is_empty()))
+        .needs(|c| c.doc.tracks.iter().any(|t| !t.clips.is_empty()), "There are no notes in the song yet")
         .asking(ActionParam::Path {
             prompt: "Export to (.musicxml)",
             default: None,

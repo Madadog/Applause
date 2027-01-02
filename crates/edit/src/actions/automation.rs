@@ -6,6 +6,7 @@
 //! for either, a selected stretch wins: nudging one up is a ride trimmed, with
 //! its ramps, where nudging points moves just the points.
 
+use crate::many;
 use applause_model::track::Shelf;
 use applause_model::automation::{
     AutoMode, AutomationCommand, AutomationLane, AutomationTarget, Message,
@@ -32,7 +33,7 @@ pub fn install(r: &mut Registry) {
     r.extend([
         // --- lanes ----------------------------------------------------------
         Action::new("automation.add-lane", "Add Automation Lane…", a, add_lane)
-            .when(|c| c.strip().is_some())
+            .needs(|c| c.strip().is_some(), "Select a track first")
             .asking(ActionParam::Text {
                 prompt: "What to automate (gain, pan, mute, send <bus>, cc 74, bend, aftertouch)",
                 default: Some(|_| "gain".into()),
@@ -51,7 +52,7 @@ pub fn install(r: &mut Registry) {
                 }
             },
         )
-        .when(has_lane)
+        .needs(has_lane, "The selected track has no automation lane")
         .asking(ActionParam::Text {
             prompt: "Which lane (gain, pan, mute, send <bus>, cc 74, bend, aftertouch)",
             default: Some(|_| "gain".into()),
@@ -62,14 +63,14 @@ pub fn install(r: &mut Registry) {
             a,
             cycle_mode,
         )
-        .when(has_lane),
+        .needs(has_lane, "The selected track has no automation lane"),
         Action::new(
             "automation.toggle-bypass",
             "Bypass Automation",
             a,
             toggle_bypass,
         )
-        .when(has_lane)
+        .needs(has_lane, "The selected track has no automation lane")
         .switch(|c| {
             (c.strip().and_then(|id| c.doc.track(id)))
                 .is_some_and(|t| !t.lanes.is_empty() && t.lanes.iter().all(|l| l.bypass))
@@ -88,12 +89,12 @@ pub fn install(r: &mut Registry) {
                     .collect(),
             )
         })
-        .when(has_lane),
+        .needs(has_lane, "The selected track has no automation lane"),
         // --- points ---------------------------------------------------------
         Action::new("automation.delete-points", "Delete Points", a, |c| {
             Outcome::commands(points::delete(&points(c)))
         })
-        .when(has_points),
+        .needs(has_points, "Select some points of an automation lane first"),
         Action::new(
             "automation.set-point-value",
             "Set Point Value…",
@@ -111,7 +112,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("no value given"),
             },
         )
-        .when(has_points)
+        .needs(has_points, "Select some points of an automation lane first")
         .asking(ActionParam::Number {
             prompt: "Value",
             default: Some(|c| points(c).first().map_or(0.0, |p| p.value)),
@@ -122,27 +123,27 @@ pub fn install(r: &mut Registry) {
             a,
             |c| move_points(c, MusicalTime::ZERO - c.step()),
         )
-        .when(has_points),
+        .needs(has_points, "Select some points of an automation lane first"),
         Action::new(
             "automation.nudge-points-right",
             "Nudge Points Right",
             a,
             |c| move_points(c, c.step()),
         )
-        .when(has_points),
+        .needs(has_points, "Select some points of an automation lane first"),
         Action::new("automation.nudge-up", "Nudge Automation Up", a, |c| {
             nudge(c, 1.0)
         })
-        .when(has_points_or_stretch),
+        .needs(has_points_or_stretch, "Select points of an automation lane first, or a stretch of it"),
         Action::new("automation.nudge-down", "Nudge Automation Down", a, |c| {
             nudge(c, -1.0)
         })
-        .when(has_points_or_stretch),
+        .needs(has_points_or_stretch, "Select points of an automation lane first, or a stretch of it"),
         Action::new("automation.quantize-points", "Quantize Points", a, |c| {
             let (cmds, landed) = points::quantize(&points(c), c.edit.snap.grid);
             reseated(c, cmds, landed)
         })
-        .when(has_points),
+        .needs(has_points, "Select some points of an automation lane first"),
         Action::new(
             "automation.toggle-point-shape",
             "Next Point Shape",
@@ -160,19 +161,19 @@ pub fn install(r: &mut Registry) {
                     .saying(format!("Shape: {}", shape_name(interp)))
             },
         )
-        .when(has_points),
+        .needs(has_points, "Select some points of an automation lane first"),
         Action::new("automation.shape-line", "Shape: Line", a, |c| {
             Outcome::commands(points::set_interp(&points(c), Interp::Linear))
         })
-        .when(has_points),
+        .needs(has_points, "Select some points of an automation lane first"),
         Action::new("automation.shape-smooth", "Shape: S-Curve", a, |c| {
             Outcome::commands(points::set_interp(&points(c), Interp::Smooth))
         })
-        .when(has_points),
+        .needs(has_points, "Select some points of an automation lane first"),
         Action::new("automation.shape-hold", "Shape: Step", a, |c| {
             Outcome::commands(points::set_interp(&points(c), Interp::Hold))
         })
-        .when(has_points),
+        .needs(has_points, "Select some points of an automation lane first"),
         Action::new(
             "automation.bend-points",
             "Bend Segment…",
@@ -182,7 +183,7 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("no bend given"),
             },
         )
-        .when(has_points)
+        .needs(has_points, "Select some points of an automation lane first")
         .asking(ActionParam::Number {
             prompt: "Bend, −100 to 100 (0 is straight)",
             default: Some(|c| points(c).first().map_or(0.0, |p| (p.tension * 100.0).round())),
@@ -204,23 +205,23 @@ pub fn install(r: &mut Registry) {
             let range = selection.range();
             selection.clear_points();
             selection.set_range(range);
-            Outcome::selecting(cmds, selection).saying(format!("Took out {gone} point(s)"))
+            Outcome::selecting(cmds, selection).saying(format!("Took out {}", many(gone, "point")))
         })
-        .when(|c| points::to_simplify(&points(c))),
+        .needs(|c| points::to_simplify(&points(c)), "Select points of an automation lane that more than a few are needed for"),
         Action::new("automation.copy-points", "Copy Automation", a, copy)
-            .when(has_points_or_stretch),
+            .needs(has_points_or_stretch, "Select points of an automation lane first, or a stretch of it"),
         Action::new(
             "automation.paste-points",
             "Paste Automation",
             a,
             paste_clipboard,
         )
-        .when(|c| {
+        .needs(|c| {
             matches!(c.edit.clipboard, Clipboard::Points(ref v) if !v.points.is_empty())
                 && paste_site(c).is_some()
-        }),
+        }, "No automation has been copied, or there is no lane to put it on"),
         Action::new("automation.duplicate", "Duplicate Automation", a, duplicate)
-            .when(has_points_or_stretch),
+            .needs(has_points_or_stretch, "Select points of an automation lane first, or a stretch of it"),
         // --- a stretch --------------------------------------------------------
         Action::new(
             "automation.select-loop",
@@ -236,7 +237,7 @@ pub fn install(r: &mut Registry) {
                 Outcome::edit(Edit::Selection(selection))
             },
         )
-        .when(|c| c.doc.loop_region.is_some() && a_lane(c).is_some()),
+        .needs(|c| c.doc.loop_region.is_some() && a_lane(c).is_some(), "Set a loop, and select a track with an automation lane"),
         Action::new(
             "automation.set-stretch-value",
             "Set Stretch to Value…",
@@ -248,7 +249,7 @@ pub fn install(r: &mut Registry) {
                 reshaped(c, range, Shaping::Flat { value: v })
             },
         )
-        .when(has_stretch)
+        .needs(has_stretch, "Drag over a stretch of an automation lane first")
         .asking(ActionParam::Number {
             prompt: "Value (the control's own, as it stands)",
             default: Some(|c| {
@@ -262,7 +263,7 @@ pub fn install(r: &mut Registry) {
             a,
             write_current,
         )
-        .when(|c| written_over(c).is_ok()),
+        .needs(|c| written_over(c).is_ok(), "Drag over a stretch of an automation lane first, or set a loop"),
         Action::new(
             "automation.scale-stretch",
             "Scale Stretch…",
@@ -278,13 +279,13 @@ pub fn install(r: &mut Registry) {
                 reshaped(c, range, Shaping::Scale { about, by })
             },
         )
-        .when(has_stretch)
+        .needs(has_stretch, "Drag over a stretch of an automation lane first")
         .asking(ActionParam::Number {
             prompt: "Strength, % (50 halves the ride, 200 doubles it, 0 flattens)",
             default: Some(|_| 50.0),
         }),
         Action::new("automation.fill-shape", "Fill Stretch with Shape…", a, fill_shape)
-            .when(has_stretch)
+            .needs(has_stretch, "Drag over a stretch of an automation lane first")
             .asking(ActionParam::Text {
                 prompt: "Shape (sine, triangle, saw, square, duck, random, drift)",
                 default: Some(|_| "sine".into()),
@@ -638,7 +639,7 @@ pub(crate) fn copy(c: &mut Ctx) -> Outcome {
         Some(cb) => {
             let what = match cb.len {
                 Some(_) => "Copied a stretch of automation".to_string(),
-                None => format!("Copied {} point(s)", cb.points.len()),
+                None => format!("Copied {}", many(cb.points.len(), "point")),
             };
             Outcome::edit(Edit::Clipboard(Clipboard::Points(cb))).saying(what)
         }

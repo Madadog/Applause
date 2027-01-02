@@ -6713,7 +6713,7 @@ impl App {
         if egui::Popup::is_any_open(ui.ctx()) {
             let refused = self.with_ctx(|reg, _, ctx| {
                 (reg.all().iter().filter(|a| !(a.enabled)(ctx)))
-                    .map(|a| (a.id, a.why.and_then(|why| why(ctx))))
+                    .map(|a| (a.id, a.refusal(ctx)))
                     .collect()
             });
             crate::offer::set_refused(ui.ctx(), refused);

@@ -19,7 +19,7 @@ fn span(c: &Ctx) -> Option<(MusicalTime, MusicalTime)> {
 pub fn install(r: &mut Registry) {
     let m = Category::Marker;
     r.extend([
-        Action::new("section.select", "Select Section", m, select).when(there),
+        Action::new("section.select", "Select Section", m, select).needs(there, "Put a marker where a section of the song begins first"),
         Action::new("section.loop", "Loop Section", m, |c| match here(c) {
             Some((all, i)) => Outcome::command(TransportCommand::SetLoop {
                 start: all[i].start,
@@ -28,13 +28,13 @@ pub fn install(r: &mut Registry) {
             .saying(format!("Looping {}", name(&all[i]))),
             None => Outcome::refused(NONE),
         })
-        .when(there),
-        Action::new("section.duplicate", "Duplicate Section", m, duplicate).when(there),
+        .needs(there, "Put a marker where a section of the song begins first"),
+        Action::new("section.duplicate", "Duplicate Section", m, duplicate).needs(there, "Put a marker where a section of the song begins first"),
         Action::new("section.change-key", "Put Section in Another Key…", m, |c| match span(c) {
             Some(over) => super::harmony::another_key(c, Some(over)),
             None => Outcome::refused(NONE),
         })
-        .when(there)
+        .needs(there, "Put a marker where a section of the song begins first")
         .asking(ActionParam::Text {
             prompt: "The new key of this section (D, F# minor), or how many semitones (2, -3)",
             default: Some(|c| {
@@ -43,10 +43,10 @@ pub fn install(r: &mut Registry) {
             }),
         }),
         Action::new("section.move-earlier", "Move Section Earlier", m, |c| go(c, false))
-            .when(|c| here(c).is_some_and(|(_, i)| i > 0)),
+            .needs(|c| here(c).is_some_and(|(_, i)| i > 0), "It is the first section"),
         Action::new("section.move-later", "Move Section Later", m, |c| go(c, true))
-            .when(|c| here(c).is_some_and(|(all, i)| i + 1 < all.len())),
-        Action::new("section.delete", "Delete Section and Its Time", m, delete).when(there),
+            .needs(|c| here(c).is_some_and(|(all, i)| i + 1 < all.len()), "It is the last section"),
+        Action::new("section.delete", "Delete Section and Its Time", m, delete).needs(there, "Put a marker where a section of the song begins first"),
     ]);
 }
 

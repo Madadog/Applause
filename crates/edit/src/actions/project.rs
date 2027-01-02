@@ -103,7 +103,7 @@ pub fn install(r: &mut Registry) {
                 |v| Outcome::request(Request::ExportMidi(v)),
             )
         })
-        .when(has_tracks_at_all)
+        .needs(has_tracks_at_all, "There are no tracks yet")
         .asking(ActionParam::Path {
             prompt: "Export to (.mid)",
             default: None,
@@ -126,7 +126,7 @@ pub fn install(r: &mut Registry) {
                 |v| Outcome::request(Request::ExportDawProject(v)),
             )
         })
-        .when(has_tracks_at_all)
+        .needs(has_tracks_at_all, "There are no tracks yet")
         .asking(ActionParam::Path {
             prompt: "Export to (.dawproject)",
             default: None,
@@ -146,7 +146,7 @@ pub fn install(r: &mut Registry) {
         Action::new("file.export-wav", "Bounce to WAV…", p, |c| {
             bounce(c, false)
         })
-        .when(has_tracks_at_all)
+        .needs(has_tracks_at_all, "There are no tracks yet")
         .asking(ActionParam::Path {
             prompt: "Bounce to (.wav)",
             default: None,
@@ -157,7 +157,7 @@ pub fn install(r: &mut Registry) {
         Action::new("file.export-wav-float", "Bounce to 32-bit WAV…", p, |c| {
             bounce(c, true)
         })
-        .when(has_tracks_at_all)
+        .needs(has_tracks_at_all, "There are no tracks yet")
         .asking(ActionParam::Path {
             prompt: "Bounce to (.wav, 32-bit float)",
             default: None,
@@ -172,19 +172,19 @@ pub fn install(r: &mut Registry) {
                 None => Outcome::refused("there is nothing to export yet"),
             }
         })
-        .when(has_tracks_at_all)
+        .needs(has_tracks_at_all, "There are no tracks yet")
         .asking(ActionParam::Path {
             prompt: "Stems directory",
             default: None,
             picking: Picking::directory("Export"),
         }),
         // --- takes ----------------------------------------------------------
-        Action::new("take.next", "Next Take", Category::Take, |c| take(c, 1)).when(has_comp),
+        Action::new("take.next", "Next Take", Category::Take, |c| take(c, 1)).needs(has_comp, "The selected clip has no other takes"),
         Action::new("take.prev", "Previous Take", Category::Take, |c| {
             take(c, -1)
         })
-        .when(has_comp),
-        Action::new("take.delete", "Delete Take", Category::Take, delete_take).when(has_comp),
+        .needs(has_comp, "The selected clip has no other takes"),
+        Action::new("take.delete", "Delete Take", Category::Take, delete_take).needs(has_comp, "The selected clip has no other takes"),
         // --- MIDI learn -----------------------------------------------------
         //
         // Two ways in, because they answer different questions. `bind-cc` is for
@@ -197,13 +197,13 @@ pub fn install(r: &mut Registry) {
         //
         // **compound** — a binding names a controller *and* what it drives.
         Action::new("midi.bind-cc", "Bind MIDI CC…", p, bind_cc)
-            .when(has_track)
+            .needs(has_track, "Select a track first")
             .asking(ActionParam::Text {
                 prompt: "CC number, gain or pan",
                 default: None,
             }),
         Action::new("midi.learn-cc", "Learn MIDI CC…", p, learn_cc)
-            .when(has_track)
+            .needs(has_track, "Select a track first")
             .asking(ActionParam::Text {
                 prompt: "gain or pan",
                 default: None,
@@ -224,7 +224,7 @@ pub fn install(r: &mut Registry) {
                 _ => Outcome::refused("a CC number between 0 and 127"),
             }
         })
-        .when(|c| !c.doc.cc_bindings.is_empty())
+        .needs(|c| !c.doc.cc_bindings.is_empty(), "No knob of a controller has been given anything to do")
         .asking(ActionParam::Number {
             prompt: "CC number",
             default: None,

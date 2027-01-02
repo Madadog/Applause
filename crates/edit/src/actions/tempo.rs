@@ -83,7 +83,7 @@ pub fn install(r: &mut Registry) {
             t,
             remove_nearest,
         )
-        .when(|c| nearest_segment(c).is_some()),
+        .needs(|c| nearest_segment(c).is_some(), "The tempo does not change anywhere"),
         Action::new(
             "tempo.set-time-signature",
             "Set Time Signature…",

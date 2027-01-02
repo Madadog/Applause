@@ -13,15 +13,15 @@ use crate::action::{Action, ActionParam, Ctx, Outcome, Registry};
 pub fn install(r: &mut Registry) {
     let t = Category::Track;
     r.extend([
-        Action::new("version.new", "New Empty Version", t, |c| add(c, false)).when(has_track),
-        Action::new("version.duplicate", "Duplicate Version", t, |c| add(c, true)).when(has_track),
-        Action::new("version.next", "Next Version", t, |c| step(c, 1)).when(has_versions),
-        Action::new("version.previous", "Previous Version", t, |c| step(c, -1)).when(has_versions),
+        Action::new("version.new", "New Empty Version", t, |c| add(c, false)).needs(has_track, "Select a track first"),
+        Action::new("version.duplicate", "Duplicate Version", t, |c| add(c, true)).needs(has_track, "Select a track first"),
+        Action::new("version.next", "Next Version", t, |c| step(c, 1)).needs(has_versions, "The selected track has only one version"),
+        Action::new("version.previous", "Previous Version", t, |c| step(c, -1)).needs(has_versions, "The selected track has only one version"),
         Action::new("version.choose", "Go to Version…", t, |c| {
             let n = c.number().unwrap_or(0.0) as usize;
             to(c, |t| n.checked_sub(1).filter(|i| *i < t.versions.len()))
         })
-        .when(has_versions)
+        .needs(has_versions, "The selected track has only one version")
         .asking(ActionParam::Number {
             prompt: "Version number",
             // The next one: this one is there already.
@@ -30,14 +30,14 @@ pub fn install(r: &mut Registry) {
             }),
         }),
         Action::new("version.rename", "Rename Version…", t, rename)
-            .when(has_versions)
+            .needs(has_versions, "The selected track has only one version")
             .asking(ActionParam::Text {
                 prompt: "Version name",
                 default: Some(|c| {
                     current(c).map_or_else(String::new, |(t, i)| t.versions[i].name.clone())
                 }),
             }),
-        Action::new("version.delete", "Delete Version", t, delete).when(has_versions),
+        Action::new("version.delete", "Delete Version", t, delete).needs(has_versions, "The selected track has only one version"),
     ]);
 }
 

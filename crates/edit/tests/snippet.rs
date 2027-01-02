@@ -78,7 +78,7 @@ fn a_clip_is_saved_from_its_own_start_with_only_what_it_lets_be_heard() {
     let path = dir.path().join("riff.mid");
     let (mut s, mut d) = song();
     d.edit.selection.select_clip(TrackId(1), ClipId(1));
-    assert_eq!(save(&mut s, &mut d, &path), "Saved 2 note(s) as riff.mid");
+    assert_eq!(save(&mut s, &mut d, &path), "Saved 2 notes as riff.mid");
     assert_eq!(read(&path), [(60, 1, 1), (64, 7, 1)]);
     // At the tempo it was written at.
     let mut other = Session::new(Config::default());

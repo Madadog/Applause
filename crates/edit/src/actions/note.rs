@@ -8,6 +8,7 @@
 //! clip**, because a note's position is clip-local and no command can move one
 //! across a boundary. See [`ops::notes`].
 
+use crate::many;
 use applause_model::command::Category;
 use applause_model::note::{Expression, Note, CHANNELS};
 use applause_time::MusicalTime;
@@ -56,35 +57,35 @@ pub fn install(r: &mut Registry) {
                 Outcome::selecting(cmds, selection)
             },
         )
-        .when(|c| {
+        .needs(|c| {
             notes(c).iter().any(|g| {
                 let at = local(c, g);
                 g.notes.iter().any(|n| n.start < at && at < n.start + n.len)
             })
-        }),
+        }, "Put the playhead over a selected note first"),
         Action::new(
             "note.select-same-pitch",
             "Select Notes of the Same Pitch",
             n,
             select_same_pitch,
         )
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.quantize", "Quantize Notes", n, |c| {
             Outcome::commands(notes::quantize(c.doc, &notes(c), c.edit.notes.grid, false))
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new(
             "note.quantize-lengths",
             "Quantize Notes and Lengths",
             n,
             |c| Outcome::commands(notes::quantize(c.doc, &notes(c), c.edit.notes.grid, true)),
         )
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.transpose", "Transpose…", n, |c| match c.number() {
             Some(s) => Outcome::commands(notes::transpose(&notes(c), s as i32)),
             None => Outcome::refused("no interval given"),
         })
-        .when(has_notes)
+        .needs(has_notes, "Select some notes first")
         .asking(ActionParam::Number {
             prompt: "Semitones",
             default: Some(|_| 0.0),
@@ -98,7 +99,7 @@ pub fn install(r: &mut Registry) {
                 select_alike(c, |n, held| held.iter().any(|h| on(h) == on(n)))
             },
         )
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.select-channel", "Select Notes on MIDI Channel…", n, |c| {
             let Some(channel) = asked_channel(c) else {
                 return Outcome::refused("MIDI channels are 1 to 16");
@@ -114,9 +115,9 @@ pub fn install(r: &mut Registry) {
                 }
             }
             let n = selection.note_count();
-            Outcome::edit(Edit::Selection(selection)).saying(format!("Selected {n} note(s)"))
+            Outcome::edit(Edit::Selection(selection)).saying(format!("Selected {}", many(n, "note")))
         })
-        .when(|c| matches!(c.edit.focus, Focus::Piano(_)))
+        .needs(|c| matches!(c.edit.focus, Focus::Piano(_)), "Click in a piano roll first")
         .asking(CHANNEL),
         Action::new("note.set-channel", "Put Notes on MIDI Channel…", n, |c| {
             let Some(channel) = asked_channel(c) else {
@@ -140,7 +141,7 @@ pub fn install(r: &mut Registry) {
             };
             Outcome::commands(cmds).saying(said)
         })
-        .when(has_notes)
+        .needs(has_notes, "Select some notes first")
         .asking(CHANNEL),
         Action::new("note.toggle-mute", "Mute / Unmute Notes", n, |c| {
             let groups = notes(c);
@@ -167,7 +168,7 @@ pub fn install(r: &mut Registry) {
                 (false, n) => format!("{n} notes play again"),
             })
         })
-        .when(has_notes)
+        .needs(has_notes, "Select some notes first")
         .switch(|c| {
             let groups = notes(c);
             let mut all = groups.iter().flat_map(|g| &g.notes).peekable();
@@ -176,44 +177,44 @@ pub fn install(r: &mut Registry) {
         Action::new("note.transpose-octave-up", "Transpose Octave Up", n, |c| {
             Outcome::commands(notes::transpose_each(&notes(c), |g| tuned::octave(c.doc, g)))
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new(
             "note.transpose-octave-down",
             "Transpose Octave Down",
             n,
             |c| Outcome::commands(notes::transpose_each(&notes(c), |g| -tuned::octave(c.doc, g))),
         )
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.nudge-up", "Nudge Notes Up", n, |c| {
             super::drums::step_lanes(c, -1)
                 .unwrap_or_else(|| Outcome::commands(notes::transpose(&notes(c), 1)))
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.nudge-down", "Nudge Notes Down", n, |c| {
             super::drums::step_lanes(c, 1)
                 .unwrap_or_else(|| Outcome::commands(notes::transpose(&notes(c), -1)))
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.nudge-left", "Nudge Notes Left", n, |c| {
             Outcome::commands(notes::nudge(&notes(c), MusicalTime::ZERO - c.note_step()))
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.nudge-right", "Nudge Notes Right", n, |c| {
             Outcome::commands(notes::nudge(&notes(c), c.note_step()))
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.bar-left", "Move Notes a Bar Left", n, |c| {
             Outcome::commands(by_bar(c, false).unwrap_or_default())
         })
-        .when(|c| has_notes(c) && by_bar(c, false).is_some()),
+        .needs(|c| has_notes(c) && by_bar(c, false).is_some(), "Select notes that have a bar before them"),
         Action::new("note.bar-right", "Move Notes a Bar Right", n, |c| {
             Outcome::commands(by_bar(c, true).unwrap_or_default())
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.lengthen", "Lengthen Notes", n, |c| {
             Outcome::commands(notes::resize_by(&notes(c), c.note_step(), SHORTEST, false))
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.shorten", "Shorten Notes", n, |c| {
             Outcome::commands(notes::resize_by(
                 &notes(c),
@@ -222,14 +223,14 @@ pub fn install(r: &mut Registry) {
                 false,
             ))
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.set-velocity", "Set Velocity…", n, |c| {
             match c.number() {
                 Some(v) => Outcome::commands(notes::set_velocity(&notes(c), v as f32)),
                 None => Outcome::refused("no velocity given"),
             }
         })
-        .when(has_notes)
+        .needs(has_notes, "Select some notes first")
         .asking(ActionParam::Number {
             prompt: "Velocity (0 … 1)",
             default: Some(|c| {
@@ -242,20 +243,20 @@ pub fn install(r: &mut Registry) {
         Action::new("note.reverse", "Retrograde", n, |c| {
             Outcome::commands(notes::reverse(&notes(c)))
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.invert-pitch", "Invert Pitch", n, |c| {
             Outcome::commands(notes::invert_pitch(&notes(c)))
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.legato", "Legato", n, |c| {
             Outcome::commands(notes::legato(&notes(c)))
         })
         // A chord by itself has no next note to reach.
-        .when(|c| !notes::legato(&notes(c)).is_empty()),
+        .needs(|c| !notes::legato(&notes(c)).is_empty(), "Select notes with a gap before the next"),
         Action::new("note.remove-overlaps", "Remove Overlaps", n, |c| {
             Outcome::commands(notes::remove_overlaps(&notes(c), SHORTEST))
         })
-        .when(has_notes),
+        .needs(has_notes, "Select some notes first"),
         Action::new("note.glue", "Glue Notes", n, |c| {
             Outcome::commands(notes::glue(&notes(c), c.note_step()))
         })
@@ -302,14 +303,14 @@ pub fn install(r: &mut Registry) {
                 false => Outcome::refused("a factor outside 0.05–20 is not a passage any more"),
             }
         })
-        .when(has_notes)
+        .needs(has_notes, "Select some notes first")
         .asking(ActionParam::Number {
             prompt: "Factor (2 = twice as long)",
             default: Some(|_| 2.0),
         }),
         // **compound** — a ramp is two ends, and one end is not a ramp.
         Action::new("note.velocity-ramp", "Velocity Ramp…", n, velocity_ramp)
-            .when(has_notes)
+            .needs(has_notes, "Select some notes first")
             .asking(ActionParam::Text {
                 prompt: "From, to (0 … 1)",
                 default: Some(|_| "0.4, 1".into()),
@@ -317,7 +318,7 @@ pub fn install(r: &mut Registry) {
         // **compound** — timing and velocity are humanized by different amounts,
         // and one number for both is the setting nobody wants.
         Action::new("note.humanize", "Humanize…", n, humanize)
-            .when(has_notes)
+            .needs(has_notes, "Select some notes first")
             .asking(ActionParam::Text {
                 prompt: "Timing ticks, velocity amount",
                 default: Some(|_| "40, 0.08".into()),
@@ -371,7 +372,7 @@ pub(crate) fn paste_clipboard(c: &mut Ctx) -> Outcome {
         }
     }
     let n = cb.len();
-    Outcome::selecting(cmds, selection).saying(format!("Pasted {n} note(s)"))
+    Outcome::selecting(cmds, selection).saying(format!("Pasted {}", many(n, "note")))
 }
 
 pub(crate) fn duplicate_selection(c: &mut Ctx) -> Outcome {
@@ -512,7 +513,7 @@ fn select_phrase(c: &mut Ctx) -> Outcome {
         }
     }
     let n = selection.note_count();
-    Outcome::edit(Edit::Selection(selection)).saying(format!("Selected {n} note(s)"))
+    Outcome::edit(Edit::Selection(selection)).saying(format!("Selected {}", many(n, "note")))
 }
 
 /// Add every note of the same pitch as a selected one, in the same clip — the
@@ -551,7 +552,7 @@ fn select_alike(c: &mut Ctx, like: impl Fn(&Note, &[Note]) -> bool) -> Outcome {
         }
     }
     let n = selection.note_count();
-    Outcome::edit(Edit::Selection(selection)).saying(format!("Selected {n} note(s)"))
+    Outcome::edit(Edit::Selection(selection)).saying(format!("Selected {}", many(n, "note")))
 }
 
 pub(crate) fn all_in_clip(c: &Ctx, track: TrackId, clip: applause_model::ids::ClipId) -> Selection {

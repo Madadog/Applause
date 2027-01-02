@@ -49,7 +49,7 @@ pub fn install(r: &mut Registry) {
             let cmds = those.map(|t| TrackCommand::SetOutputs { id: t.id, pair }.into());
             Outcome::commands(cmds.collect())
         })
-        .when(|c| c.doc.tracks.iter().any(|t| c.edit.selection.tracks().contains(t.id)))
+        .needs(|c| c.doc.tracks.iter().any(|t| c.edit.selection.tracks().contains(t.id)), "Select a track first")
         .asking(ActionParam::Number {
             prompt: "The first of the two: 3 for outputs 3 and 4, or 1 to be in the song",
             default: Some(|c| {

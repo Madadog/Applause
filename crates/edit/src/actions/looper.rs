@@ -13,6 +13,9 @@ use applause_session::{LoopAsk, Tweak};
 use super::{clips, has_clip};
 use crate::action::{Action, Ctx, Edit, Outcome, Registry, Request};
 
+const NO_TRACK: &str = "Select a track that is no bus first";
+const NO_LOOP: &str = "There is no loop in this slot of the selected track";
+
 pub fn install(r: &mut Registry) {
     let k = Category::Transport;
     let new = |id, title, resolve| Action::new(id, title, k, resolve);
@@ -20,27 +23,27 @@ pub fn install(r: &mut Registry) {
         new("looper.press", "Looper: Record, Play, Overdub", |c| {
             ask(c, |track, slot| LoopAsk::Press { track, slot })
         })
-        .when(can_loop),
+        .needs(can_loop, NO_TRACK),
         new("looper.launch", "Looper: Play from the Top", |c| {
             ask(c, |track, slot| LoopAsk::Launch { track, slot })
         })
-        .when(has_loop),
+        .needs(has_loop, NO_LOOP),
         new("looper.overdub", "Looper: Start or Stop Overdubbing", |c| {
             ask(c, |track, _| LoopAsk::Overdub(track))
         })
-        .when(can_loop),
+        .needs(can_loop, NO_TRACK),
         new("looper.stop", "Looper: Stop the Track", |c| {
             ask(c, |track, _| LoopAsk::Stop(Some(track)))
         })
-        .when(can_loop),
+        .needs(can_loop, NO_TRACK),
         new("looper.mute", "Looper: Mute the Track's Loop", |c| {
             ask(c, |track, _| LoopAsk::Mute(track))
         })
-        .when(can_loop),
+        .needs(can_loop, NO_TRACK),
         new("looper.fade", "Looper: Fade the Track Out", |c| {
             ask(c, |track, _| LoopAsk::Fade(Some(track)))
         })
-        .when(can_loop),
+        .needs(can_loop, NO_TRACK),
     ]);
     r.extend([
         new("looper.stop-all", "Looper: Stop Everything", |_| {
@@ -52,7 +55,7 @@ pub fn install(r: &mut Registry) {
         new("looper.scene", "Looper: Play This Scene", |c| {
             run(LoopAsk::Scene(c.edit.slot))
         })
-        .when(has_any),
+        .needs(has_any, "There is no loop in the looper yet"),
         new("looper.next-slot", "Looper: Next Slot", |c| step(c, 1)),
         new("looper.previous-slot", "Looper: Previous Slot", |c| {
             step(c, -1)
@@ -80,17 +83,17 @@ pub fn install(r: &mut Registry) {
                 laps: 1,
             })
         })
-        .when(has_loop),
+        .needs(has_loop, NO_LOOP),
         new(
             "looper.put-playing",
             "Looper: Put What Is Playing at the Playhead",
             |_| run(LoopAsk::PutPlaying),
         )
-        .when(has_any),
+        .needs(has_any, "There is no loop in the looper yet"),
         new("looper.capture", "Looper: Capture the Performance", |_| {
             run(LoopAsk::Capture)
         })
-        .when(has_any),
+        .needs(has_any, "There is no loop in the looper yet"),
         new("looper.send", "Send to the Looper", send)
             .when(can_send)
             .or_say(|_| Some("Select some clips, or set the loop around them")),
@@ -106,7 +109,7 @@ pub fn install(r: &mut Registry) {
 }
 
 fn slot(id: &'static str, title: &'static str, resolve: fn(&mut Ctx) -> Outcome) -> Action {
-    Action::new(id, title, Category::Transport, resolve).when(can_loop)
+    Action::new(id, title, Category::Transport, resolve).needs(can_loop, NO_TRACK)
 }
 
 /// What each of the verbs that change a loop does to it.
@@ -151,11 +154,11 @@ fn tweak(id: &'static str, title: &'static str) -> Action {
         Tweak::Clear => of!(Tweak::Clear),
     };
     // A recording being made can be taken back, and is not in the document yet.
-    let when = match how {
-        Some(Tweak::StepBack | Tweak::Clear) => can_loop,
-        _ => has_loop,
-    };
-    Action::new(id, title, Category::Transport, resolve).when(when)
+    let action = Action::new(id, title, Category::Transport, resolve);
+    match how {
+        Some(Tweak::StepBack | Tweak::Clear) => action.needs(can_loop, NO_TRACK),
+        _ => action.needs(has_loop, NO_LOOP),
+    }
 }
 
 fn run(ask: LoopAsk) -> Outcome {
