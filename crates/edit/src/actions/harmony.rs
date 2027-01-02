@@ -20,7 +20,8 @@ use applause_music::theory::{Mode, PitchClass};
 use applause_time::MusicalTime;
 
 use super::*;
-use crate::action::{Action, ActionParam, Ctx, Outcome, Registry};
+use crate::action::{Action, ActionParam, Ctx, Outcome, Registry, Request};
+use crate::ops::key::To;
 use crate::Selection;
 
 pub fn install(r: &mut Registry) {
@@ -56,6 +57,15 @@ pub fn install(r: &mut Registry) {
                 let pin = c.doc.harmony.key_at(c.playhead());
                 pin.map_or(String::new(), |p| p.key.name())
             }),
+        }),
+        Action::new("harmony.change-key", "Put the Song in Another Key…", m, |c| {
+            another_key(c, c.edit.selection.span())
+        })
+        .when(has_music)
+        .or_say(|_| Some("There is nothing in the song yet"))
+        .asking(ActionParam::Text {
+            prompt: "The new key (D, F# minor), or how many semitones (2, -3): of the selected time, or the whole song",
+            default: Some(|c| key_over(c, c.edit.selection.span()).map_or(String::new(), |k| k.name())),
         }),
         Action::new("harmony.write-chords", "Write the Chords as Notes", m, write_chords)
             .when(|c| !c.doc.harmony.chords.is_empty() || c.doc.tracks.iter().any(|t| has_notes(t) && !t.is_kit()))
@@ -296,6 +306,37 @@ pub fn key(typed: &str) -> Result<Key, String> {
         let typed = typed.trim();
         format!("`{typed}` is not a key: a note and a mode, like D minor or Bb major")
     })
+}
+
+/// What is typed put to that much of the song.
+pub(super) fn another_key(c: &Ctx, over: crate::ops::key::Over) -> Outcome {
+    let to = To::parse(c.text().unwrap_or_default());
+    let now = key_over(c, over);
+    match to.and_then(|to| to.from(now)) {
+        Ok(by) => Outcome::request(Request::ChangeKey { by, now, over }),
+        Err(why) => Outcome::refused(why),
+    }
+}
+
+/// The key that most of the song is in, or most of a stretch of it: of two that have as
+/// much of it, the one it begins in.
+pub(super) fn key_over(c: &Ctx, over: crate::ops::key::Over) -> Option<Key> {
+    let heard = crate::harmony::of(c.doc);
+    let part = |k: &applause_music::theory::KeySpan| match over {
+        Some((from, to)) => (k.at + k.len).min(to) - k.at.max(from),
+        None => k.len,
+    };
+    let much = |key: Key| {
+        let same = heard.keys.iter().filter(|k| k.key == key);
+        same.map(|k| part(k).at_least_zero().0).sum::<i64>()
+    };
+    let here = heard.keys.iter().filter(|k| part(k) > MusicalTime::ZERO);
+    here.rev().map(|k| k.key).max_by_key(|k| much(*k))
+}
+
+fn has_music(c: &Ctx) -> bool {
+    let tracks = c.doc.tracks.iter();
+    tracks.filter(|t| !t.reference).any(|t| !t.clips.is_empty() || !t.audio_clips.is_empty())
 }
 
 /// The loop, when the playhead is in it.

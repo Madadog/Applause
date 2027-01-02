@@ -1065,6 +1065,19 @@ Limits:
   the chords as a clip of held notes, each close to the one before, over its bass note.
   Of the loop if the playhead is in it, or else of the song; on the selected
   instrument's track if it is free there, or else on a new track.
+- **Another key** **[GUI]**: right-click the lane, *Put the Song in Another Key…*
+  (**[Menu]** `harmony.change-key`), and type a key (`D`, `F# minor`) or semitones (`2`,
+  `-3`). Of the whole song, or of the time selected if some is; a section's right-click
+  menu has *Another Key…* for that section (`section.change-key`). A key goes the short
+  way, up or down. Notes, chords and keys written by hand go along, and recordings,
+  which stay as long as they were. Drum kits stay, and samplers whose keys each play a
+  piece (pads, chopped loops), and recordings with no pitch to be heard in their first
+  minute, which are named when it is done. An audio track's right-click menu decides for
+  its recordings instead (*In Another Key ▸ Always Goes Along* or *Stays as Recorded*). Of the whole song, built-in plugins
+  that were told the key (Vocal Tune, the note effects, the voices of the Speech Synth)
+  are told the new one; of a part they are not, nor are other plugins ever. A recording
+  over the end of the part is cut there. Linked clips of which only some go along are
+  linked no more to the rest. It is one undo. Takes that are not in use stay as they are.
 - **From the keyboard** — **[Menu]** Edit ▸ Chords of the Song ▸ Set Chord..., Set Key...
   (the loop if the playhead is in it, else the playhead's bar; a key runs on to
   the next one set), Chords and Keys Back to Automatic, Use Selected Tracks in
@@ -4784,6 +4797,8 @@ an audio strip's **in** button, the Audio Device dialog.
   (a folder at a time: projects, sound files, MIDI files and SoundFonts) and
   **Plugins**. File ▸ Browse Projects / Samples / MIDI Snippets / Loops / Files /
   Plugins open it at one, and close it if it is showing that one.
+- **Double-click uses it** — **[GUI]** a sound goes on the selected audio track at the
+  playhead, or on a new track if none is selected or there is a recording there already.
 - Finding things — **[GUI]** on the first three tabs: a search (of everything
   below the folder; a kind of file is a word like any other: `mp3`, `.flac`), the
   order (name, date, length, and the other way round), Subfolders on or off, a menu

@@ -598,6 +598,14 @@ pub enum Request {
         track: TrackId,
         clip: applause_model::ids::ClipId,
     },
+    /// Have the song, or a stretch of it, in another key. Which recordings have a pitch to
+    /// go along with is for whoever can listen to them.
+    ChangeKey {
+        by: i32,
+        /// The one it is in, if it has one, to say.
+        now: Option<applause_model::harmony::Key>,
+        over: crate::ops::key::Over,
+    },
     /// Cut an audio clip at its hits into a sampler on a track of its own, with the notes
     /// that play the pieces.
     ChopClip {

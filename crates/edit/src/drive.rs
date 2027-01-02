@@ -1598,6 +1598,45 @@ impl Driver {
                 ));
                 events
             }
+            R::ChangeKey { by, now, over } => {
+                use crate::ops::key;
+                struct Hearing<'a>(&'a mut Session, Vec<(applause_model::clip::AudioSource, bool)>);
+                impl key::Ears for Hearing<'_> {
+                    fn is_pitched(&mut self, clip: &applause_model::clip::AudioClip) -> bool {
+                        let known = self.1.iter().find(|(source, _)| *source == clip.source);
+                        known.map(|k| k.1).unwrap_or_else(|| {
+                            let has = self.0.has_pitch(clip);
+                            self.1.push((clip.source.clone(), has));
+                            has
+                        })
+                    }
+                    fn is_pieces(&mut self, track: &applause_model::track::Track) -> bool {
+                        self.0.is_pieces(track)
+                    }
+                }
+                let mut doc = session.document().clone();
+                let heard = crate::harmony::of(&doc);
+                let mut cmds = Vec::new();
+                if let Some(span) = over {
+                    let rate = session.config().sample_rate as u32;
+                    let samples = |t| doc.tempo.ticks_to_samples(t, rate);
+                    cmds = key::cuts(&doc, span, session.ids(), samples);
+                    cmds.iter().for_each(|c| drop(doc.apply(c.clone())));
+                }
+                let mut ids = session.ids().clone();
+                let moved = key::moved(&doc, by, over, &heard, &mut ids, &mut Hearing(session, Default::default()));
+                *session.ids() = ids;
+                if moved.clips == 0 {
+                    return Err("There is nothing there with a pitch".into());
+                }
+                cmds.extend(moved.cmds);
+                if over.is_none() {
+                    cmds.extend(session.keys_of_plugins(by));
+                }
+                let place = over.map(|span| crate::actions::edit::in_words(&doc.tempo, span));
+                done.status = Some(key::said(by, now, place, &moved.left));
+                session.edit_all(cmds)
+            }
             R::SamplerInTime { track } => {
                 let (beat, name) = session.beat_of_sampler(track)?;
                 let song = session.document().tempo.bpm_at_tick(applause_time::MusicalTime::ZERO);

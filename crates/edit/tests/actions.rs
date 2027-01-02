@@ -969,6 +969,8 @@ fn typed(id: &str) -> Option<Value> {
         "plugin.set-sidechain-selected" => text("fx 1, gtr"),
         "harmony.set-chord" => text("Am7"),
         "harmony.set-key" => text("D minor"),
+        // Another than the one it is in.
+        "harmony.change-key" | "section.change-key" => text("2"),
         "harmony.set-track-use" => text("never"),
         "tuning.set" => text("31"),
         "tuning.load" => text("/tmp/applause-test.scl"),

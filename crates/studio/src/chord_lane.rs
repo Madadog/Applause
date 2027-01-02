@@ -267,6 +267,13 @@ impl ChordLane<'_> {
             out.push(Intent::act("harmony.write-chords"));
             ui.close();
         }
+        let other = ui.button("Put the Song in Another Key…").on_hover_text(
+            "Everything with a pitch so many semitones up or down: notes, written chords, and recordings of what is not drums. Of the selected time, if some is selected, or of the whole song",
+        );
+        if other.clicked() {
+            out.push(Intent::act("harmony.change-key"));
+            ui.close();
+        }
         if ui.button("Hide Chords and Key").clicked() {
             out.push(Intent::act("view.toggle-harmony"));
             ui.close();

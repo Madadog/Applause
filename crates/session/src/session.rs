@@ -54,6 +54,7 @@ mod growing;
 mod handover;
 mod in_place;
 mod hearing;
+mod key;
 mod levels;
 mod lights;
 mod loop_moves;

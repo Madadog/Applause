@@ -14,7 +14,7 @@ use applause_session::{Player, Sound, Stage, Start};
 use applause_studio::fixture::Shape;
 use applause_studio::gallery::View;
 use applause_studio::settings::Folder;
-use applause_studio::sidebar::Tab;
+use applause_studio::sidebar::{Dragged, FileKind, Onto, Tab};
 use applause_studio::App;
 use egui::{pos2, Key, Modifiers, Pos2};
 use egui_kittest::{kittest::Queryable, Harness};
@@ -293,6 +293,19 @@ fn a_double_click_uses_it_and_leaves_nothing_playing() {
     );
     r.hear(16);
     assert_eq!(r.playing(), None);
+
+    // Another is not put over it, but on a track of its own.
+    let tracks = r.h.state().session.document().tracks.len();
+    let what = Dragged::File {
+        path: r.at("Beta.wav"),
+        kind: FileKind::Audio,
+    };
+    let put = applause_studio::intent::Intent::Drop { what, onto: Onto::Selected };
+    r.h.state_mut().dispatch(vec![put]);
+    r.h.run_steps(2);
+    let doc = r.h.state().session.document();
+    assert_eq!(doc.tracks.len(), tracks + 1);
+    assert_eq!(doc.track(audio.id).unwrap().audio_clips.len(), audio.audio_clips.len() + 1);
 }
 
 #[test]

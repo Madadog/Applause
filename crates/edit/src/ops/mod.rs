@@ -30,6 +30,7 @@ pub mod foreign;
 pub mod groove;
 pub mod groups;
 pub mod gestures;
+pub mod key;
 pub mod lanes;
 pub mod levels;
 pub mod links;

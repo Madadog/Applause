@@ -7,9 +7,14 @@ use applause_model::command::Category;
 use applause_model::transport::TransportCommand;
 use applause_time::MusicalTime;
 
-use crate::action::{Action, Ctx, Edit, Outcome, Registry};
+use crate::action::{Action, ActionParam, Ctx, Edit, Outcome, Registry};
 use crate::ops::sections::{self, Section};
 use crate::selection::Selection;
+
+/// From where the section meant begins to where it ends.
+fn span(c: &Ctx) -> Option<(MusicalTime, MusicalTime)> {
+    here(c).map(|(all, i)| (all[i].start, all[i].end))
+}
 
 pub fn install(r: &mut Registry) {
     let m = Category::Marker;
@@ -25,6 +30,18 @@ pub fn install(r: &mut Registry) {
         })
         .when(there),
         Action::new("section.duplicate", "Duplicate Section", m, duplicate).when(there),
+        Action::new("section.change-key", "Put Section in Another Key…", m, |c| match span(c) {
+            Some(over) => super::harmony::another_key(c, Some(over)),
+            None => Outcome::refused(NONE),
+        })
+        .when(there)
+        .asking(ActionParam::Text {
+            prompt: "The new key of this section (D, F# minor), or how many semitones (2, -3)",
+            default: Some(|c| {
+                let key = span(c).and_then(|over| super::harmony::key_over(c, Some(over)));
+                key.map_or(String::new(), |k| k.name())
+            }),
+        }),
         Action::new("section.move-earlier", "Move Section Earlier", m, |c| go(c, false))
             .when(|c| here(c).is_some_and(|(_, i)| i > 0)),
         Action::new("section.move-later", "Move Section Later", m, |c| go(c, true))

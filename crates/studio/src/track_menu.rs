@@ -109,6 +109,22 @@ pub fn show(
                 });
             });
         }
+        if t.kind == TrackKind::Audio && !t.reference {
+            ui.menu_button("In Another Key", |ui| {
+                for (usage, label) in [
+                    (Use::Auto, "Goes Along if It Has a Pitch"),
+                    (Use::Always, "Always Goes Along"),
+                    (Use::Never, "Stays as Recorded"),
+                ] {
+                    if ui.selectable_label(t.harmony == usage, label).clicked() {
+                        run(&mut out, Intent::act_with("harmony.set-track-use", text(usage_name(usage))));
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text("What its recordings do when the song is put in another key");
+        }
         if t.kind == TrackKind::Midi && doc.tuning.is_some() {
             ui.menu_button("Tuning", |ui| {
                 if let Some(Intent::Command(cmds)) = crate::piano::tunings::uses(ui, t) {

@@ -2920,7 +2920,14 @@ impl App {
                         self.driver.edit.selection.strip().filter(|t| {
                             doc.track(*t).is_some_and(|t| accepts(&what, Some(t.kind)))
                         });
-                    (selected, None)
+                    // One sound is not put over another that nobody pointed at.
+                    let at = self.driver.edit.snap.floor(self.session.transient().playhead);
+                    let taken = |t: TrackId| {
+                        let clips = doc.track(t).map(|t| &t.audio_clips);
+                        clips.is_some_and(|all| all.iter().any(|c| c.start <= at && at < c.start + c.len))
+                    };
+                    let sound = matches!(what, D::File { kind: F::Audio, .. });
+                    (selected.filter(|t| !(sound && taken(*t))), None)
                 }
             };
         let kind = track.and_then(|t| doc.track(t)).map(|t| t.kind);

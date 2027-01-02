@@ -157,6 +157,18 @@ fn a_whole_progression_is_typed_into_one_bar_and_written_down() {
 }
 
 #[test]
+fn the_song_is_put_in_another_key_from_the_lane() {
+    let mut h = open(App::song());
+    assert_eq!(key(&h, 1), "C major");
+    let at = on_lane(&h, 2, false);
+    right_click(&mut h, at);
+    h.get_by_label("Put the Song in Another Key…").click();
+    h.run();
+    type_in(&mut h, "D");
+    assert_eq!([key(&h, 1), chord(&h, 1), chord(&h, 3)], ["D major", "Dmaj7", "Gmaj7"]);
+}
+
+#[test]
 fn the_menu_sets_a_key_and_takes_it_back_out() {
     let mut h = open(App::song());
     let at = on_lane(&h, 3, true);

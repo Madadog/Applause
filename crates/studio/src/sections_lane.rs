@@ -403,6 +403,7 @@ impl SectionsLane<'_> {
                 row(ui, "Select This Section", "section.select");
                 row(ui, "Loop This Section", "section.loop");
                 row(ui, "Duplicate Section", "section.duplicate");
+                row(ui, "Another Key…", "section.change-key");
                 row(ui, "Move Section Earlier", "section.move-earlier");
                 row(ui, "Move Section Later", "section.move-later");
                 row(ui, "Delete Section and Its Time", "section.delete");
