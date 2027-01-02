@@ -1516,9 +1516,13 @@ impl<'a> Arrange<'a> {
                             row(ui, "Shorten Pauses…", "clip.shorten-pauses");
                             row(ui, "Take Out Steady Noise", "clip.remove-noise");
                         });
-                        ui.menu_button("Write as Notes", |ui| {
-                            row(ui, "Melody", "clip.melody-to-notes");
-                            row(ui, "Drums", "clip.drums-to-notes");
+                        ui.menu_button("Turn Into", |ui| {
+                            row(ui, "Voice, Drums, Bass and Other", "clip.take-apart");
+                            ui.separator();
+                            row(ui, "Notes of Its Melody", "clip.melody-to-notes");
+                            row(ui, "Notes of Its Drums", "clip.drums-to-notes");
+                            row(ui, "Slices, Played by Notes", "clip.chop");
+                            row(ui, "A Sampler", "clip.to-sampler");
                         });
                         ui.menu_button("Pitch", |ui| {
                             row(ui, "Correct the Pitch of a Voice", "clip.tune-voice");
@@ -1566,8 +1570,6 @@ impl<'a> Arrange<'a> {
                         };
                         resampled = its.and_then(of);
                         row(ui, "Find Sounds Like This", "clip.sounds-like-this");
-                        row(ui, "Turn into a Sampler", "clip.to-sampler");
-                        row(ui, "Chop into Notes", "clip.chop");
                     }
                     ui.separator();
                     row(ui, "Delete", "edit.delete");

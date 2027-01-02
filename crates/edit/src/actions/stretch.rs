@@ -69,6 +69,11 @@ pub fn install(r: &mut Registry) {
             }),
         Action::new("clip.remove-noise", "Take Out Steady Noise", k, remove_noise)
             .needs(|c| has_audio(c) || c.number().is_some(), "Select an audio clip first"),
+        Action::new("clip.take-apart", "Split into Voice, Drums, Bass and Other", k, |c| {
+            let audio = clips(c).into_iter().filter(|r| !r.is_midi());
+            Outcome::request(Request::Unmix(audio.map(|r| (r.track, r.id)).collect()))
+        })
+        .needs(has_audio, "Select the recording of a song first"),
         Action::new("clip.copy-groove", "Copy the Groove", k, copy_groove)
             .needs(|c| has_audio(c) || !played(c).is_empty(), "Select an audio clip or notes first"),
         Action::new("clip.give-groove", "Play It in the Copied Groove", k, give_groove)

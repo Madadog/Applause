@@ -2854,6 +2854,35 @@ impl App {
         Vec::new()
     }
 
+    /// How far a recording is that is being taken apart, in a corner, and what came of it.
+    fn unmix_window(&mut self, ui: &mut Ui) {
+        if let Some(done) = self.driver.taken_apart(&mut self.session) {
+            self.absorb(done);
+        }
+        let Some((name, far)) = self.session.unmixing() else {
+            return;
+        };
+        let text = format!("Taking {name} apart");
+        let mut off = false;
+        egui::Window::new("unmixing")
+            .title_bar(false)
+            .resizable(false)
+            .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -36.0])
+            .show(ui.ctx(), |ui| {
+                ui.set_width(260.0);
+                ui.add(egui::Label::new(text).truncate());
+                ui.horizontal(|ui| {
+                    ui.add(egui::ProgressBar::new(far).desired_width(190.0).show_percentage());
+                    off = ui.button("Cancel").clicked();
+                });
+            });
+        if off {
+            self.session.cancel_unmix();
+            self.status = "cancelled".into();
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+
     /// The window that makes a song of a loop, if it is open.
     fn form_window(&mut self, ui: &mut Ui) {
         use crate::form::{clock, Asked};
@@ -7398,6 +7427,7 @@ impl App {
         self.form_window(ui);
         self.chart_window(ui);
         intents.extend(self.sound_lane_window(ui));
+        self.unmix_window(ui);
         intents.extend(self.visualiser_window(ui));
         intents.extend(self.loop_window(ui));
         intents.extend(self.recent_window(ui));

@@ -26,6 +26,8 @@ pub(super) struct Colours {
     from: &'static [Colour],
     /// Where the choosing has got to, once it has begun.
     state: Option<u64>,
+    /// How many were asked for one at a time.
+    asked: usize,
 }
 
 /// Where the next session's choosing begins. Nought, and every session begins
@@ -111,6 +113,17 @@ impl Colours {
 }
 
 impl Session {
+    /// One of them, for a new track that is put in whole. `None` where new tracks get none.
+    pub fn new_track_colour(&mut self) -> Option<Colour> {
+        // What comes next is another one: as if each colour were worn until all have been.
+        (!self.colours.from.is_empty()).then(|| {
+            let from = self.colours.from;
+            let at = (self.colours.asked + self.history.document().tracks.len()) % from.len();
+            self.colours.asked += 1;
+            from[at]
+        })
+    }
+
     /// Give each new track one of these colours, at random; none with an empty
     /// list. A machine's preference, so off until a frontend says otherwise.
     pub fn set_new_track_colours(&mut self, from: &'static [Colour]) {
@@ -154,6 +167,7 @@ mod tests {
             let mut c = Colours {
                 from: FROM,
                 state: Some(seed),
+                asked: 0,
             };
             let got = worn(&c.dress(&Document::default(), (1..=9).map(add).collect()));
             assert_eq!(got.len(), 9);
@@ -170,6 +184,7 @@ mod tests {
             let mut c = Colours {
                 from: FROM,
                 state: Some(seed),
+                asked: 0,
             };
             worn(&c.dress(&Document::default(), vec![add(1)]))[0]
         };
@@ -182,6 +197,7 @@ mod tests {
         let mut c = Colours {
             from: FROM,
             state: Some(1),
+            asked: 0,
         };
         let own = Some(Colour(9, 9, 9));
         let id = TrackId(1);

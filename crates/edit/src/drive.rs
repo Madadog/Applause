@@ -784,6 +784,23 @@ impl Driver {
         }
     }
 
+    /// What came of a recording that was being taken apart, if it is over now: its parts on
+    /// tracks of their own, which are selected. To be asked once a frame.
+    pub fn taken_apart(&mut self, session: &mut Session) -> Option<Done> {
+        let made = match session.take_unmixed()? {
+            Ok(made) => made,
+            Err(why) => return Some(Done { status: Some(why), ..Done::default() }),
+        };
+        let doc = session.document().clone();
+        let colours: Vec<_> = made.parts.iter().map(|_| session.new_track_colour()).collect();
+        let (cmds, tracks) = crate::ops::unmix::laid_out(&doc, &made, &colours, session.ids());
+        let mut held = crate::Selection::new();
+        tracks.into_iter().for_each(|t| held.add_track(t));
+        let said = "Taken apart. Together the parts sound as before, and each has a little of the \
+                    others in it. The recording itself is muted";
+        Some(self.apply(session, Outcome::selecting(cmds, held).saying(said)))
+    }
+
     /// Advance the live passes one frame. Called once per frame by a frontend,
     /// whether or not anything is armed.
     ///
@@ -1415,6 +1432,11 @@ impl Driver {
                 done.status = Some(said);
                 session.edit_all(made.cmds)
             }
+            R::Unmix(clips) => {
+                let name = session.begin_unmix(clips)?;
+                done.status = Some(format!("Taking {name} apart. You can go on meanwhile"));
+                Vec::new()
+            }
             R::RemoveNoise(tracks) => {
                 use applause_model::plugin::{BuiltinId, Patch, PluginCommand, PluginRef, PluginSlot};
                 let plugin = PluginRef::Builtin(BuiltinId::NoiseRemover);
@@ -1474,15 +1496,19 @@ impl Driver {
             }
             R::OneTempo { clips, song, keep } => {
                 use crate::ops::beat;
-                let these = beat::listened_to(&clips);
-                let track = these.first().ok_or("no audio clip is selected")?.0;
-                let ids: Vec<_> = these.iter().map(|(_, c)| c.id).collect();
-                let heard = session.beat_of(track, &ids)?;
-                let heard = heard.ok_or("No steady beat was heard in it")?;
+                let mut found = None;
+                for these in beat::listened_to(session.document(), &clips) {
+                    let ids: Vec<_> = these.iter().map(|(_, c)| c.id).collect();
+                    found = session.beat_of(these[0].0, &ids)?.map(|heard| (these, heard));
+                    if found.is_some() {
+                        break;
+                    }
+                }
+                let (these, heard) = found.ok_or("No steady beat was heard in it")?;
                 let (doc, rate) = (session.document(), session.sample_rate() as u32);
                 let (cmds, say) = match song {
-                    true => beat::from_the_recording(doc, &clips, &heard)?,
-                    false => beat::to_the_song(doc, rate, &clips, &heard, keep)?,
+                    true => beat::from_the_recording(doc, &clips, &these, &heard)?,
+                    false => beat::to_the_song(doc, rate, &clips, &these, &heard, keep)?,
                 };
                 done.status = Some(match cmds.is_empty() {
                     true => "They are in time with one another already".into(),

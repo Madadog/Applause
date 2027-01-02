@@ -236,3 +236,44 @@ fn a_loop_that_is_cut_up_is_heard_as_a_whole() {
     assert!(said.contains("98 BPM"), "{said}");
     near(clip(&s).len.beats(), 1.0, 0.01);
 }
+
+/// A song taken apart is on four tracks that are in time with it, which do not all have a beat
+/// that could be heard, and all of them go to another tempo together.
+#[test]
+fn the_parts_of_a_song_go_to_the_song() {
+    let (mut s, mut d) = desk(drums(100.0, 0.0), 0.0);
+    let was = s.document().clone();
+    d.run(&mut s, "clip.take-apart", None).unwrap();
+    assert!(s.unmixing().is_some());
+    while d.taken_apart(&mut s).is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let names: Vec<String> = s.document().tracks.iter().map(|t| t.name.to_string()).collect();
+    assert_eq!(names, ["Kit", "Voice", "Drums", "Bass", "Other"]);
+    assert!(s.document().tracks[0].audio_clips[0].muted);
+    let whole = was.tracks[0].audio_clips[0].clone();
+    for t in s.document().tracks.iter().skip(1) {
+        let c = &t.audio_clips[0];
+        assert!((c.start, c.len, c.offset_samples) == (whole.start, whole.len, whole.offset_samples));
+        assert!(c.source != whole.source && !c.muted);
+    }
+
+    d.run(&mut s, "edit.select-all", None).unwrap();
+    let done = d.run(&mut s, "clip.match-tempo-heard", None).unwrap();
+    assert!(done.status.as_ref().is_some_and(|s| s.contains("100 BPM")), "{:?}", done.status);
+    for t in s.document().tracks.iter() {
+        assert!((t.audio_clips[0].stretch - 100.0 / 120.0).abs() < 1e-3, "{}", t.name);
+    }
+    // One step each.
+    d.run(&mut s, "edit.undo", None).unwrap();
+    d.run(&mut s, "edit.undo", None).unwrap();
+    assert_eq!(s.document().tracks.len(), 1);
+
+    // Called off, or with its clip gone by then, nothing comes of it.
+    d.run(&mut s, "clip.take-apart", None).unwrap();
+    s.cancel_unmix();
+    assert!(d.taken_apart(&mut s).is_none() && s.unmixing().is_none());
+    d.run(&mut s, "clip.take-apart", None).unwrap();
+    s.edit(ClipCommand::Remove { track: TRACK, clip: LOOP });
+    assert!(s.finish_unmix().unwrap().is_err());
+}

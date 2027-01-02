@@ -102,9 +102,11 @@ pub use session::CEILING;
 pub use session::{
     Audition, Beat, Block, ClipLevel, Export, Exported, Gauge, Growing, Hit, HowLoud, Measured, Level, Listen, LoopAsk, LoopNow, Melody, Sung,
     LoopTake, Overheard, Part, PluginScan, Point, Progress, Recoverable, Sampled, OneSound, Saved, Session, Signal,
-    TrackLevels, Tweak, Waveforms,
+    TrackLevels, Tweak, Unmixed, Waveforms,
 };
 pub use sources::SourcePark;
+/// What a recording is taken apart into, by [`Session::begin_unmix`].
+pub use applause_dsp::unmix::PARTS as SONG_PARTS;
 /// What a sound does over time: what [`Session::begin_hearing`] finds out.
 pub use applause_dsp::follow::{Traces, BANDS as LOUDNESS_BANDS, SILENCE as TRACED_SILENCE};
 pub use trial::Trial;

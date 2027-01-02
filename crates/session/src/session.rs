@@ -55,6 +55,7 @@ mod handover;
 mod in_a_row;
 mod in_place;
 mod hearing;
+mod unmixing;
 mod key;
 pub mod lasting;
 pub mod stems;
@@ -73,6 +74,7 @@ mod writing;
 pub use exporting::{Export, Exported, HowLoud, Measured, OneSound, Progress, CEILING};
 pub use growing::{Growing, Part};
 pub use hearing::{Listen, Overheard};
+pub use unmixing::Unmixed;
 pub use applause_dsp::beat::Beat;
 pub use applause_dsp::written::{Hit, Melody, Sung};
 pub use levels::ClipLevel;
@@ -352,6 +354,8 @@ pub struct Session {
     exporting: Option<exporting::Exporting>,
     /// What a track or the mix does over time, being found out — see [`hearing`].
     hearing: Option<hearing::Hearing>,
+    /// A recording being taken apart — see [`unmixing`].
+    unmixing: Option<unmixing::Unmixing>,
 }
 
 /// The next [`Session::identity`]. From 1, so a client can hold 0 for "no
@@ -475,6 +479,7 @@ impl Session {
             song_preview: Default::default(),
             exporting: None,
             hearing: None,
+            unmixing: None,
         }
     }
 

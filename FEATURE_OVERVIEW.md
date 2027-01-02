@@ -760,7 +760,7 @@ Limits:
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
   Split at Playhead, Glue Clips, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
   the row says what it will do), Rename…, Reverse, Set Gain…,
-  Level (gain, Normalise…, Even Out Loudness, the volume line), Crossfade, Silence and Noise, Write as Notes,
+  Level (gain, Normalise…, Even Out Loudness, the volume line), Crossfade, Silence and Noise, Turn Into,
   Stretch and Resampling (audio), Delete. A clip outside the selection is selected first;
   inside it, the menu acts on the whole selection. Right-clicking an empty
   stretch of a track offers **Paste Here**, a paste at the playhead, all the
@@ -798,6 +798,20 @@ Limits:
     slower, and up to 3.5 dB softer; notes are struck a little harder or softer. Of several
     clips that make one sound each varies by itself too. They go one after another where
     nothing is on any track, and stay selected with the first, to be exported.
+  - **Split into Voice, Drums, Bass and Other** (`clip.take-apart`, *Turn Into* in a right-click
+    on the clip, and *Recording* in the Clip menu): a finished song is taken apart, for a remix,
+    a karaoke version or a beat to play to. The parts go on four tracks under it, with its
+    fader and effects, cut and stretched as the clips are; the recording stays, muted. Together
+    they are the recording, to the sample. It goes on in the background, with a bar and a
+    Cancel in a corner, and takes about a second for every twenty of the song.
+    - Nothing in it was trained on music. A voice is what is in the middle and does not come
+      round again, drums are what begins at once and is soon over, the bass is what is left at
+      the bottom. So each part has a little of the others in it, a solo in the middle is heard
+      as a voice, and of a song in mono the voice comes away less well. On two made-up songs
+      with known parts the voice is 6 to 7 dB above everything that is wrong with it, the drums
+      7 to 8, the bass 4 to 5 and the rest 4 to 6.
+    - The parts go to another tempo together: *Match the Song's Tempo by Ear* listens to
+      the drums first, and to the next track where no beat is heard.
   - **Normalise…** (`clip.normalise-selected`): each clip's gain is set so its
     highest peak is at the level typed, −1 dB unless told otherwise. What counts
     is what the clip plays, not the rest of its file.

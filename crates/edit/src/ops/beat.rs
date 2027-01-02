@@ -16,6 +16,7 @@ use applause_model::tempo::TempoCommand;
 use applause_session::Beat;
 use applause_time::{MusicalTime, TempoMap};
 
+use super::form::{self, Role};
 use super::stretch::{changes, name_of, said_tempo, End, Placed, Pull, Together};
 
 /// A beat this far before the song begins is one at its beginning, in seconds.
@@ -24,14 +25,29 @@ const NEARLY: f64 = 0.03;
 const THERE: f64 = 0.005;
 /// Hits further than this from an even beat are worth a word, in seconds.
 const LOOSE: f64 = 0.015;
+/// No more tracks than this are listened to for a beat.
+const MOST: usize = 5;
 
-/// The clips to listen to: those on the track that has most of them, first to last.
-pub fn listened_to(all: &Together) -> Vec<Placed> {
+/// The clips to listen to, first to last: those on the track that has most of them, and should
+/// no beat be heard there, those on the next. Of tracks that have as much, as the parts of one
+/// song have, the drums come first and the voice last.
+pub fn listened_to(doc: &Document, all: &Together) -> Vec<Vec<Placed>> {
     let mut clips = all.clips().to_vec();
     clips.sort_by_key(|(track, c)| (*track, c.start));
-    let long = |on: &&[Placed]| on.iter().map(|(_, c)| c.len.0).sum::<i64>();
-    let most = clips.chunk_by(|a, b| a.0 == b.0).max_by_key(long);
-    most.unwrap_or_default().to_vec()
+    let mut tracks: Vec<Vec<Placed>> = clips.chunk_by(|a, b| a.0 == b.0).map(<[_]>::to_vec).collect();
+    tracks.sort_by_cached_key(|on| {
+        let long = on.iter().map(|(_, c)| c.len.0).sum::<i64>();
+        let name = doc.track(on[0].0).map(|t| t.name.clone()).unwrap_or_default();
+        let hard = match form::named(&name) {
+            Some(Role::Drums) => 0,
+            None | Some(Role::More) => 1,
+            Some(Role::Voice) => 3,
+            Some(_) => 2,
+        };
+        (std::cmp::Reverse(long), hard)
+    });
+    tracks.truncate(MOST);
+    tracks
 }
 
 /// Twice as fast or half as fast is as true of a beat. What the clip's name says decides,
@@ -81,17 +97,17 @@ fn loosely(beat: &Beat) -> String {
 }
 
 /// Have `all` go at the song's tempo with their beats on the song's. `beat` is what was
-/// heard of the clips [`listened_to`], and `rate` is that of their offsets. What does it,
+/// heard of these clips, one of those [`listened_to`], and `rate` is that of their offsets. What does it,
 /// and what to say about it.
 pub fn to_the_song(
     doc: &Document,
     rate: u32,
     all: &Together,
+    heard: &[Placed],
     beat: &Beat,
     keep: bool,
 ) -> Result<(Vec<Command>, String), String> {
     let tempo = &doc.tempo;
-    let heard = listened_to(all);
     let (_, clip) = heard.first().ok_or("there is no audio clip")?;
     let song = tempo.bpm_at_tick(clip.start);
     let bpm = beat.bpm * times(clip, beat.bpm, Some(song));
@@ -129,6 +145,7 @@ pub fn to_the_song(
 pub fn from_the_recording(
     doc: &Document,
     all: &Together,
+    heard: &[Placed],
     beat: &Beat,
 ) -> Result<(Vec<Command>, String), String> {
     let was = &doc.tempo;
@@ -138,7 +155,6 @@ pub fn from_the_recording(
     {
         return Err("The song changes its tempo there: first have it keep one".into());
     }
-    let heard = listened_to(all);
     let (_, clip) = heard.first().ok_or("there is no audio clip")?;
     let faster = clip.read_rate();
     let bpm = beat.bpm * faster * times(clip, beat.bpm, None);

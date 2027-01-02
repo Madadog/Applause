@@ -61,6 +61,7 @@ pub mod speech;
 pub mod strings;
 pub mod synth;
 pub mod tune;
+pub mod unmix;
 pub mod wavetable;
 pub mod winds;
 pub mod even;

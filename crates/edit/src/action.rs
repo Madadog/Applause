@@ -496,6 +496,9 @@ pub enum Request {
     /// Listen for the noise that is there all the time on these tracks, and have a noise
     /// remover take it out: the one each has, or a new one before its other effects.
     RemoveNoise(Vec<TrackId>),
+    /// Begin to take the recording these clips play apart into its voice, its drums, its bass
+    /// and the rest — see [`crate::ops::unmix`]. It is done later: [`crate::Driver::taken_apart`].
+    Unmix(Vec<(TrackId, applause_model::ids::ClipId)>),
     /// Put every note that is sung in these clips on the nearest of these, by listening to
     /// them — see [`crate::ops::voice`].
     TuneVoice {
