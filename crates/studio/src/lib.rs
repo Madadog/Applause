@@ -124,6 +124,7 @@ pub mod banks;
 mod beside;
 pub mod browser;
 pub mod calm;
+pub mod chains;
 pub mod choices;
 pub mod chord_lane;
 pub mod clavier;

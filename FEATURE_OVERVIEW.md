@@ -2458,6 +2458,25 @@ lane with points is in charge for the whole song, not only under its clips.
   Reset, Type a Value, automate and MIDI learn. "Sliders" at the top right goes
   to the list of every parameter, for that kind of effect, until it is pressed
   again. At rest and in silence a face draws nothing.
+- Chains of effects — **[GUI]** several effects put on a track **at once**, as one
+  undo step: *Chains*, beside *Effects* at the top of the window that "+ insert"
+  opens, or *Insert a Chain of Effects…* under Track ▸ Plugins. **Twenty-two come
+  with the program**: for a voice (*Lead Vocal*, *Tuned Pop Vocal*, *Backing Vocals*,
+  *Speech*, *Voice on the Telephone*), drums, bass, guitars and keys, two worn and
+  echoing ones, and three for the whole mix (*Mix Together* while mixing, *Ready to
+  Publish*, *Loud Master*). Each is made of the built-in effects with sounds from
+  their own preset lists, so everything in it can be opened and turned; hover says
+  which. They are set to leave a track about as loud as it was, apart from *Speech*
+  and *Loud Master*, which are for loudness. Typing in the picker finds them among
+  the effects too ("vocal", "master", "guitar"). **Your own**: *Keep This Track's
+  Effects as a Chain…* at the bottom of the same list (or *Keep the Selected Track's
+  Effects as a Chain…*) keeps what is on the track by name, on this machine, for every
+  song: plugins that are not built in and what is in the parts of a Split included,
+  but not which track a side-chain listens to. They are listed first, under *Yours*,
+  with a *Delete* each. A chain goes where the picker was opened: at the end, on a
+  part of a Split, or in place of the effect that was clicked; effects for notes are
+  left out on a track without notes. Chosen by what presets are for and by level on
+  made-up sounds; nobody has listened to them yet.
 - Presets that come with the built-ins — **[GUI]** the first rows of the
   presets button, over the ones saved here; the button is named for the one that
   is on. "Reset Everything" is at its foot: as a new one is.
@@ -4712,6 +4731,9 @@ an audio strip's **in** button, the Audio Device dialog.
   Light* in the palette) puts it out, and so does starting the next pass.
   Hot while nothing is being recorded lights nothing, and a track recording
   another's output is loud, not clipped.
+- A take that nothing came in for — when a take is over and an armed input stayed
+  under −60 dB all through it, the status line says so, and on which input and for
+  which track: a dead microphone, a cable, or the wrong input chosen.
 - A device that goes away — **[GUI]** an interface unplugged, or a sound
   server stopped: playback stops, **what was being recorded is put on the
   timeline as far as it got**, the transport's chip says *no audio*, the

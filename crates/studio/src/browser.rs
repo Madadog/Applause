@@ -35,6 +35,7 @@ use applause_model::plugin::{BuiltinId, PluginRef, PluginSlot};
 use applause_session::catalogue::{Catalogue, Offer};
 use applause_session::{PluginKind, PluginScan};
 
+use crate::chains::{Made, Pick, MADE};
 use crate::faces::presets::{self, Sound};
 use crate::theme;
 
@@ -53,6 +54,10 @@ pub struct Browsing {
     /// no longer there.
     pub cursor: usize,
     pub notes: Notes,
+    /// Whether it lists the chains of effects rather than the effects.
+    pub chains: bool,
+    /// The person's own chains, by name, once they have been looked for.
+    pub own: Option<Vec<String>>,
 }
 
 /// Which of the effects for notes there are in the list for an effect.
@@ -77,7 +82,30 @@ impl Browsing {
             filter: String::new(),
             cursor: 0,
             notes: Notes::default(),
+            chains: false,
+            own: None,
         }
+    }
+
+    /// The chains there are to choose from, each under its heading: the person's
+    /// own first. Of effects that were asked for, only what is called so.
+    pub fn listed(&self) -> Vec<(&'static str, Row)> {
+        let few = self.filter.trim().chars().count() < 3;
+        if self.slot == PluginSlot::Instrument || self.notes == Notes::Only || !self.chains && few {
+            return Vec::new();
+        }
+        let words: Vec<String> = self.filter.split_whitespace().map(str::to_lowercase).collect();
+        let has = |text: String| {
+            let text = text.to_lowercase();
+            words.iter().all(|w| text.contains(w.as_str()))
+        };
+        let own = self.own.iter().flatten().filter(|n| has((*n).clone())).cloned().map(Row::Own);
+        let mut all: Vec<_> = own.map(|r| ("Yours", r)).collect();
+        for (of, made) in MADE {
+            let found = made.iter().filter(|m| has(format!("{of} {} {}", m.name, m.says)));
+            all.extend(found.map(|m| (*of, Row::Made(m))));
+        }
+        all
     }
 
     /// What there is to choose from, as it is listed: the ones for notes first
@@ -148,6 +176,22 @@ impl Browsing {
     }
 }
 
+/// A chain in the list.
+#[derive(Clone, Debug)]
+pub enum Row {
+    Made(&'static Made),
+    Own(String),
+}
+
+impl Row {
+    fn pick(&self) -> Chosen {
+        Chosen::Chain(match self {
+            Row::Made(m) => Pick::Made(m.name),
+            Row::Own(name) => Pick::Own(name.clone()),
+        })
+    }
+}
+
 /// The most sounds that are listed.
 const MOST: usize = 60;
 
@@ -165,6 +209,12 @@ pub enum Chosen {
     /// opened for — for a bank that is not in one of the folders the scan
     /// looks in.
     SoundFontFile,
+    /// Put this chain of effects there.
+    Chain(Pick),
+    /// Keep the effects on the track as a chain.
+    KeepChain,
+    /// Throw one of the person's own away.
+    ForgetChain(String),
 }
 
 /// Draw the picker. Returns what it decided; the caller owns the window's
@@ -208,10 +258,27 @@ pub fn show(
             field.request_focus();
         }
         browsing.filter_to(typed);
+        if matches!(browsing.slot, PluginSlot::Fx(_)) && browsing.notes != Notes::Only {
+            ui.horizontal(|ui| {
+                for (chains, name, says) in [
+                    (false, "Effects", "One effect"),
+                    (true, "Chains", "Several effects at once, for a voice, a bass, a whole mix…"),
+                ] {
+                    let on = browsing.chains == chains;
+                    if ui.selectable_label(on, name).on_hover_text(says).clicked() && !on {
+                        (browsing.chains, browsing.cursor) = (chains, 0);
+                    }
+                }
+            });
+        }
 
-        let matches = browsing.offers(catalogue);
-        let sounds = browsing.sounds(catalogue);
-        let count = matches.len() + sounds.len();
+        let (matches, sounds) = match browsing.chains {
+            true => (Vec::new(), Vec::new()),
+            false => (browsing.offers(catalogue), browsing.sounds(catalogue)),
+        };
+        let chains = browsing.listed();
+        let before = matches.len() + chains.len();
+        let count = before + sounds.len();
         let (up, down, enter, esc) = ui.input(|i| {
             (
                 i.key_pressed(Key::ArrowUp),
@@ -232,7 +299,7 @@ pub fn show(
         }
         let cursor = browsing.cursor.min(count.saturating_sub(1));
 
-        if !catalogue.is_scanned() {
+        if !catalogue.is_scanned() && !browsing.chains {
             ui.label(
                 RichText::new(looking(scan))
                     .small()
@@ -262,10 +329,27 @@ pub fn show(
                         ui.scroll_to_rect(egui::Rect::from_min_max(top, end), None);
                     }
                 }
-                if !sounds.is_empty() {
-                    title(ui, "Sounds", !matches.is_empty());
+                for (k, (of, chain)) in chains.iter().enumerate() {
+                    let i = matches.len() + k;
+                    let over = k.checked_sub(1).map(|k| chains[k].0);
+                    if browsing.chains && over != Some(*of) {
+                        title(ui, of, i > 0);
+                    } else if k == 0 {
+                        title(ui, "Chains", i > 0);
+                    }
+                    let top = ui.cursor().min;
+                    if let Some(did) = chain_row(ui, chain, i == cursor) {
+                        out = did;
+                    }
+                    if i == cursor && (up || down) {
+                        let end = egui::pos2(ui.max_rect().max.x, ui.cursor().min.y);
+                        ui.scroll_to_rect(egui::Rect::from_min_max(top, end), None);
+                    }
                 }
-                for (i, sound) in sounds.iter().enumerate().map(|(i, s)| (matches.len() + i, s)) {
+                if !sounds.is_empty() {
+                    title(ui, "Sounds", before > 0);
+                }
+                for (i, sound) in sounds.iter().enumerate().map(|(i, s)| (before + i, s)) {
                     let top = ui.cursor().min;
                     if sound_row(ui, sound, i == cursor) {
                         out = Chosen::Insert(PluginRef::Builtin(sound.of), Some(sound.name));
@@ -283,8 +367,21 @@ pub fn show(
         if enter {
             if let Some(offer) = matches.get(cursor) {
                 out = Chosen::Insert(offer.plugin.clone(), None);
-            } else if let Some(sound) = sounds.get(cursor - matches.len()) {
+            } else if let Some((_, chain)) = chains.get(cursor - matches.len()) {
+                out = chain.pick();
+            } else if let Some(sound) = sounds.get(cursor - before) {
                 out = Chosen::Insert(PluginRef::Builtin(sound.of), Some(sound.name));
+            }
+        }
+
+        if browsing.chains {
+            ui.separator();
+            if ui
+                .button("Keep This Track's Effects as a Chain…")
+                .on_hover_text("They are listed here in every song")
+                .clicked()
+            {
+                out = Chosen::KeepChain;
             }
         }
 
@@ -375,6 +472,37 @@ fn row(ui: &mut Ui, offer: &Offer, highlighted: bool) -> bool {
         });
     });
     clicked
+}
+
+/// One chain: its name, and pushed right what it does, or what throws it away.
+fn chain_row(ui: &mut Ui, chain: &Row, highlighted: bool) -> Option<Chosen> {
+    let mut out = None;
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let name = match chain {
+                Row::Made(m) => {
+                    ui.label(RichText::new(m.says).small().color(theme::text_dim()));
+                    m.name
+                }
+                Row::Own(name) => {
+                    if ui.small_button("Delete").clicked() {
+                        out = Some(Chosen::ForgetChain(name.clone()));
+                    }
+                    name.as_str()
+                }
+            };
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let mut resp = ui.selectable_label(highlighted, name);
+                if let Row::Made(m) = chain {
+                    resp = resp.on_hover_text(m.list());
+                }
+                if resp.clicked() {
+                    out = Some(chain.pick());
+                }
+            });
+        });
+    });
+    out
 }
 
 /// One sound: its name, and pushed right what makes it.

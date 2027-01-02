@@ -143,6 +143,15 @@ pub enum Layout {
     Score,
 }
 
+/// What is being named before it is kept.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Naming {
+    /// What a plugin sounds like.
+    Preset(ProcessorId),
+    /// The effects on a track.
+    Chain(TrackId),
+}
+
 /// The whole application. The fields that are about *a project* are the one in
 /// front's; the rest of the open ones are put by — see [`projects`].
 pub struct App {
@@ -451,7 +460,7 @@ pub struct App {
     pub presets: Option<crate::presets::Library>,
     /// A preset being named before it is kept: for which processor, and the
     /// name so far.
-    pub naming_preset: Option<(ProcessorId, String)>,
+    pub naming_preset: Option<(Naming, String)>,
     /// Whether the action being dispatched is one the user has already been
     /// asked about. Otherwise answering "discard" and then running the thing
     /// would ask about it again, forever.
@@ -1706,7 +1715,7 @@ impl App {
             P::Save(_) => {
                 let names = library.names(&plugin);
                 let free = (1..).map(|n| format!("Preset {n}")).find(|n| !names.contains(n));
-                self.naming_preset = Some((processor, free.unwrap_or_default()));
+                self.naming_preset = Some((Naming::Preset(processor), free.unwrap_or_default()));
                 None
             }
             P::Delete(_, name) => {
@@ -1739,20 +1748,28 @@ impl App {
         Some(done)
     }
 
-    /// The window that names a preset before it is kept. Enter keeps it and
+    /// The window that names a preset or a chain of effects before it is kept. Enter keeps it and
     /// Escape forgets it, as in a rename.
     fn name_preset(&mut self, ui: &mut Ui) {
-        let Some((processor, mut name)) = self.naming_preset.take() else {
+        let Some((of, mut name)) = self.naming_preset.take() else {
             return;
         };
         let (mut keep, mut forget) = (false, false);
-        let plugin = self.session.document().processor(processor).map(|p| p.plugin.clone());
-        let names = match (&self.presets, plugin) {
-            (Some(library), Some(plugin)) => library.names(&plugin),
+        let plugin = match of {
+            Naming::Preset(p) => self.session.document().processor(p).map(|p| p.plugin.clone()),
+            Naming::Chain(_) => None,
+        };
+        let names = match (&self.presets, &plugin) {
+            (Some(library), Some(plugin)) => library.names(plugin),
+            (Some(library), None) => crate::chains::Library::beside(library.root()).names(),
             _ => Vec::new(),
         };
+        let (title, what) = match of {
+            Naming::Preset(_) => ("Save Preset", "preset"),
+            Naming::Chain(_) => ("Keep Chain", "chain"),
+        };
         let screen = ui.ctx().viewport_rect();
-        egui::Window::new("Save Preset")
+        egui::Window::new(title)
             .collapsible(false)
             .resizable(false)
             .pivot(egui::Align2::CENTER_CENTER)
@@ -1780,7 +1797,7 @@ impl App {
                 // Writing over one takes the button that says so.
                 let there = names.iter().any(|n| n == name.trim());
                 if there {
-                    ui.label(format!("There is a preset called {} already", name.trim()));
+                    ui.label(format!("There is a {what} called {} already", name.trim()));
                 }
                 ui.horizontal(|ui| {
                     let save = ui.button(if there { "Overwrite" } else { "Save" });
@@ -1792,18 +1809,25 @@ impl App {
             return;
         }
         if !keep {
-            self.naming_preset = Some((processor, name));
+            self.naming_preset = Some((of, name));
             return;
         }
         let Some(library) = self.presets.clone() else {
             return;
         };
-        let Some(plugin) = self
-            .session
-            .document()
-            .processor(processor)
-            .map(|p| p.plugin.clone())
-        else {
+        let processor = match of {
+            Naming::Preset(processor) => processor,
+            Naming::Chain(track) => {
+                let chain = self.chain_of(track);
+                let library = crate::chains::Library::beside(library.root());
+                self.status = match library.save(&name, &chain) {
+                    Ok(stored) => format!("Kept the chain {stored}: it is under Chains where an effect is chosen"),
+                    Err(e) => format!("could not keep the chain: {e}"),
+                };
+                return;
+            }
+        };
+        let Some(plugin) = plugin else {
             return;
         };
         let Some(patch) = self.session.patch(processor) else {
@@ -1813,6 +1837,46 @@ impl App {
             Ok(stored) => format!("Saved preset {stored}"),
             Err(e) => format!("could not save preset: {e}"),
         };
+    }
+
+    /// The effects on a track as they sound now.
+    fn chain_of(&mut self, track: TrackId) -> Vec<applause_model::plugin::PluginInstance> {
+        let there = self.session.document().track(track);
+        let mut chain = there.map(|t| t.fx.clone()).unwrap_or_default();
+        for p in &mut chain {
+            if let Some(patch) = self.session.patch(p.id) {
+                (p.params, p.state, p.sounds) = (patch.params, patch.state, patch.sounds);
+            }
+        }
+        chain
+    }
+
+    /// Ask what the effects on a track are to be called as a chain.
+    fn keep_chain(&mut self, track: TrackId) {
+        let there = self.session.document().track(track);
+        let Some(t) = there.filter(|t| !t.fx.is_empty()) else {
+            self.status = "there are no effects on that track to keep".into();
+            return;
+        };
+        let name = t.name.clone();
+        match self.presets {
+            Some(_) => self.naming_preset = Some((Naming::Chain(track), name)),
+            None => self.status = "chains cannot be kept here".into(),
+        }
+    }
+
+    /// The first selected track, or the strip that is selected in the mixer.
+    fn picked_strip(&self) -> Option<TrackId> {
+        let sel = &self.driver.edit.selection;
+        sel.tracks().sorted().next().or(sel.strip())
+    }
+
+    /// The picker at its chains, for the end of the selected track.
+    fn browse_for_chain(&mut self) {
+        self.browse_for_insert();
+        if let Some(browsing) = self.browsing.as_mut() {
+            browsing.chains = true;
+        }
     }
 
     fn run(&mut self, id: &str, value: Option<Value>) -> Option<Done> {
@@ -4676,6 +4740,11 @@ impl App {
             }
             "view.insert-plugin" => self.browse_for_insert(),
             "view.insert-note-effect" => self.browse_for_note_effect(),
+            "view.insert-chain" => self.browse_for_chain(),
+            "view.keep-chain" => match self.picked_strip() {
+                Some(track) => self.keep_chain(track),
+                None => self.status = "select a track first".into(),
+            },
             "view.editor-arrange" => self.layout = Layout::Arrange,
             "view.editor-split" => self.layout = Layout::Split,
             "view.editor-piano" => self.enter_piano(),
@@ -5201,8 +5270,7 @@ impl App {
     /// appends: a verb with no pointer behind it has no slot to mean, and
     /// appending destroys nothing.
     fn browse_for_insert(&mut self) {
-        let sel = &self.driver.edit.selection;
-        let Some(track) = sel.tracks().sorted().next().or(sel.strip()) else {
+        let Some(track) = self.picked_strip() else {
             self.status = "select a track to insert a plugin on".into();
             return;
         };
@@ -5896,9 +5964,57 @@ impl App {
             // idempotent, so they can run every frame.
             self.session.begin_plugin_scan();
             let scan = self.session.poll_plugin_scan();
+            let kept = (self.presets.as_ref()).map(|p| crate::chains::Library::beside(p.root()));
+            if browsing.own.is_none() {
+                browsing.own = kept.as_ref().map(|k| k.names());
+            }
             match browser::show(ui, &mut browsing, self.session.catalogue(), &scan) {
                 browser::Chosen::Nothing => self.browsing = Some(browsing),
                 browser::Chosen::Closed => {}
+                browser::Chosen::KeepChain => self.keep_chain(browsing.track),
+                browser::Chosen::ForgetChain(name) => {
+                    self.status = match kept.map(|k| k.delete(&name)) {
+                        Some(Err(e)) => format!("could not delete the chain {name}: {e}"),
+                        _ => format!("Deleted the chain {name}"),
+                    };
+                    browsing.own = None;
+                    self.browsing = Some(browsing);
+                }
+                browser::Chosen::Chain(pick) => {
+                    use crate::chains::Pick;
+                    let (name, chain) = match &pick {
+                        Pick::Made(name) => (*name, Ok(crate::chains::made(name).map(|m| m.chain()))),
+                        Pick::Own(name) => (name.as_str(), kept.map(|k| k.load(name)).transpose()),
+                    };
+                    match chain {
+                        Ok(chain) => {
+                            let PluginSlot::Fx(at) = browsing.slot else { return out };
+                            let row = browsing.nth.map(|n| (browsing.within, n));
+                            let row = row.or_else(|| {
+                                let w = browsing.within?;
+                                let t = self.session.document().track(browsing.track)?;
+                                Some((Some(w), t.row_of(Some(w)).count()))
+                            });
+                            let mut ids = self.session.ids().clone();
+                            let cmds = applause_edit::ops::plugins::put_chain(
+                                self.session.document(),
+                                &mut ids,
+                                browsing.track,
+                                at,
+                                row,
+                                &chain.unwrap_or_default(),
+                            );
+                            *self.session.ids() = ids;
+                            if cmds.is_empty() {
+                                self.status = format!("nothing in the chain {name} can go there");
+                            } else {
+                                self.status = format!("Put the chain {name} on");
+                                out.push(Intent::Command(cmds));
+                            }
+                        }
+                        Err(e) => self.status = format!("could not read the chain {name}: {e}"),
+                    }
+                }
                 browser::Chosen::SoundFontFile => {
                     // The action resolves against the selected track, so the
                     // track the picker was opened for is selected first, and

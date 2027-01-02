@@ -215,6 +215,9 @@ verbs! {
     // comes *out* of the picker is an ordinary `PluginCommand::Insert`.
     "view.insert-plugin"  => "Insert Plugin on the Selected Track…",
     "view.insert-note-effect" => "Insert Effect for Notes on the Selected Track…",
+    // The same picker, at the chains.
+    "view.insert-chain"   => "Insert a Chain of Effects on the Selected Track…",
+    "view.keep-chain"     => "Keep the Selected Track's Effects as a Chain…",
     // Built-in effects' windows and plugins' own, in one go.
     "view.close-plugin-windows" => "Close All Plugin Windows",
     // The piano roll's tools, also down its sidebar. A way of working, saved

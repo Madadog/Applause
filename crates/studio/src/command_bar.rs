@@ -1076,7 +1076,7 @@ pub const MENUS: &[Menu] = &[
         // What is *on a track*. The list of what is installed is a setting.
         groups: &[Group::of(&[Category::Plugin])
             // What makes a sampler of a clip is with what else fills one.
-            .and(&["view.insert-plugin", "view.insert-note-effect", "clip.to-sampler", "clip.chop"])
+            .and(&["view.insert-plugin", "view.insert-note-effect", "view.insert-chain", "view.keep-chain", "clip.to-sampler", "clip.chop"])
             .but_not(&["plugin.rescan", "plugin.run-all-apart", "plugin.external-port"]),
             Group::ids(&["view.close-plugin-windows"])],
     },

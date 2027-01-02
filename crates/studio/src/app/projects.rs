@@ -181,7 +181,7 @@ per_project! {
         renaming: crate::rename::Renaming,
         moving: BTreeSet<(ProcessorId, u32)>,
         autosave: Option<crate::autosave::Autosave>,
-        naming_preset: Option<(ProcessorId, String)>,
+        naming_preset: Option<(super::Naming, String)>,
         canvas_w: f32,
         fit_roll_time: bool,
         row_h_before: Option<f32>,

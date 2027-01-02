@@ -225,6 +225,49 @@ fn install_whole(
     cmds
 }
 
+/// Put the effects `chain` in slot `at` and the ones after it, each part of a split
+/// with what was in it. In `within`, they go after the `nth` effect there. What was
+/// in the slot itself goes, if something was. Left out are the effects for notes
+/// where there are no notes.
+pub fn put_chain(
+    doc: &Document,
+    ids: &mut IdAlloc,
+    track: TrackId,
+    at: usize,
+    row: Option<(Option<Within>, usize)>,
+    chain: &[PluginInstance],
+) -> Vec<Command> {
+    let Some(t) = doc.track(track) else { return Vec::new() };
+    let old = t.fx.get(at);
+    let (within, mut to) = match (row, old) {
+        (Some(row), _) => row,
+        (None, Some(p)) => (p.within, nth(t, at)),
+        (None, None) => (None, t.row_of(None).count()),
+    };
+    let notes = t.kind == TrackKind::Midi && within.is_none();
+    let fits: Vec<&PluginInstance> = chain.iter().filter(|p| notes || !p.plugin.shapes_notes()).collect();
+    if fits.is_empty() {
+        return Vec::new();
+    }
+    let mut cmds: Vec<Command> = Vec::new();
+    let mut from = t.fx.len();
+    if old.is_some() {
+        from -= t.whole_of(at).len();
+        cmds.push(PluginCommand::Remove { track, slot: PluginSlot::Fx(at) }.into());
+    }
+    // One on the strip and all that is in it at a time.
+    let mut i = 0;
+    while i < fits.len() {
+        let end = (i + 1..fits.len()).find(|k| fits[*k].within.is_none()).unwrap_or(fits.len());
+        let mut whole: Vec<PluginInstance> = fits[i..end].iter().map(|p| (*p).clone()).collect();
+        whole[0].within = None;
+        cmds.extend(install_whole(track, from, &whole, |_| ids.processor()));
+        cmds.push(PluginCommand::PlaceFx { track, from, within, to }.into());
+        (from, to, i) = (from + whole.len(), to + 1, end);
+    }
+    cmds
+}
+
 /// Put a copy of `p` in `slot` with identity `id`: the plugin, its patch, its
 /// bypass, its oversampling and its side-chain — unless the side-chain is the track it is going
 /// to, which a slot cannot listen to.
@@ -631,6 +674,47 @@ mod tests {
             d.track(TrackId(2)).unwrap().instrument.as_ref().unwrap().id,
             ProcessorId(1)
         );
+    }
+
+    #[test]
+    fn a_chain_goes_where_it_is_asked_for_and_keeps_its_parts() {
+        let all = [BuiltinId::Eq, BuiltinId::Shaper(applause_model::plugin::ShaperId::Arpeggiator), BuiltinId::Split, BuiltinId::Delay, BuiltinId::Gain];
+        let mut chain: Vec<PluginInstance> = (1..)
+            .zip(all)
+            .map(|(n, b)| PluginInstance::new(ProcessorId(n), PluginRef::Builtin(b)))
+            .collect();
+        chain[3].within = Some(Within { split: ProcessorId(3), part: 1 });
+        let what = |d: &Document| -> Vec<PluginRef> {
+            d.track(TrackId(2)).unwrap().fx.iter().map(|p| p.plugin.clone()).collect()
+        };
+        let [eq, arp, split, delay, gain] = all.map(PluginRef::Builtin);
+
+        // In place of the split and all in it.
+        let (mut d, mut ids) = split_doc();
+        let last = what(&d)[4].clone();
+        let cmds = put_chain(&d, &mut ids, TrackId(2), 0, None, &chain);
+        run(&mut d, cmds);
+        let want = [eq.clone(), arp, split.clone(), delay.clone(), gain.clone(), last];
+        assert_eq!(what(&d), want);
+        let fx = &d.track(TrackId(2)).unwrap().fx;
+        assert_eq!(fx[3].within, Some(Within { split: fx[2].id, part: 1 }));
+
+        // On a part, where no notes are: after the one that is there.
+        let (mut d, mut ids) = split_doc();
+        let low = Some(Within { split: ProcessorId(20), part: 0 });
+        let cmds = put_chain(&d, &mut ids, TrackId(2), 5, Some((low, 1)), &chain);
+        run(&mut d, cmds);
+        let want = [split.clone(), delay.clone(), eq, split, delay, gain];
+        assert_eq!(what(&d)[..6], want);
+        let fx = &d.track(TrackId(2)).unwrap().fx;
+        assert_eq!([2, 3, 5].map(|i| fx[i].within), [low; 3]);
+        assert_eq!(fx[4].within, Some(Within { split: fx[3].id, part: 1 }));
+
+        // At the end of a strip with an instrument, notes and all.
+        let n = d.track(TrackId(1)).unwrap().fx.len();
+        let cmds = put_chain(&d, &mut ids, TrackId(1), n, None, &chain);
+        run(&mut d, cmds);
+        assert_eq!(d.track(TrackId(1)).unwrap().fx.len(), n + 5);
     }
 
     /// Track 2: 20 split [ low: 21 | high: 22 split [ mid: 23 ] ], 4
