@@ -141,7 +141,7 @@ pub fn palette(
         .max_width(WIDTH)
         .fixed_pos([screen.center().x - WIDTH * 0.5, screen.min.y + 80.0])
         .show(ui.ctx(), |ui| match palette.mode.clone() {
-            Mode::Prompting { prompt, .. } => {
+            Mode::Prompting { action, prompt } => {
                 ui.label(RichText::new(prompt.label).color(theme::text_dim()));
                 // The prefill is a *hint*, not the field's contents, so Enter
                 // accepts it and typing replaces it: `Palette::accept` reads an
@@ -153,7 +153,16 @@ pub fn palette(
                         .font(egui::TextStyle::Monospace),
                 );
                 field.request_focus();
-                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                let named = match action {
+                    "marker.add-at-playhead" | "marker.rename-selected" => {
+                        crate::sections_lane::usual(ui)
+                    }
+                    _ => None,
+                };
+                if let Some(name) = named {
+                    palette.input = name.into();
+                }
+                if named.is_some() || ui.input(|i| i.key_pressed(Key::Enter)) {
                     // Through `accept`, not by parsing here: the empty-means-
                     // default and number-or-text rules live there.
                     if let Some(o) = step(palette.accept(registry, ctx, keymap)) {

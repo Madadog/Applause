@@ -16,7 +16,7 @@ use applause_model::clip::ClipEvent;
 use applause_model::diff;
 use applause_model::document::{Document, Event};
 use applause_model::history::{History, Step};
-use applause_model::ids::{ClipId, NoteId, TrackId};
+use applause_model::ids::{ClipId, MarkerId, NoteId, TrackId};
 use applause_model::note::{Note, NoteEvent};
 use applause_model::plugin::{PluginEvent, PluginSlot};
 use applause_model::routing::RoutingEvent;
@@ -44,6 +44,9 @@ pub fn what(before: &Document, after: &Document) -> String {
         strip(after).or_else(|| strip(before)).unwrap_or_default()
     };
     let events = diff(before, after);
+    if let Some(said) = of_sections(&events, before, after) {
+        return said;
+    }
     let put_back: BTreeSet<(TrackId, ClipId)> = events
         .iter()
         .filter_map(|e| match e {
@@ -84,6 +87,42 @@ pub fn what(before: &Document, after: &Document) -> String {
         0 => said,
         1 => format!("{said}: {}", named(*tracks.first().expect("one"))),
         n => format!("{said}, on {n} tracks"),
+    }
+}
+
+/// What was done to whole parts of the song: markers that came, went or changed places,
+/// and the clips with them. A marker by itself is no such thing.
+fn of_sections(events: &[Event], before: &Document, after: &Document) -> Option<String> {
+    // A song brought in has tracks as well, which are the larger thing.
+    let larger = |e: &Event| {
+        use TrackEvent as T;
+        matches!(e, Event::Track(T::Added { .. } | T::Inserted { .. } | T::Removed { .. }))
+    };
+    if !events.iter().any(|e| matches!(e, Event::Clip(_))) || events.iter().any(larger) {
+        return None;
+    }
+    let order = |doc: &Document| {
+        let mut markers: Vec<_> = doc.markers.iter().collect();
+        markers.sort_by_key(|m| (m.at, m.id));
+        markers.into_iter().map(|m| (m.id, m.name.clone())).collect::<Vec<_>>()
+    };
+    let (was, is) = (order(before), order(after));
+    let only = |of: &[(MarkerId, String)], not: &[(MarkerId, String)]| -> Vec<String> {
+        let here = of.iter().filter(|m| !not.iter().any(|n| n.0 == m.0));
+        here.map(|m| m.1.clone()).collect()
+    };
+    let said = |names: Vec<String>, done: &str| match &names[..] {
+        [name] => format!("Section {done}: {name}"),
+        _ => format!("{} sections {done}", names.len()),
+    };
+    match (only(&is, &was), only(&was, &is)) {
+        (new, gone) if new.is_empty() && gone.is_empty() => {
+            let moved = was.iter().zip(&is).any(|(a, b)| a.0 != b.0);
+            moved.then(|| "Sections put in another order".into())
+        }
+        (new, gone) if gone.is_empty() => Some(said(new, "added")),
+        (new, gone) if new.is_empty() => Some(said(gone, "taken out")),
+        _ => None,
     }
 }
 
@@ -327,7 +366,16 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
             };
             return on(k, t);
         }
-        Event::Marker(_) => (kind(6, "", "Marker"), None),
+        Event::Marker(e) => {
+            use applause_model::marker::MarkerEvent as M;
+            let done = match e {
+                M::Added { .. } => "added",
+                M::Removed { .. } => "removed",
+                M::Moved { .. } => "moved",
+                M::Renamed { .. } => "renamed",
+            };
+            (kind(6, "marker", done), None)
+        }
         Event::Tempo(_) => (kind(3, "", "Tempo or time signature"), None),
         Event::Transport(e) => {
             use applause_model::transport::TransportEvent as T;

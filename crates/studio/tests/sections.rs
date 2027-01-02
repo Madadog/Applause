@@ -6,6 +6,7 @@ use applause_studio_shared as _;
 mod song;
 
 use applause_edit::ops::sections;
+use egui_kittest::kittest::Queryable as _;
 use egui::{pos2, vec2, Key, Modifiers, PointerButton, Pos2};
 use song::*;
 
@@ -22,6 +23,12 @@ fn named(all: &[(&str, f64)]) -> Vec<(String, f64)> {
     all.iter().map(|(n, at)| (n.to_string(), *at)).collect()
 }
 
+/// What the history calls the last thing done.
+fn last_step(s: &Song) -> String {
+    let (states, now) = s.app().session.history().states();
+    applause_edit::steps::what(states[now - 1].document, states[now].document)
+}
+
 #[test]
 fn a_section_dragged_before_another_takes_what_is_in_it_along() {
     let mut s = Song::new();
@@ -34,6 +41,7 @@ fn a_section_dragged_before_another_takes_what_is_in_it_along() {
     assert_eq!(s.spans(VOICE), [(0.0, 4.0)]);
     assert_eq!(s.spans(KEYS), [(0.0, 8.0), (8.0, 8.0)], "cut where the two met");
     assert_eq!(s.depth(), depth + 1);
+    assert_eq!(last_step(&s), "Sections put in another order");
     s.undo();
     assert_eq!(names(&s), named(&[("Verse", 0.0), ("Chorus", 8.0)]));
     assert_eq!(s.spans(KEYS), [(0.0, 16.0)]);
@@ -90,6 +98,7 @@ fn the_verbs_move_it_one_further_each_time_and_take_it_out() {
     let at = lane(&s, 2.0);
     s.click(at, PointerButton::Primary, 1, Modifiers::NONE);
     s.act("section.duplicate");
+    assert_eq!(last_step(&s), "Section added: Verse");
     assert_eq!(names(&s), named(&[("Verse", 0.0), ("Verse", 8.0), ("Chorus", 16.0)]));
     s.act("section.move-later");
     assert_eq!(names(&s), named(&[("Verse", 0.0), ("Chorus", 8.0), ("Verse", 16.0)]));
@@ -98,6 +107,7 @@ fn the_verbs_move_it_one_further_each_time_and_take_it_out() {
     s.act("section.move-earlier");
     s.act("section.move-earlier");
     s.act("section.delete");
+    assert_eq!(last_step(&s), "Section taken out: Verse");
     assert_eq!(names(&s), named(&[("Verse", 0.0), ("Chorus", 8.0)]));
     s.act("section.loop");
     assert!(s.doc().loop_region.is_some());
@@ -121,4 +131,15 @@ fn two_clicks_further_along_in_a_section_begin_another_there() {
     s.h.run_steps(2);
     let starts: Vec<f64> = names(&s).into_iter().map(|n| n.1).collect();
     assert_eq!(starts, [0.0, 8.0, 12.0]);
+}
+
+#[test]
+fn a_usual_name_is_pressed_instead_of_typed() {
+    let mut s = Song::new();
+    let at = lane(&s, 12.5);
+    s.click(at, PointerButton::Primary, 2, Modifiers::NONE);
+    s.h.get_by_label("Bridge").click();
+    s.h.run_steps(3);
+    assert!(!s.app().palette.is_open());
+    assert_eq!(names(&s), named(&[("Verse", 0.0), ("Chorus", 8.0), ("Bridge", 12.0)]));
 }

@@ -2231,8 +2231,19 @@ impl Engine {
             (self.scratch.in_frames, self.scratch.in_from) = (0, 0);
         }
 
-        if !self.offline {
-            self.publish_state(&program);
+        match self.offline {
+            false => self.publish_state(&program),
+            true => self.forget_levels(),
+        }
+    }
+
+    /// What the nodes measured of a render nobody heard is not to be shown by
+    /// the meters once the engine is back at its device: they hold a peak until
+    /// it is published, so it would all arrive with the first block.
+    fn forget_levels(&mut self) {
+        for cell in self.cells.nodes.iter_mut().flatten() {
+            (cell.level.peak, cell.level.ms) = ([0.0; 2], [0.0; 2]);
+            (cell.input_level.peak, cell.input_level.ms) = ([0.0; 2], [0.0; 2]);
         }
     }
 

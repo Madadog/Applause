@@ -411,7 +411,8 @@ impl SectionsLane<'_> {
             }
             ui.separator();
             row(ui, "Move to Playhead", "marker.move-selected-to-playhead");
-            row(ui, "Remove", "marker.remove-selected");
+            let remove = if section { "Remove Only Its Name" } else { "Remove" };
+            row(ui, remove, "marker.remove-selected");
             if section {
                 ui.separator();
                 row(ui, "Hide the Song Sections", "view.toggle-sections");
@@ -455,6 +456,37 @@ fn paint(p: &egui::Painter, block: Rect, rect: Rect, s: &Section, picked: bool, 
     }
 }
 
+/// What the parts of a song are usually called, in the order they come, each with the
+/// colour it has.
+const USUAL: [(&str, usize); 9] = [
+    ("Intro", 5),
+    ("Verse", 7),
+    ("Pre-Chorus", 9),
+    ("Chorus", 1),
+    ("Bridge", 4),
+    ("Solo", 0),
+    ("Break", 10),
+    ("Drop", 2),
+    ("Outro", 8),
+];
+
+/// The usual names to press, under the field that asks what a part is called. The one
+/// that was.
+pub(crate) fn usual(ui: &mut Ui) -> Option<&'static str> {
+    let mut picked = None;
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for (name, _) in USUAL {
+            let fill = tint(name);
+            let text = egui::RichText::new(name).color(crate::faces::ink(fill));
+            if ui.add(egui::Button::new(text).fill(fill).small()).clicked() {
+                picked = Some(name);
+            }
+        }
+    });
+    picked
+}
+
 /// The colour of a name: the same for all of one name, and for *Verse 1* and
 /// *Verse 2*.
 pub(crate) fn tint(name: &str) -> Color32 {
@@ -462,18 +494,7 @@ pub(crate) fn tint(name: &str) -> Color32 {
     // The last of the colours is grey, which is no colour to know one by.
     let colours = &SWATCHES[..SWATCHES.len() - 1];
     // The usual ones each have their own; any other falls where it falls.
-    const USUAL: [(&str, usize); 9] = [
-        ("intro", 5),
-        ("verse", 7),
-        ("pre-chorus", 9),
-        ("chorus", 1),
-        ("bridge", 4),
-        ("solo", 0),
-        ("break", 10),
-        ("drop", 2),
-        ("outro", 8),
-    ];
-    if let Some((_, i)) = USUAL.iter().find(|(usual, _)| *usual == word) {
+    if let Some((_, i)) = USUAL.iter().find(|(usual, _)| usual.eq_ignore_ascii_case(&word)) {
         return theme::rgb(colours[*i].1);
     }
     let hash = word.bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));

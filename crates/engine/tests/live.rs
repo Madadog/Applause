@@ -415,3 +415,24 @@ fn an_offline_render_does_not_move_the_meters() {
     );
     assert!(shared.take_meters().iter().all(|m| m.out.max_peak() == 0.0));
 }
+
+/// Nor does it once the engine is playing to its device again: what the
+/// render came to was held by each track until the next block told of it.
+#[test]
+fn an_offline_render_leaves_nothing_for_the_meters_to_show_afterwards() {
+    let mut rig = Rig::new(&[0.5]);
+    let shared = rig.shared();
+    rig.load(tracks(1, 1));
+    rig.play(2);
+
+    let (mut l, mut r) = (Vec::new(), Vec::new());
+    rig.engine.render_offline(0, 4_096, &mut l, &mut r);
+    assert!(l.iter().any(|&s| s != 0.0), "something was rendered");
+    rig.engine.run_out(48_000);
+    shared.take_meters();
+
+    rig.play(1);
+    let told = shared.take_meters();
+    assert!(!told.is_empty());
+    assert!(told.iter().all(|m| m.out.max_peak() == 0.0), "{told:?}");
+}

@@ -279,10 +279,6 @@ impl ChordLane<'_> {
             out.push(Intent::act("harmony.change-key"));
             ui.close();
         }
-        if ui.button("Hide Chords and Key").clicked() {
-            out.push(Intent::act("view.toggle-harmony"));
-            ui.close();
-        }
         out
     }
 

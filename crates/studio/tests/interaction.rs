@@ -5602,7 +5602,7 @@ fn a_markers_own_menu_acts_on_that_marker() {
     // A settled frame before the click: the popup is opened by *this* frame's
     // response, so its rows are not in the tree until the next one.
     h.run();
-    h.get_by_label("Remove").click();
+    h.get_by_label("Remove Only Its Name").click();
     h.run();
 
     let left: Vec<_> = h

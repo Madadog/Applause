@@ -221,6 +221,10 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   - Its menu, also **[Menu]** Transport ▸ Sections and Markers: New Section Here…,
     Select, Loop, Duplicate, Move Earlier / Later, and Delete Section and Its Time.
     The verbs mean the selected marker's section, or the one the playhead is in.
+    *Remove Only Its Name* leaves the music and its time, and the part before goes on.
+  - Asked what a part is called, type a name or press one of the usual ones under the
+    field: Intro, Verse, Pre-Chorus, Chorus, Bridge, Solo, Break, Drop, Outro, each in
+    the colour it will have.
   - Double-click where there is no section, or further along in one, to begin one at the
     nearest bar line (Alt: just there). A marker after the end of the song is a small flag.
   - A tempo on its way to the next goes on to whatever then follows it.
@@ -5150,7 +5154,8 @@ an audio strip's **in** button, the Audio Device dialog.
   a window with every step that can be undone or done again, in words ("Mute on:
   Keys 1"), and where the song is among them. Click one to be there; what was
   undone stays in the list, slanted, until something new is done. The words are
-  worked out from the song before and after the step. `edit.undo-steps` (Undo
+  worked out from the song before and after the step, and whole parts of the song are
+  told of as such ("Section added: Chorus"). `edit.undo-steps` (Undo
   Several Steps…) goes a number of steps at once, and back with a negative one.
 - **Export Audio…** — **[GUI]** File menu, Ctrl+Shift+E: a window for writing the
   song to a file.
