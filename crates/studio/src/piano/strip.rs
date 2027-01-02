@@ -906,8 +906,11 @@ impl Roll<'_> {
             1 => {
                 let one = super::each(parts)
                     .find(|(p, n)| self.sel.notes(p.clip).is_some_and(|s| s.contains(n.id)));
-                one.map(|(part, n)| self.describe(part, n))
-                    .unwrap_or_default()
+                let all = one.map(|(part, n)| self.describe(part, n)).unwrap_or_default();
+                // There is room for two lines. What is written on the note is beside it,
+                // and the whole of it is said where the pointer is over the note.
+                let lines = all.lines().filter(|l| !l.starts_with('“'));
+                lines.take(2).collect::<Vec<_>>().join("\n")
             }
             n if n <= MOST_NAMED => {
                 let groups = ops::notes::of(self.doc, self.sel);
