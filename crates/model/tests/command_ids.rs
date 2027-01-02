@@ -41,6 +41,8 @@ fn track_ids() {
         "track.set-colour",
         "track.set-harmony-use",
         "track.set-tuned",
+        // The drums of a kit that are not heard.
+        "track.set-hushed",
         "track.set-drums",
         "track.set-kind",
         "track.set-gain",
