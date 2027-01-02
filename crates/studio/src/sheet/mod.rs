@@ -19,15 +19,16 @@
 //! | [`write`] | writing notes, by the pointer or by the letter. |
 //! | `tools` | the strip of buttons over the page. |
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use applause_edit::harmony::Analysis;
 use applause_edit::ops::score::Length;
-use applause_edit::score::{Look, Score, Setting, Want};
-use applause_edit::{Focus, GridOf, Selection};
+use applause_edit::score::{Look, Score, Want};
+use applause_edit::{neck, Focus, GridOf, Selection};
 use applause_model::document::Document;
 use applause_model::ids::{ClipId, IdAlloc, TrackId};
+use applause_model::prefs::Staff;
 use applause_model::track::TrackKind;
 use applause_model::transport::Transient;
 use applause_session::Audition;
@@ -76,9 +77,9 @@ pub struct State {
     /// What a PDF of it is for. The settings keep it.
     pub paper: crate::pdf::Paper,
     pub look: Look,
-    pub clefs: BTreeMap<TrackId, Setting>,
-    /// Tracks left out of the whole score.
-    pub hidden: BTreeSet<TrackId>,
+    /// Each track's clef, whether it has tablature, and whether it is left out
+    /// of the whole score: the project's own, as it was last seen.
+    pub staves: BTreeMap<TrackId, Staff>,
     /// Notes are being written: a click adds one, and so do the letters.
     pub writing: bool,
     pub length: Length,
@@ -99,8 +100,7 @@ impl Default for State {
             size: SIZE,
             paper: crate::pdf::Paper::default(),
             look: Look::default(),
-            clefs: BTreeMap::new(),
-            hidden: BTreeSet::new(),
+            staves: BTreeMap::new(),
             writing: false,
             length: Length::default(),
             caret: None,
@@ -115,17 +115,16 @@ impl Default for State {
 impl State {
     /// The tracks of the whole score: every MIDI track not left out.
     pub fn everyone(&self, doc: &Document) -> Vec<Want> {
-        (doc.tracks.iter())
-            .filter(|t| t.kind == TrackKind::Midi && !self.hidden.contains(&t.id))
-            .map(|t| self.want(t.id))
-            .collect()
+        neck::everyone(doc, |t| self.staff(t))
     }
 
-    pub fn want(&self, track: TrackId) -> Want {
-        Want {
-            track,
-            setting: self.clefs.get(&track).copied().unwrap_or(Setting::Auto),
-        }
+    /// How a track is written.
+    pub fn staff(&self, track: TrackId) -> Staff {
+        self.staves.get(&track).copied().unwrap_or_default()
+    }
+
+    pub fn want(&self, doc: &Document, track: TrackId) -> Want {
+        neck::want(doc, track, self.staff(track))
     }
 
     /// Sound a note with nothing holding it down, until `until` by egui's
@@ -189,6 +188,33 @@ impl Spot {
             .map(|(at, _, _)| at)
     }
 
+    /// The numbers of the tablature on a line of music: where the middle of each
+    /// is, whose, and what it is of.
+    fn numbers<'a>(&'a self, line: &'a Line) -> impl Iterator<Item = Number<'a>> + 'a {
+        let groups = self.frame.groups.iter().filter_map(|g| g.tab.is_some().then_some(g));
+        groups.flat_map(move |g| {
+            line.bars.iter().flat_map(move |p| {
+                let inks = &p.laid.staves[g.staves.clone()];
+                let heads = inks.iter().flat_map(|i| &i.heads).filter(|h| !h.tied_in);
+                heads.filter_map(move |head| {
+                    let place = self.score.place(g.track, head.id)?;
+                    // A chord's heads stand to both sides of its stem where they
+                    // are close, and its numbers do not.
+                    let x = if head.len > 0 { p.laid.x_of(head.at) } else { head.x };
+                    let y = self.string(line, g, place.string as usize);
+                    let at = pos2(self.canvas.min.x + p.x + x * self.sp, y);
+                    Some(Number { at, group: g, bar: p.bar, head, place })
+                })
+            })
+        })
+    }
+
+    /// Every number on show, as a test sees it: where, of which note, and what.
+    pub fn frets(&self) -> Vec<(egui::Pos2, applause_edit::score::NoteRef, applause_edit::score::tab::Place)> {
+        let all = self.lines.iter().flat_map(|l| self.numbers(l));
+        all.map(|n| (n.at, n.head.id, n.place)).collect()
+    }
+
     /// Every notehead on show: where, on which staff, and what.
     pub fn heads(
         &self,
@@ -212,6 +238,21 @@ impl Spot {
         self.snap(self.canvas.min.y + line.y + y * self.sp)
     }
 
+    /// The line of a string of a track's tablature, on the screen: any past the
+    /// last is the highest line.
+    fn string(&self, line: &Line, g: &plan::Group, string: usize) -> f32 {
+        let y = g.tab.as_ref().map_or(0.0, |t| t.line(string));
+        self.snap(self.canvas.min.y + line.y + y * self.sp)
+    }
+
+    /// The last line of what a track has on a line of music.
+    fn foot(&self, line: &Line, g: &plan::Group) -> f32 {
+        match g.tab {
+            Some(_) => self.string(line, g, 0),
+            None => self.top(line, g.staves.end - 1) + self.sp * 4.0,
+        }
+    }
+
     fn snap(&self, v: f32) -> f32 {
         if self.paper {
             v
@@ -219,6 +260,15 @@ impl Spot {
             v.round()
         }
     }
+}
+
+/// A number of the tablature.
+struct Number<'a> {
+    at: egui::Pos2,
+    group: &'a plan::Group,
+    bar: usize,
+    head: &'a applause_edit::score::engrave::HeadAt,
+    place: applause_edit::score::tab::Place,
 }
 
 /// A sheet, for the length of one frame.
@@ -271,7 +321,7 @@ impl Sheet<'_> {
         let want = match whole {
             true => self.state.everyone(self.doc),
             false => (self.groups.iter())
-                .map(|(t, _)| self.state.want(t.track))
+                .map(|(t, _)| self.state.want(self.doc, t.track))
                 .collect(),
         };
         let (bar, body) = rect.split_top_bottom_at_y(rect.min.y + TOOLS_H.min(rect.height()));

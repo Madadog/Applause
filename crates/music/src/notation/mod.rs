@@ -28,6 +28,7 @@ pub mod part;
 pub mod read;
 pub mod space;
 pub mod spell;
+pub mod tab;
 mod voice;
 pub mod write;
 pub mod xml;
@@ -38,6 +39,7 @@ pub use metre::{bar_at, bars, Bar, Metre, Value, WHOLE};
 pub use part::{Options, Part};
 pub use read::{feel, Feel, Played, ReadNote, Swing};
 pub use spell::Spelled;
+pub use tab::{Neck, Tab};
 
 /// Which note of whose: two numbers that mean whatever the caller likes, and
 /// come back on everything drawn for it. A DAW puts the clip and the note here.

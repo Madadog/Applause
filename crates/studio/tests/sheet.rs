@@ -10,6 +10,7 @@ use applause_edit::score::{name_of, NoteRef};
 use applause_edit::Selection;
 use applause_model::ids::{ClipId, TrackId};
 use applause_model::note::Note;
+use applause_model::prefs::{PrefsCommand, Staff};
 use applause_studio::app::Layout;
 use applause_studio::sheet::Spot;
 use applause_studio::{App, Intent};
@@ -33,6 +34,12 @@ fn open(mut app: App) -> H {
 
 fn act(h: &mut H, id: &str) {
     h.state_mut().dispatch(vec![Intent::act(id)]);
+    h.run();
+}
+
+fn staff(h: &mut H, track: TrackId, staff: Staff) {
+    let set = Intent::Prefs(PrefsCommand::SetStaff { track, staff });
+    h.state_mut().dispatch(vec![set]);
     h.run();
 }
 
@@ -325,8 +332,7 @@ fn the_whole_score_has_every_midi_track_and_puts_the_playhead_where_it_is_clicke
     }
     // One fewer when one is left out.
     let drums = h.state().session.document().tracks[4].id;
-    h.state_mut().sheet.hidden.insert(drums);
-    h.run();
+    staff(&mut h, drums, Staff { hidden: true, ..Staff::default() });
     assert_eq!(spot(&h).frame.groups.len(), 4);
 }
 
@@ -495,11 +501,8 @@ fn a_clef_chosen_for_a_track_is_the_one_it_is_written_in() {
     };
     assert_eq!(clefs(&mut h), [Clef::Treble]);
     let before = h.state().session.revision();
-    h.state_mut()
-        .sheet
-        .clefs
-        .insert(tune, Setting::One(Clef::Bass));
-    h.run();
+    let clef = Setting::One(Clef::Bass);
+    staff(&mut h, tune, Staff { clef, ..Staff::default() });
     assert_eq!(clefs(&mut h), [Clef::Bass]);
     assert_eq!(
         h.state().session.revision(),
@@ -633,7 +636,7 @@ fn the_score_is_printed_with_its_words_and_each_player_has_a_part() {
 
     // One left out on the sheet has no part either.
     let gone = doc.tracks.iter().find(|t| t.name == players[0].as_str()).unwrap().id;
-    h.state_mut().sheet.hidden.insert(gone);
+    staff(&mut h, gone, Staff { hidden: true, ..Staff::default() });
     let parts = dir.path().join("parts");
     std::fs::create_dir(&parts).unwrap();
     say(&mut h, "project.export-parts-pdf", &parts);
@@ -687,5 +690,73 @@ fn bars_of_rest_in_a_row_are_one_sign_in_a_part_and_written_out_in_the_score() {
     if let Some(keep) = std::env::var_os("KEEP_PDFS") {
         std::fs::copy(&part, std::path::Path::new(&keep).join("rests.pdf")).unwrap();
         std::fs::copy(&all, std::path::Path::new(&keep).join("song.pdf")).unwrap();
+    }
+}
+
+#[test]
+fn a_track_has_tablature_that_can_be_clicked_and_is_kept_with_the_project() {
+    use applause_edit::score::Tab;
+    let mut h = open(App::song());
+    let (track, clip) = in_split(&mut h, 2);
+    assert!(spot(&h).frets().is_empty());
+    let tall = spot(&h).frame.height;
+    let before = h.state().session.revision();
+    staff(&mut h, track, Staff { tab: Some(Tab::default()), ..Staff::default() });
+    assert_eq!(h.state().session.revision(), before, "a reading is no edit");
+    assert!(spot(&h).frame.height > tall + 6.0);
+
+    // Every number says the note it is written for.
+    let all = notes(&h, clip);
+    let open = [40, 45, 50, 55, 59, 64];
+    let frets = spot(&h).frets();
+    let ours = |id: NoteRef| all.iter().find(|n| name_of(clip, n.id) == id);
+    let here: Vec<_> = frets.iter().filter(|(_, id, _)| ours(*id).is_some()).collect();
+    assert!(here.len() > 4, "{}", here.len());
+    for (_, id, p) in &here {
+        assert_eq!(open[p.string as usize] + p.fret, ours(*id).unwrap().pitch);
+    }
+    // And is that note under the hand.
+    let (at, id, _) = *here[2];
+    click(&mut h, at);
+    assert_eq!(chosen(&h), 1);
+    let sel = &h.state().driver.edit.selection;
+    let n = ours(id).unwrap();
+    assert!(sel.notes(clip).is_some_and(|s| s.contains(n.id)));
+
+    // A click among the strings writes nothing: there is no step to read there.
+    act(&mut h, "sheet.toggle-writing");
+    click(&mut h, pos2(at.x + 9.0, at.y + 2.0));
+    assert_eq!(notes(&h, clip).len(), all.len());
+
+    // Four strings of a bass, and a capo over six.
+    let bass = Some(Tab::of(&[28, 33, 38, 43], 0));
+    staff(&mut h, track, Staff { tab: bass, ..Staff::default() });
+    let strings = |h: &H| spot(h).frame.groups[0].tab.clone().unwrap();
+    assert_eq!(strings(&h).names, ["E", "A", "D", "G"]);
+    let capo = Some(Tab::of(&open, 3));
+    staff(&mut h, track, Staff { tab: capo, ..Staff::default() });
+    assert_eq!(strings(&h).capo, 3);
+
+    let kept = serde_json::to_string(h.state().session.prefs()).unwrap();
+    let read: applause_model::SessionPrefs = serde_json::from_str(&kept).unwrap();
+    assert_eq!(read.staff(track).tab, capo);
+}
+
+#[test]
+fn a_part_is_printed_with_its_tablature() {
+    use applause_edit::score::Tab;
+    let mut h = open(App::recital());
+    let track = h.state().session.document().tracks[2].id;
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("bass.pdf");
+    let tab = Some(Tab::of(&[28, 33, 38, 43], 2));
+    staff(&mut h, track, Staff { tab, ..Staff::default() });
+    let path = applause_edit::Value::Text(to.to_string_lossy().into_owned());
+    h.state_mut().dispatch(vec![Intent::act_with("project.export-score-pdf", path)]);
+    h.run();
+    let (text, _) = read_pdf(&to);
+    assert!(text.contains("Capo 2"));
+    if let Some(keep) = std::env::var_os("KEEP_PDFS") {
+        std::fs::copy(&to, std::path::Path::new(&keep).join("tab.pdf")).unwrap();
     }
 }

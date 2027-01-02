@@ -2131,7 +2131,7 @@ impl App {
         }
         let busy = self.session.is_dirty() && !self.settings.open_in_tabs;
         let mut chosen: Option<(usize, bool)> = None;
-        let mut later = false;
+        let (mut later, mut all) = (false, false);
         let screen = ui.ctx().viewport_rect();
         egui::Window::new("Recover unsaved work")
             .collapsible(false)
@@ -2166,16 +2166,40 @@ impl App {
                         }
                     });
                 ui.add_space(4.0);
-                if ui
-                    .small_button("Later")
-                    .on_hover_text("ask again the next time Applause starts")
-                    .clicked()
-                {
-                    later = true;
-                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .small_button("Later")
+                        .on_hover_text("ask again the next time Applause starts")
+                        .clicked()
+                    {
+                        later = true;
+                    }
+                    let n = self.recovering.len();
+                    if n < 2 {
+                        return;
+                    }
+                    // There is no way back from it, so it takes a second click.
+                    let id = ui.id().with("discard-all");
+                    let asked = ui.data(|d| d.get_temp(id)) == Some(n);
+                    let says = match asked {
+                        true => format!("Discard all {n} for good"),
+                        false => "Discard All…".to_string(),
+                    };
+                    let says = egui::RichText::new(says).color(theme::meter_clip());
+                    if ui.small_button(says).clicked() {
+                        ui.data_mut(|d| d.insert_temp(id, n));
+                        all = asked;
+                    }
+                });
             });
         if later {
             self.recovering.clear();
+            return;
+        }
+        if all {
+            let gone = std::mem::take(&mut self.recovering);
+            gone.iter().for_each(crate::autosave::discard);
+            self.status = format!("Discarded {} autosaves", gone.len());
             return;
         }
         let Some((i, recover)) = chosen else {

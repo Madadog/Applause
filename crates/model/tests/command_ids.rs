@@ -248,6 +248,8 @@ fn prefs_ids() {
         "prefs.set-quantize-recorded",
         "prefs.set-metronome-level",
         "prefs.set-folded",
+        // The clef, the tablature and the place in the score of a track.
+        "prefs.set-staff",
     ]);
 }
 

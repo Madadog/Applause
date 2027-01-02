@@ -8379,6 +8379,23 @@ fn discarding_a_crashed_session_deletes_its_copy() {
     assert!(!found.dir.exists());
 }
 
+#[test]
+fn discarding_every_crashed_session_takes_two_clicks() {
+    let found = [left_behind("discard-1"), left_behind("discard-2")];
+    let mut h = app(App::new());
+    h.state_mut().recovering = found.to_vec();
+    h.run();
+
+    h.get_by_label("Discard All…").click();
+    h.run();
+    assert_eq!(h.state().recovering.len(), 2, "one click only asks");
+    assert!(found.iter().all(|f| f.dir.exists()));
+    h.get_by_label("Discard all 2 for good").click();
+    h.run();
+    assert!(h.state().recovering.is_empty());
+    assert!(found.iter().all(|f| !f.dir.exists()));
+}
+
 // --- presets -----------------------------------------------------------------
 
 #[test]

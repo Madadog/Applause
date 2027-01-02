@@ -1,9 +1,11 @@
 //! Which clef a part is written in, and which hand plays what.
 
+use serde::{Deserialize, Serialize};
+
 use super::read::ReadNote;
 
 /// One staff's clef.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
 pub enum Clef {
     #[default]
     Treble,
@@ -43,7 +45,7 @@ impl Clef {
 }
 
 /// How a part is set: one staff or two, or whichever suits its notes.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
 pub enum Setting {
     #[default]
     Auto,

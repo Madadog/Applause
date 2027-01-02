@@ -392,3 +392,44 @@ fn a_run_too_fast_to_write_is_all_in_the_score_and_makes_no_bar_longer() {
     assert_eq!(text.matches("<pitch>").count(), 16);
     every_bar_adds_up(&text);
 }
+
+#[test]
+fn the_musicxml_says_which_string_and_fret_a_track_with_tablature_has() {
+    use applause_edit::score::{Look, Score, Tab};
+    use applause_model::prefs::Staff;
+    let (d, _) = doc(&[(0, BEAT, 48), (0, BEAT, 52), (BEAT, BEAT, 67)]);
+    let tab = Some(Tab::of(&[40, 45, 50, 55, 59, 64], 0));
+    let written = |tab| {
+        let want = applause_edit::neck::everyone(&d, |_| Staff { tab, ..Staff::default() });
+        let mut score = Score::default();
+        score.look(&d, (0, 0), &Arc::new(harmony::of(&d)), &want, &[], Look::default());
+        score.musicxml(&d, "Tab")
+    };
+    let text = written(tab);
+    // The C and the E of an open chord, and the G on the first string.
+    for (string, fret) in [(5, 3), (4, 2), (1, 3)] {
+        let says = format!("<technical><string>{string}</string><fret>{fret}</fret></technical>");
+        assert!(text.contains(&says), "{says} in {text}");
+    }
+    assert!(!written(None).contains("<technical>"));
+}
+
+#[test]
+fn a_guitar_is_fingered_on_the_strings_its_own_instrument_has() {
+    use applause_model::ids::ProcessorId;
+    use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
+    use applause_session::strings::params::param as p;
+    let (mut d, _) = doc(&[(0, BEAT, 48)]);
+    let track = d.tracks[0].id;
+    assert!(applause_edit::neck::own(&d.tracks[0]).is_none());
+    let (slot, plugin) = (PluginSlot::Instrument, PluginRef::Builtin(BuiltinId::Strings));
+    d.apply(Command::from(PluginCommand::Insert { track, slot, id: ProcessorId(99), plugin }));
+    let was = applause_edit::neck::own(&d.tracks[0]).expect("it has a neck");
+    let params = &mut d.tracks[0].instrument.as_mut().unwrap().params;
+    params.retain(|(id, _)| ![p::CAPO, p::STRING].contains(id));
+    params.extend([(p::CAPO, 2.0), (p::STRING, 38.0)]);
+    let now = applause_edit::neck::own(&d.tracks[0]).unwrap();
+    assert_eq!((was.capo, now.capo), (0, 2));
+    assert_eq!((was.strings(), now.strings()), (6, 6));
+    assert_eq!((was.name(0), now.name(0)), ("E", "D"));
+}

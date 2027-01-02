@@ -1439,7 +1439,15 @@ impl Driver {
                 let title = path
                     .file_stem()
                     .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                let text = crate::score::of(doc, &heard).musicxml(doc, &title);
+                // As it is on the sheet: its clefs, its tablature and the tracks
+                // that are shown, or all of them if none is.
+                let mut want = crate::neck::everyone(doc, |t| session.prefs().staff(t));
+                if want.is_empty() {
+                    want = crate::score::everything(doc);
+                }
+                let mut score = crate::score::Score::default();
+                score.look(doc, (0, 0), &heard, &want, &[], Default::default());
+                let text = score.musicxml(doc, &title);
                 std::fs::write(&path, text)
                     .map_err(|e| format!("could not write {}: {e}", path.display()))?;
                 done.status = Some(format!("Exported the score to {}", path.display()));

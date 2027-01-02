@@ -77,6 +77,7 @@ impl App {
     ) -> Vec<Intent> {
         let heard = self.harmony.heard();
         self.sheet.paper = self.paper();
+        self.sheet.staves.clone_from(&self.session.prefs().staves);
         let view = match own_time {
             true => &mut self.roll_view,
             false => &mut self.view,
@@ -106,6 +107,7 @@ impl App {
         ui.allocate_rect(rect, egui::Sense::hover());
         let heard = self.harmony.heard();
         self.sheet.paper = self.paper();
+        self.sheet.staves.clone_from(&self.session.prefs().staves);
         let said = Sheet {
             doc: self.session.document(),
             version: (self.session.documents(), self.session.revision()),
@@ -141,6 +143,7 @@ impl App {
     /// into a folder, with the clefs and the tracks chosen on the sheet.
     pub(super) fn print_score(&mut self, to: &Path, each: bool) {
         self.sheet.paper = self.paper();
+        self.sheet.staves.clone_from(&self.session.prefs().staves);
         let doc = self.session.document();
         let mut heard = self.harmony.heard();
         if heard.keys.is_empty() && heard.chords.is_empty() {

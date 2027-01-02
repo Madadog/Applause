@@ -30,7 +30,7 @@ use applause_music::notation::{bar_at, bars, feel, xml, Feel, KitMap, Options, P
 use applause_time::{MusicalTime, TempoMap};
 
 pub use applause_music::notation::{
-    clef, engrave, kit, metre, space, spell, Bar, Clef, NoteRef, Part, Setting, Swing, Value, WHOLE,
+    clef, engrave, kit, metre, space, spell, tab, Bar, Clef, Neck, NoteRef, Part, Setting, Swing, Tab, Value, WHOLE,
 };
 
 /// How many empty bars there are to write in past the end of the music.
@@ -104,6 +104,8 @@ impl Default for Look {
 pub struct Want {
     pub track: TrackId,
     pub setting: Setting,
+    /// What it is written as tablature for, if it is.
+    pub neck: Option<Neck>,
 }
 
 /// What is written on a track's notes: words to sing, or ways of playing, as
@@ -204,6 +206,7 @@ impl Score {
             let kit = kit_map(t, verdict(doc, heard, i));
             let how = Options {
                 setting: w.setting,
+                neck: w.neck,
                 finest: look.finest,
                 swing: kept.how.swing,
                 kit: match (&kept.how.kit, kit) {
@@ -282,6 +285,16 @@ impl Score {
                 .read(&kept.notes, &self.bars, &self.heard.chords, &kept.how);
         }
         Some(&mut kept.part)
+    }
+
+    /// What a track is written as tablature for, if it is.
+    pub fn neck(&mut self, track: TrackId) -> Option<Neck> {
+        self.part(track)?.neck().copied()
+    }
+
+    /// Where a note is played on that, as it was when the track was last read.
+    pub fn place(&self, track: TrackId, note: NoteRef) -> Option<tab::Place> {
+        self.parts.get(&track)?.part.place(note)
     }
 
     /// What is written on a track's notes, if anything is.
@@ -366,6 +379,7 @@ pub fn everything(doc: &Document) -> Vec<Want> {
         .map(|t| Want {
             track: t.id,
             setting: Setting::Auto,
+            neck: None,
         })
         .collect()
 }

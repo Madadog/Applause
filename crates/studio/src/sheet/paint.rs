@@ -11,6 +11,11 @@ use super::plan::{Group, Line, HALF_HEAD, LETTERS};
 use super::{Page, Spot, State};
 use crate::theme;
 
+/// How big the numbers of a tablature are, and the room the names of its
+/// strings take, in staff spaces.
+const NUMBERS: f32 = 1.75;
+const NAMES_W: f32 = 1.9;
+
 /// The colours of a page, from the theme's.
 pub(super) struct Inks {
     ink: Color32,
@@ -61,6 +66,7 @@ impl Page<'_> {
             self.bar_lines(&mut pen, spot, line, &c);
             self.music(&mut pen, spot, line, &c);
             self.words(&mut pen, spot, line, &c);
+            self.strings(&mut pen, spot, line, &c);
             if self.pages {
                 self.heads(&mut pen, spot, line, &c, spot.canvas.min.x + line.x);
                 let x = spot.canvas.min.x + line.x;
@@ -136,7 +142,11 @@ impl Page<'_> {
     fn band(&self, spot: &Spot, line: &Line, g: &Group) -> (f32, f32) {
         let f = &spot.frame;
         let four = spot.sp * 4.0;
-        let mid = |a: usize| (spot.top(line, a) + four + spot.top(line, a + 1)) * 0.5;
+        let ends = |staff: usize| match f.groups.iter().find(|g| g.staves.end == staff + 1) {
+            Some(g) => spot.foot(line, g),
+            None => spot.top(line, staff) + four,
+        };
+        let mid = |a: usize| (ends(a) + spot.top(line, a + 1)) * 0.5;
         let (first, last) = (g.staves.start, g.staves.end - 1);
         let top = match first {
             0 if self.pages => spot.top(line, 0) - spot.sp * 2.0,
@@ -145,7 +155,7 @@ impl Page<'_> {
         };
         let bottom = match last + 1 < f.staves.len() {
             true => mid(last),
-            false if self.pages => spot.top(line, last) + four + spot.sp * 2.0,
+            false if self.pages => ends(last) + spot.sp * 2.0,
             false => spot.canvas.max.y,
         };
         (top, bottom)
@@ -166,8 +176,15 @@ impl Page<'_> {
         let thin = (sp * 0.16).max(1.0);
         for g in &spot.frame.groups {
             let top = spot.top(line, g.staves.start);
-            let bottom = spot.top(line, g.staves.end - 1) + sp * 4.0;
-            for p in &line.bars {
+            let staff = spot.top(line, g.staves.end - 1) + sp * 4.0;
+            // Through the tablature too, unless there are words between.
+            let whole = [(top, spot.foot(line, g)); 1];
+            let parted = [(top, staff), (spot.string(line, g, usize::MAX), spot.foot(line, g))];
+            let spans = match g.tab.is_some() && g.words.is_some() {
+                true => &parted[..],
+                false => &whole[..],
+            };
+            for (p, (top, bottom)) in line.bars.iter().flat_map(|p| spans.iter().map(move |s| (p, *s))) {
                 let x = spot.snap(left + p.x + p.laid.w * sp);
                 let at = |x: f32| [pos2(x, top), pos2(x, bottom)];
                 if p.bar + p.bars() == last {
@@ -182,12 +199,10 @@ impl Page<'_> {
                 }
             }
         }
-        if self.pages && spot.frame.staves.len() > 1 {
+        let tabs = spot.frame.groups.iter().any(|g| g.tab.is_some());
+        if let (true, Some(last)) = (self.pages && (tabs || spot.frame.staves.len() > 1), spot.frame.groups.last()) {
             let x = spot.snap(left + line.x);
-            let (top, bottom) = (
-                spot.top(line, 0),
-                spot.top(line, spot.frame.staves.len() - 1) + sp * 4.0,
-            );
+            let (top, bottom) = (spot.top(line, 0), spot.foot(line, last));
             pen.line(pos2(x, top), pos2(x, bottom), thin, c.ink);
         }
     }
@@ -262,6 +277,70 @@ impl Page<'_> {
         }
     }
 
+    /// The tablature: a line for each string, and on it the fret of each note.
+    pub(super) fn strings(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks) {
+        let sp = spot.sp;
+        let left = spot.canvas.min.x;
+        let (from, to) = (left + line.x, left + line.end(sp));
+        let mut numbers: Vec<_> = spot.numbers(line).collect();
+        numbers.sort_by(|a, b| a.at.x.total_cmp(&b.at.x));
+        for g in &spot.frame.groups {
+            let Some(tab) = &g.tab else {
+                continue;
+            };
+            // The strings' names stand in the line, as the numbers do.
+            let begins = if self.pages { from + NAMES_W * sp } else { from };
+            let mut free = vec![begins; tab.names.len()];
+            let w = if pen.paper { sp * 0.1 } else { 1.0 };
+            for n in numbers.iter().filter(|n| std::ptr::eq(n.group, g)) {
+                let ink = match n.head.id {
+                    id if self.selected(id) => theme::note_selected(),
+                    id if self.live(id) => c.ink,
+                    _ => c.faint,
+                };
+                let size = if n.head.len > 0 { NUMBERS } else { NUMBERS * 0.75 };
+                let font = FontId::proportional(sp * size);
+                let galley = (pen.painter()).layout_no_wrap(n.place.fret.to_string(), font, ink);
+                let size = galley.size();
+                let y = spot.string(line, g, n.place.string as usize);
+                let half = size.x * 0.5 + sp * 0.12;
+                let free = &mut free[n.place.string as usize];
+                if n.at.x - half > *free {
+                    pen.line(pos2(*free, y), pos2(n.at.x - half, y), w, c.staff);
+                }
+                *free = free.max(n.at.x + half);
+                let at = pos2(n.at.x, y) - size * 0.5;
+                pen.shape(egui::Shape::galley(at, galley, ink));
+            }
+            for (s, free) in free.iter().enumerate() {
+                let y = spot.string(line, g, s);
+                pen.line(pos2(*free, y), pos2(to, y), w, c.staff);
+            }
+        }
+    }
+
+    /// What each string is tuned to, where its line begins.
+    fn tunings(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks, x: f32) {
+        let sp = spot.sp;
+        for g in &spot.frame.groups {
+            let Some(tab) = &g.tab else {
+                continue;
+            };
+            let font = FontId::proportional(sp * NUMBERS * 0.85);
+            for (s, name) in tab.names.iter().enumerate() {
+                let galley = (pen.painter()).layout_no_wrap(name.to_string(), font.clone(), c.ink);
+                let at = pos2(x + NAMES_W * sp * 0.5, spot.string(line, g, s)) - galley.size() * 0.5;
+                pen.shape(egui::Shape::galley(at, galley, c.ink));
+            }
+            if tab.capo > 0 {
+                let says = format!("Capo {}", tab.capo);
+                let galley = (pen.painter()).layout_no_wrap(says, font, c.ink);
+                let y = spot.string(line, g, usize::MAX) - sp * 0.6 - galley.size().y;
+                pen.shape(egui::Shape::galley(pos2(x + sp * 0.3, y), galley, c.ink));
+            }
+        }
+    }
+
     /// The clefs and key signatures at the start of a line, at `x` on the
     /// screen.
     pub(super) fn heads(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks, x: f32) {
@@ -273,6 +352,7 @@ impl Page<'_> {
             let marks = spot.frame.signature(s, fifths);
             pen.marks(&marks, pos2(x, spot.top(line, s)), |_| c.ink);
         }
+        self.tunings(pen, spot, line, c, x);
         for g in &spot.frame.groups {
             if g.staves.len() > 1 {
                 let top = spot.top(line, g.staves.start);
@@ -284,10 +364,9 @@ impl Page<'_> {
 
     /// Track names, each beside its staves, to the right edge of `area`.
     pub(super) fn names(&self, pen: &mut Pen, spot: &Spot, line: &Line, area: Rect) {
-        let sp = spot.sp;
         for g in &spot.frame.groups {
             let top = spot.top(line, g.staves.start);
-            let bottom = spot.top(line, g.staves.end - 1) + sp * 4.0;
+            let bottom = spot.foot(line, g);
             let mid = (top + bottom) * 0.5;
             let mut job = egui::text::LayoutJob::simple_singleline(
                 g.name.clone(),
@@ -330,6 +409,13 @@ impl Page<'_> {
         pen.shape(egui::Shape::rect_filled(paper, 0.0, theme::roll_white()));
         for s in 0..spot.frame.staves.len() {
             lines(&mut pen, x, self.gutter.max.x, spot.top(line, s), c.staff);
+        }
+        for g in &spot.frame.groups {
+            let strings = g.tab.as_ref().map_or(0, |t| t.names.len());
+            for y in (0..strings).map(|s| spot.string(line, g, s)) {
+                let (a, b) = (pos2(x + NAMES_W * spot.sp, y), pos2(self.gutter.max.x, y));
+                pen.line(a, b, 1.0, c.staff);
+            }
         }
         self.heads(&mut pen, spot, line, c, x);
         let names = Rect::from_min_max(
@@ -515,9 +601,9 @@ impl Page<'_> {
         }
         let (top, bottom) = match self.pages {
             true => {
-                let n = spot.frame.staves.len().max(1) - 1;
                 let sp = spot.sp;
-                (spot.top(line, 0) - sp * 2.0, spot.top(line, n) + sp * 6.0)
+                let foot = (spot.frame.groups.last()).map_or(0.0, |g| spot.foot(line, g));
+                (spot.top(line, 0) - sp * 2.0, foot + sp * 2.0)
             }
             false => (self.ruler.min.y, self.body.max.y),
         };

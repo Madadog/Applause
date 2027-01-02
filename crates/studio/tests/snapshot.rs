@@ -1806,6 +1806,27 @@ fn words_under_the_staves_of_the_score() {
     snapshot(&mut h, "score-words");
 }
 
+/// The same with strings and frets: under words with a capo on, and for a bass.
+#[test]
+fn tablature_under_the_staves_of_the_score() {
+    use applause_edit::score::Tab;
+    use applause_model::prefs::{PrefsCommand, Staff};
+    let mut app = App::recital();
+    sing(&mut app, LINE);
+    let tracks: Vec<_> = app.session.document().tracks.iter().map(|t| t.id).collect();
+    let guitar = Tab::of(&[40, 45, 50, 55, 59, 64], 2);
+    for (track, tab) in tracks.iter().step_by(2).zip([guitar, Tab::default()]) {
+        let staff = Staff { tab: Some(tab), ..Staff::default() };
+        app.session.prefer(PrefsCommand::SetStaff { track: *track, staff });
+    }
+    app.mixer = false;
+    app.layout = applause_studio::app::Layout::Score;
+    app.sheet.pages = true;
+    let mut h = harness(app);
+    h.run();
+    snapshot(&mut h, "score-tab");
+}
+
 /// Two projects side by side: the demo in front on the left, and a second one
 /// with its piano roll open on the right.
 #[test]

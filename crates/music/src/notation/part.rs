@@ -1,6 +1,7 @@
 //! One part of a score: a track's notes, read once and written out a bar at a
 //! time, when somebody looks at that bar.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::clef::{self, Clef, Setting};
@@ -9,7 +10,9 @@ use super::kit::{self, KitMap};
 use super::metre::{bar_at, Bar, WHOLE};
 use super::read::{self, Ask, Played, ReadNote, Reading, Swing};
 use super::spell::signed;
+use super::tab::{Neck, Place};
 use super::write::{write, Contents};
+use super::NoteRef;
 use crate::theory::ChordSpan;
 
 /// How a part is to be read and set.
@@ -22,6 +25,8 @@ pub struct Options {
     pub swing: Option<Swing>,
     /// What a drum part's numbers mean. A part without one is pitched.
     pub kit: Option<Arc<KitMap>>,
+    /// What it is fingered on, to be written as tablature too.
+    pub neck: Option<Neck>,
 }
 
 impl Default for Options {
@@ -31,6 +36,7 @@ impl Default for Options {
             finest: 5,
             swing: None,
             kit: None,
+            neck: None,
         }
     }
 }
@@ -43,6 +49,8 @@ pub struct Part {
     clefs: Vec<Clef>,
     reading: Reading,
     kit: Option<Arc<KitMap>>,
+    neck: Option<Neck>,
+    places: BTreeMap<NoteRef, Place>,
     /// The first note written in each bar, and after the last bar the end.
     first: Vec<u32>,
     /// Notes sounding on into a bar from an earlier one: which bar, which note.
@@ -91,6 +99,10 @@ impl Part {
         if self.clefs.len() == 2 {
             clef::hands(read, |n| bar_at(bars, n.at), bars.len());
         }
+        self.neck = how.neck.filter(|_| !drums);
+        self.places = (self.neck.as_ref())
+            .map(|neck| neck.finger(&self.reading.notes))
+            .unwrap_or_default();
         self.index(bars);
         self.kept.resize(self.clefs.len(), Vec::new());
         for staff in &mut self.kept {
@@ -139,6 +151,16 @@ impl Part {
 
     pub fn is_drums(&self) -> bool {
         self.kit.is_some()
+    }
+
+    /// What it is written as tablature for, if it is.
+    pub fn neck(&self) -> Option<&Neck> {
+        self.neck.as_ref()
+    }
+
+    /// Where a note is played on that neck. `None` is off it.
+    pub fn place(&self, id: NoteRef) -> Option<Place> {
+        self.places.get(&id).copied()
     }
 
     /// How far a staff's notes go below and above it, as places on it.
@@ -242,7 +264,7 @@ impl Part {
 
     /// Where and how long a note is written, as it would be played: what an
     /// edited note is given, so that it is clean from then on.
-    pub fn written_time(&self, id: super::NoteRef, swing: Option<Swing>) -> Option<(i64, i64)> {
+    pub fn written_time(&self, id: NoteRef, swing: Option<Swing>) -> Option<(i64, i64)> {
         let n = self.reading.notes.iter().find(|n| n.id == id)?;
         let play = |t: i64| swing.map_or(t, |s| s.play(t));
         let end = n.end.max(n.at + WHOLE / 64);

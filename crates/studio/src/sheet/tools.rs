@@ -4,9 +4,12 @@
 //! Almost every button is a verb's, so it does what the key and the menu do.
 //! What is left is a choice from a list, which a verb cannot ask for.
 
-use applause_edit::score::{Setting, Want};
+use applause_edit::score::{Setting, Tab, Want};
+use applause_edit::neck;
 use applause_model::document::Document;
-use applause_model::track::TrackKind;
+use applause_model::prefs::{PrefsCommand, Staff};
+use applause_model::track::{Track, TrackKind};
+use applause_session::strings::tunings::TUNINGS;
 use egui::{pos2, vec2, Align, Layout, Rect, Response, RichText, Sense, Ui, UiBuilder};
 
 use super::font::Pen;
@@ -126,11 +129,12 @@ pub(super) fn show(
     ui.separator();
 
     // The choices.
+    let mut chosen = Vec::new();
     ui.menu_button("Staves", |ui| {
-        staves(ui, state, doc, whole, want);
+        staves(ui, state, doc, whole, want, &mut chosen);
     })
     .response
-    .on_hover_text("Clefs, and which tracks are shown");
+    .on_hover_text("Clefs, tablature, and which tracks are shown");
     ui.menu_button("Reading", |ui| reading(ui, state))
         .response
         .on_hover_text("How closely the playing is written out");
@@ -182,6 +186,7 @@ pub(super) fn show(
             "view.detach-piano",
         );
     }
+    out.extend(chosen);
     out
 }
 
@@ -224,29 +229,43 @@ fn length_button(ui: &mut Ui, log: u8, on: bool, name: &str) -> Response {
     resp
 }
 
-/// One row for each track: whether it is there, and its clef.
-fn staves(ui: &mut Ui, state: &mut State, doc: &Document, whole: bool, want: &[Want]) {
-    let tracks = (doc.tracks.iter())
-        .filter(|t| t.kind == TrackKind::Midi && (whole || want.iter().any(|w| w.track == t.id)));
-    for t in tracks {
+/// One row for each track: whether it is there, its clef and its tablature.
+fn staves(
+    ui: &mut Ui,
+    state: &State,
+    doc: &Document,
+    whole: bool,
+    want: &[Want],
+    out: &mut Vec<Intent>,
+) {
+    let mut set = |track, staff| {
+        out.push(Intent::Prefs(PrefsCommand::SetStaff { track, staff }));
+    };
+    let midi = || doc.tracks.iter().filter(|t| t.kind == TrackKind::Midi);
+    for t in midi().filter(|t| whole || want.iter().any(|w| w.track == t.id)) {
+        let now = state.staff(t.id);
         ui.horizontal(|ui| {
             if whole {
-                let mut on = !state.hidden.contains(&t.id);
+                let mut on = !now.hidden;
                 if ui.checkbox(&mut on, &t.name).changed() {
-                    match on {
-                        true => state.hidden.remove(&t.id),
-                        false => state.hidden.insert(t.id),
-                    };
+                    set(t.id, Staff { hidden: !on, ..now });
                 }
             } else {
                 ui.label(&t.name);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let now = state.clefs.get(&t.id).copied().unwrap_or(Setting::Auto);
-                ui.menu_button(now.name(), |ui| {
+                let says = if now.tab.is_some() { "Tablature" } else { "No tablature" };
+                ui.menu_button(says, |ui| {
+                    if let Some(tab) = tablature(ui, t, now.tab) {
+                        set(t.id, Staff { tab, ..now });
+                    }
+                })
+                .response
+                .on_hover_text("Strings and frets under the notes, for a guitar, a bass or a banjo");
+                ui.menu_button(now.clef.name(), |ui| {
                     for (s, name) in Setting::ALL {
-                        if ui.selectable_label(s == now, name).clicked() {
-                            state.clefs.insert(t.id, s);
+                        if ui.selectable_label(s == now.clef, name).clicked() {
+                            set(t.id, Staff { clef: s, ..now });
                             ui.close();
                         }
                     }
@@ -259,17 +278,58 @@ fn staves(ui: &mut Ui, state: &mut State, doc: &Document, whole: bool, want: &[W
     if whole {
         ui.separator();
         ui.horizontal(|ui| {
-            if ui.button("Show All").clicked() {
-                state.hidden.clear();
-            }
-            if ui.button("Show None").clicked() {
-                state.hidden = (doc.tracks.iter())
-                    .filter(|t| t.kind == TrackKind::Midi)
-                    .map(|t| t.id)
-                    .collect();
+            for (label, hidden) in [("Show All", false), ("Show None", true)] {
+                if ui.button(label).clicked() {
+                    for t in midi() {
+                        set(t.id, Staff { hidden, ..state.staff(t.id) });
+                    }
+                }
             }
         });
     }
+}
+
+/// What a track's tablature is for: what it is to be from now on, if that was
+/// chosen.
+fn tablature(ui: &mut Ui, t: &Track, now: Option<Tab>) -> Option<Option<Tab>> {
+    let mut to = None;
+    if ui.selectable_label(now.is_none(), "None").clicked() {
+        to = Some(None);
+    }
+    let own = match neck::own(t) {
+        Some(_) => "As its instrument is strung",
+        None => "Guitar or bass, as its notes are",
+    };
+    let strings = now.map(|n| n.strings().to_vec());
+    if ui.selectable_label(strings.as_ref().is_some_and(|s| s.is_empty()), own).clicked() {
+        to = Some(Some(Tab::default()));
+    }
+    ui.separator();
+    let capo = now.map_or(0, |n| n.capo);
+    for kind in TUNINGS.chunk_by(|a, b| a.on == b.on) {
+        ui.menu_button(kind[0].on, |ui| {
+            for tuning in kind {
+                let on = strings.as_deref() == Some(tuning.strings);
+                if ui.selectable_label(on, tuning.name).clicked() {
+                    to = Some(Some(Tab::of(tuning.strings, capo)));
+                    ui.close();
+                }
+            }
+        });
+    }
+    // The instrument says itself where its capo is.
+    if let Some(tab) = now.filter(|n| !n.strings().is_empty()) {
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Capo");
+            let mut capo = tab.capo;
+            let fret = egui::DragValue::new(&mut capo).range(0..=12).speed(0.05);
+            if ui.add(fret).on_hover_text("The fret the capo is on, or 0").changed() {
+                to = Some(Some(Tab { capo, ..tab }));
+            }
+        });
+    }
+    to
 }
 
 fn reading(ui: &mut Ui, state: &mut State) {

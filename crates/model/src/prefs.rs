@@ -10,10 +10,11 @@
 //! positions, zoom, which panel is open — is the client's business and stays in
 //! the client.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use applause_music::notation::{Setting, Tab};
 use applause_time::MusicalTime;
 
 use crate::command::Commands;
@@ -119,6 +120,21 @@ pub struct SessionPrefs {
     /// Ask [`Document::tucked`](crate::Document::tucked).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub folded: BTreeSet<TrackId>,
+
+    /// How tracks are written as sheet music, where that is not as it comes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub staves: BTreeMap<TrackId, Staff>,
+}
+
+/// How one track is written as sheet music.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Staff {
+    pub clef: Setting,
+    /// Left out of the score of the whole song.
+    pub hidden: bool,
+    /// It has tablature under its notes.
+    pub tab: Option<Tab>,
 }
 
 fn nothing(db: &f32) -> bool {
@@ -310,6 +326,7 @@ impl Default for SessionPrefs {
             quantize_recorded: false,
             metronome_db: 0.0,
             folded: BTreeSet::new(),
+            staves: BTreeMap::new(),
             // Returning to where play began is what a musician working on a
             // passage wants — press play, listen, press stop, press play
             // again and hear the same thing. Staying put means every listen
@@ -439,6 +456,11 @@ pub enum PrefsCommand {
         track: TrackId,
         on: bool,
     },
+    #[cmd(title = "Set How a Track Is Written")]
+    SetStaff {
+        track: TrackId,
+        staff: Staff,
+    },
 }
 
 /// What actually changed. One per command — preferences fan out into nothing.
@@ -467,6 +489,7 @@ pub enum PrefsEvent {
     QuantizeRecordedChanged { on: bool },
     MetronomeLevelChanged { db: f32 },
     FoldedChanged { track: TrackId, on: bool },
+    StaffChanged { track: TrackId, staff: Staff },
 }
 
 impl SessionPrefs {
@@ -554,6 +577,10 @@ impl SessionPrefs {
                 self.set_folded(track, on);
                 PrefsEvent::FoldedChanged { track, on }
             }
+            PrefsCommand::SetStaff { track, staff } => {
+                self.set_staff(track, staff);
+                PrefsEvent::StaffChanged { track, staff }
+            }
             PrefsCommand::SetAudioPreview { on } => {
                 self.audio_preview = on;
                 PrefsEvent::AudioPreviewChanged { on }
@@ -614,7 +641,20 @@ impl SessionPrefs {
             PrefsEvent::QuantizeRecordedChanged { on } => self.quantize_recorded = on,
             PrefsEvent::MetronomeLevelChanged { db } => self.metronome_db = db,
             PrefsEvent::FoldedChanged { track, on } => self.set_folded(track, on),
+            PrefsEvent::StaffChanged { track, staff } => self.set_staff(track, staff),
         }
+    }
+
+    fn set_staff(&mut self, track: TrackId, staff: Staff) {
+        match staff == Staff::default() {
+            true => self.staves.remove(&track),
+            false => self.staves.insert(track, staff),
+        };
+    }
+
+    /// How a track is written as sheet music.
+    pub fn staff(&self, track: TrackId) -> Staff {
+        self.staves.get(&track).copied().unwrap_or_default()
     }
 
     fn set_folded(&mut self, track: TrackId, on: bool) {
@@ -737,6 +777,10 @@ mod tests {
             PrefsCommand::SetGridsLinked { on: true },
             PrefsCommand::SetSnapOn { on: true },
             PrefsCommand::SetFolded { track: TrackId(4), on: true },
+            PrefsCommand::SetStaff {
+                track: TrackId(4),
+                staff: Staff { hidden: true, ..Staff::default() },
+            },
         ] {
             for ev in p.apply(cmd) {
                 folded.fold(&ev);

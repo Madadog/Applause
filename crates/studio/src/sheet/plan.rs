@@ -53,6 +53,35 @@ pub struct Group {
     /// The middle of the line of words under them, down from the top of the
     /// system, if there are any.
     pub words: Option<f32>,
+    /// The tablature under those.
+    pub tab: Option<Strings>,
+}
+
+/// The lines of a tablature, a string to each.
+#[derive(Clone, Debug)]
+pub struct Strings {
+    /// The highest line, down from the top of the system, in staff spaces.
+    pub y: f32,
+    /// What each string is tuned to, the one by the thumb first, which is the
+    /// lowest line.
+    pub names: Vec<&'static str>,
+    pub capo: u8,
+}
+
+/// From one line of a tablature to the next: room for a number on each.
+const STRING_H: f32 = 1.5;
+/// Half a number of two digits.
+const WIDE: f32 = 1.1;
+
+impl Strings {
+    /// The line of a string, down from the top of the system.
+    pub fn line(&self, string: usize) -> f32 {
+        self.y + (self.names.len() - 1).saturating_sub(string) as f32 * STRING_H
+    }
+
+    pub fn bottom(&self) -> f32 {
+        self.line(0)
+    }
 }
 
 /// How tall a line of words is and how big its letters are, in staff spaces.
@@ -137,7 +166,19 @@ impl Frame {
                 *below += WORDS_H;
                 y + *below - WORDS_H * 0.5
             });
+            let tab = score.neck(w.track).map(|neck| {
+                // Clear of a stem down from the lowest note, or of the words, and
+                // with room for the capo.
+                let y = y + hangs.unwrap_or(0.0) + 2.2;
+                let names = (0..neck.strings()).map(|s| neck.name(s)).collect();
+                Strings { y, names, capo: neck.capo }
+            });
+            if let Some(tab) = &tab {
+                y = tab.bottom();
+                hangs = Some(1.2);
+            }
             f.groups.push(Group {
+                tab,
                 words,
                 track: w.track,
                 name: t.name.clone(),
@@ -147,6 +188,22 @@ impl Frame {
         }
         f.height = y + hangs.unwrap_or(1.5);
         f
+    }
+
+    /// How far down a system a track reaches: the last line of its last staff,
+    /// or of its tablature.
+    pub fn foot(&self, g: &Group) -> f32 {
+        match &g.tab {
+            Some(tab) => tab.bottom(),
+            None => self.staves[g.staves.end - 1].y + 4.0,
+        }
+    }
+
+    /// Whether a place down a system is in a tablature, where there is nothing
+    /// to write a note on.
+    pub fn in_tab(&self, y: f32) -> bool {
+        let tabs = self.groups.iter().filter_map(|g| g.tab.as_ref());
+        tabs.into_iter().any(|t| (t.y - 1.0..t.bottom() + 1.0).contains(&y))
     }
 
     /// The staff nearest to a place down a system, in staff spaces.
@@ -417,6 +474,18 @@ impl Plan {
                 c.right = c.right.max(half + HALF_HEAD);
             }
         }
+        // A number of two digits is wider than the note it is under.
+        for g in frame.groups.iter().filter(|g| g.tab.is_some()) {
+            let voices = (staves[g.staves.clone()].iter()).flat_map(|s| &s.written.voices);
+            for item in voices.flat_map(|v| &v.items) {
+                let mut heads = item.heads.iter().filter(|h| !h.tied_in);
+                let wide = heads.any(|h| score.place(g.track, h.id).is_some_and(|p| p.fret > 9));
+                if let Some(c) = cols.iter_mut().find(|c| wide && c.at == item.at) {
+                    c.left = c.left.max(WIDE - HALF_HEAD);
+                    c.right = c.right.max(WIDE + HALF_HEAD);
+                }
+            }
+        }
         let b = &score.bars()[bar];
         let time = b.new_metre.then(|| (b.metre.numer, b.metre.denom));
         let key = b.was.map(|was| (b.fifths, was));
@@ -428,6 +497,7 @@ impl Plan {
                 && m.tail == tail
                 && m.rests == rests
                 && m.words == words
+                && m.cols == cols
                 && (m.staves.iter().zip(&staves)).all(|(a, b)| Arc::ptr_eq(a, b));
             if same {
                 *of = stamp;

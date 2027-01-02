@@ -1805,6 +1805,19 @@ Besides the tools (1–4) and the keys above:
   notes spelled by the key and the chord. **Reading** has the shortest note to
   write and whether swing is straightened.
 - Drums — a drum track gets a percussion staff, read by its own drum map.
+- Tablature — **[GUI]** **Staves**, and the button at the end of a track's row:
+  strings and frets under its notes, on the screen, on paper and in MusicXML. A
+  track with the Strings instrument has that instrument's own strings, frets and
+  capo; any other has a guitar, or a bass if its notes are too low for one. Or one
+  of the instrument's tunings: guitars of six to eight strings, basses, banjo,
+  mandolin, ukulele and fiddles, with a **Capo**. Each string has its note at the
+  start of the line. With the clef left at Automatic a guitar and a bass are on
+  one staff, sounding an octave lower than written. The fingering is worked out for the whole part: open chords
+  where they are usually played, as little moving of the hand as will do, and a
+  note that rings on keeps its string. Pointing at a note says its string and
+  fret, or that these strings have not got it, and then it has no number. Click a
+  number to select its note. A fingering cannot be changed by hand, and there are
+  no signs for bends and slides.
 - Words — what is written on the notes stands in a line under the track's staves,
   a syllable to a moment, and the notes make room for it.
 - On paper — **[GUI]** **Export** on the sheet: **Score as PDF…** is the whole
@@ -1818,7 +1831,7 @@ Besides the tools (1–4) and the keys above:
   with no notes are left out.
 - For a notation program — **Score as MusicXML…** in the same place; also
   **[Menu]** File ▸ Export Score as MusicXML… (`project.export-musicxml`), with
-  its words.
+  its words, and the clefs, tracks and tablature chosen on the sheet.
 
 Editing uses the roll's own commands and undo. Changing a pitch leaves a note's
 timing as played; giving it a length puts it exactly where it is written. Other
@@ -1844,8 +1857,8 @@ letters only while writing. **[Menu]** Sheet has them all, and Play as Written.
 
 - Limits: two voices to a staff. A respelling cannot be kept: set the key or the
   chord. Keys are named by one pitch, so G♭ major shows as F♯ major. No
-  dynamics or slurs. What is hidden, the clefs and the layout are kept while the project is open,
-  not saved in it.
+  dynamics or slurs. The clefs, the tablature and what is left out are saved with
+  the project; the layout is kept while it is open.
 
 ## The library of loops: drums, bass, chords and bands
 
@@ -5105,7 +5118,7 @@ an audio strip's **in** button, the Audio Device dialog.
   the document and its recordings, not copies of imported audio). Saving, New
   or a normal quit clears it; after a crash the next start offers it back —
   Recover (as unsaved work that saves to its original file), Discard, or
-  Later. A copy counts as left by a crash when the lock its window held is free,
+  Later, and where there are several **Discard All…**, which asks once more. A copy counts as left by a crash when the lock its window held is free,
   so it is found after a restart of the machine as well.
 - A recording is on the disk as it is made — into the autosave's folder, a
   fraction of a second behind, and after a crash it is back on its track: sound,

@@ -322,6 +322,18 @@ impl Page<'_> {
                 }
             }
         }
+        for n in spot.numbers(line).filter(|n| self.live(n.head.id)) {
+            let (dx, dy) = ((n.at.x - p.x).abs() / sp, (n.at.y - p.y).abs() / sp);
+            let d = dx + dy;
+            if dx < 0.9 && dy < 0.75 && best.as_ref().is_none_or(|(b, _)| d < *b) {
+                let hit = Hit {
+                    head: *n.head,
+                    track: n.group.track,
+                    at: spot.score.bars()[n.bar].at + n.head.at,
+                };
+                best = Some((d, hit));
+            }
+        }
         best.map(|(_, h)| h)
     }
 
@@ -369,7 +381,20 @@ impl Page<'_> {
         let beat = (b.metre.beats.iter())
             .rposition(|x| x.at <= h.at - b.at)
             .map_or(1, |i| i + 1);
-        format!("{name}\nbar {}, beat {beat}", b.n)
+        let group = spot.frame.groups.iter().find(|g| g.track == h.track);
+        let tab = group.and_then(|g| g.tab.as_ref());
+        let fret = match (tab, spot.score.place(h.track, h.head.id)) {
+            (None, _) => String::new(),
+            (Some(t), Some(p)) => {
+                let string = t.names.len() - p.string as usize;
+                format!("\nstring {string}, {}", match p.fret {
+                    0 => "open".to_string(),
+                    n => format!("fret {n}"),
+                })
+            }
+            (Some(_), None) => "\nnot to be had on these strings".into(),
+        };
+        format!("{name}\nbar {}, beat {beat}{fret}", b.n)
     }
 
     // -- writing -----------------------------------------------------------
@@ -379,6 +404,9 @@ impl Page<'_> {
         let l = self.line_at(spot, p)?;
         let line = &spot.lines[l];
         let y = (p.y - spot.canvas.min.y - line.y) / spot.sp;
+        if spot.frame.in_tab(y) {
+            return None;
+        }
         let staff = spot.frame.nearest(y)?;
         let pos = 8 - ((p.y - spot.top(line, staff)) / (spot.sp * 0.5)).round() as i16;
         let x = p.x - spot.canvas.min.x;

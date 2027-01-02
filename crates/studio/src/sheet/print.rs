@@ -210,6 +210,7 @@ impl Page<'_> {
             self.bar_lines(&mut pen, spot, line, &c);
             self.music(&mut pen, spot, line, &c);
             self.words(&mut pen, spot, line, &c);
+            self.strings(&mut pen, spot, line, &c);
             self.heads(&mut pen, spot, line, &c, line.x);
             if spot.frame.groups.len() > 1 {
                 let area = Rect::from_min_max(pos2(names, 0.0), pos2(line.x - 14.0, 1.0));

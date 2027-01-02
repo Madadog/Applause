@@ -110,6 +110,7 @@ fn written(c: &Ctx) -> (Vec<ops::notes::Group>, Score) {
             want.push(Want {
                 track: g.track,
                 setting: Setting::Auto,
+                neck: None,
             });
         }
     }

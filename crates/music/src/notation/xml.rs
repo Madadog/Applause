@@ -288,10 +288,12 @@ impl Song<'_> {
 fn measure(out: &mut String, b: usize, bars: &[Bar], part: &mut Part, song: &mut Song) {
     let staves = part.clefs().len();
     let drums = part.is_drums();
+    let strings = part.neck().map_or(0, |n| n.strings());
     let len = bars[b].len;
     let mut written = false;
     let shown: Vec<_> = (0..staves).map(|s| part.bar(b, s, bars)).collect();
     song.turn(&shown);
+    let part = &*part;
     for (staff, bar) in shown.iter().enumerate() {
         for (v, voice) in bar.written.voices.iter().enumerate() {
             if std::mem::replace(&mut written, true) {
@@ -301,6 +303,8 @@ fn measure(out: &mut String, b: usize, bars: &[Bar], part: &mut Part, song: &mut
                 voice: staff * 4 + v + 1,
                 staff: (staves > 1).then_some(staff + 1),
                 drums,
+                part,
+                strings,
             };
             for i in 0..voice.items.len() {
                 let end = voice.items.get(i + 1).map_or(len, |n| n.at);
@@ -310,10 +314,13 @@ fn measure(out: &mut String, b: usize, bars: &[Bar], part: &mut Part, song: &mut
     }
 }
 
-struct Who {
+struct Who<'a> {
     voice: usize,
     staff: Option<usize>,
     drums: bool,
+    part: &'a Part,
+    /// How many strings it is played on, if it is tablature too.
+    strings: usize,
 }
 
 fn item(out: &mut String, voice: &Voice, i: usize, ticks: i64, who: &Who, song: &Song) {
@@ -470,6 +477,14 @@ fn tail(
     }
     if item.short && first {
         says.push_str("<articulations><staccato/></articulations>");
+    }
+    // The first string is the one that sounds highest, as they lie.
+    if let Some(p) = head.and_then(|(_, h)| who.part.place(h.id).filter(|_| !h.tied_in)) {
+        let (string, fret) = (who.strings - p.string as usize, p.fret);
+        let _ = write!(
+            says,
+            "<technical><string>{string}</string><fret>{fret}</fret></technical>"
+        );
     }
     if !says.is_empty() {
         let _ = write!(out, "<notations>{says}</notations>");

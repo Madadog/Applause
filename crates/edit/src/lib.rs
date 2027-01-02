@@ -56,6 +56,7 @@ pub mod keymap;
 pub mod learn;
 pub mod looping;
 pub mod loops;
+pub mod neck;
 pub mod ops;
 pub mod palette;
 pub mod pass;
