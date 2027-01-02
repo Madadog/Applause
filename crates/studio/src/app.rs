@@ -393,6 +393,8 @@ pub struct App {
     in_place: Option<in_place::InPlace>,
     /// The Export window — see [`crate::export`].
     pub export: crate::export::Window,
+    /// The song's chord sheet — see [`crate::chart`].
+    pub chart: crate::chart::Window,
     /// A song being made of a loop — see [`crate::form`].
     pub form: crate::form::Window,
     /// A lane being drawn from a sound — see [`crate::sound_lane`].
@@ -615,6 +617,7 @@ impl App {
             locations: false,
             in_place: None,
             export: Default::default(),
+            chart: Default::default(),
             form: Default::default(),
             sound_lane: Default::default(),
             visualiser: Default::default(),
@@ -1449,6 +1452,10 @@ impl App {
                     if id == verbs::SCORE_PDF || id == verbs::PARTS_PDF =>
                 {
                     self.print_score(std::path::Path::new(&path), id == verbs::PARTS_PDF);
+                    continue;
+                }
+                Intent::Action(id, Some(Value::Text(path))) if id == verbs::CHORDS_PDF => {
+                    self.print_chords(std::path::Path::new(&path));
                     continue;
                 }
                 // The sound is taken when it is asked for, not when the file
@@ -4670,6 +4677,7 @@ impl App {
             "view.detach-piano" => self.roll_detached = !self.roll_detached,
             "audio.preferences" => self.prefs_ui.open = !self.prefs_ui.open,
             "project.recent" => self.recent.toggle(),
+            "project.chord-sheet" => self.chart.open = !self.chart.open,
             "section.make-song" => {
                 let span = self.driver.edit.selection.span();
                 self.form.toggle(self.session.document(), span);
@@ -6654,7 +6662,11 @@ impl App {
         let seconds = self.settings.even_in_seconds;
         self.view.even_in_seconds(seconds.then_some(tempo));
         // Not at all where none of it is shown: the song is then nobody's to read.
-        let wanted = self.settings.harmony.any() || self.sheet_showing() || self.loops_wanted() || self.sidebar.open;
+        let wanted = self.settings.harmony.any()
+            || self.sheet_showing()
+            || self.loops_wanted()
+            || self.sidebar.open
+            || self.chart.open;
         let heard = match wanted {
             true => self.harmony.look(&self.session, ui.ctx()),
             false => Default::default(),
@@ -7080,6 +7092,7 @@ impl App {
         intents.extend(self.history.show(ui, &self.session));
         self.export_window(ui);
         self.form_window(ui);
+        self.chart_window(ui);
         intents.extend(self.sound_lane_window(ui));
         intents.extend(self.visualiser_window(ui));
         intents.extend(self.loop_window(ui));

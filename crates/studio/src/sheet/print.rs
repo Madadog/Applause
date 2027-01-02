@@ -160,7 +160,7 @@ pub fn pdf(
 const INK: Color32 = Color32::BLACK;
 
 /// What is drawn on a page of this size, as shapes.
-fn draw(ctx: &egui::Context, area: Rect, mut with: impl FnMut(&Painter)) -> Vec<egui::Shape> {
+pub(crate) fn draw(ctx: &egui::Context, area: Rect, mut with: impl FnMut(&Painter)) -> Vec<egui::Shape> {
     let mut input = egui::RawInput {
         screen_rect: Some(area),
         ..egui::RawInput::default()

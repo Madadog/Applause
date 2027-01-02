@@ -98,6 +98,14 @@ pub fn places(text: &str) -> Vec<Place> {
     out
 }
 
+/// The places that begin a line, as the chord sheet reads them.
+pub fn spoken(text: &str, tempo: &TempoMap) -> Vec<applause_edit::chart::Spoken> {
+    let line = |p: &Place| text[..p.at.start].rfind('\n').map_or(0, |i| i + 1);
+    let all = places(text).into_iter();
+    let heads = all.filter(|p| text[line(p)..p.at.start].trim().is_empty());
+    heads.map(|p| (line(&p), p.at.end, p.time(tempo))).collect()
+}
+
 /// What belongs to the place that `now` is in: from the line where that place is written
 /// to the line of the next.
 fn lit(text: &str, places: &[Place], tempo: &TempoMap, now: MusicalTime) -> Option<Range<usize>> {

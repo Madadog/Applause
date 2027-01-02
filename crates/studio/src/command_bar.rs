@@ -603,7 +603,7 @@ pub const MENUS: &[Menu] = &[
                 "project.close-tab",
             ]),
             // What is written down with it.
-            Group::ids(&["view.toggle-notepad"]),
+            Group::ids(&["view.toggle-notepad", "project.chord-sheet"]),
             // What comes into the project…
             Group::ids(&["project.import-midi", "project.import-daw", "clip.import-wav"]),
             // …and where to look for it…
@@ -614,6 +614,7 @@ pub const MENUS: &[Menu] = &[
                 "project.export-midi",
                 "project.export-score-pdf",
                 "project.export-parts-pdf",
+                "project.export-chords-pdf",
                 "project.export-musicxml",
                 "project.export-daw",
                 "file.export-wav",

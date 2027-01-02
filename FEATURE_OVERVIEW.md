@@ -233,6 +233,21 @@ typing a number into a prompt is [Menu] even though the result is drawn.
     the words can be sung from the screen. For that the place begins its line.
   - Typing that goes on without a pause of two seconds is one step of undo. No fonts, no
     pictures, and no words sung by themselves: the words on notes are their own.
+- **Chord Sheet** — **[GUI]** File ▸ Chord Sheet… (`project.chord-sheet`): the song on a page
+  for the people who are to play it, in a window as it will be on paper. Each section of the
+  song has its name, its bars in rows of four with the chords where they come, and its words.
+  Bars that go round are written once between repeat signs, with how often.
+  - The chords are those of the chord lane, heard or set by hand; a bar without one says
+    N.C. The title is the project's name, and under it are the key, the tempo and the meter;
+    another key or meter later on is said at the bar it begins in.
+  - **Words** come from the notepad: what is under the name of a section on a line of its own
+    (*Chorus* is for every chorus that has no words of its own), or under a place such as
+    "bar 9". What stands above the first of those is left out.
+  - **Capo** writes the chords to play with one at that fret, and **Numbers** the step of the
+    key each chord is on (1, 4, 6m), counted from the keynote in minor keys too.
+  - **Export PDF…** (also File ▸ Export Chord Sheet as PDF…, `project.export-chords-pdf`), on
+    A4 or Letter as the score is, or **Copy as Text** for a message. Words are not set over
+    the chords they fall on, and nothing can be changed on the page itself.
 - Health — **[GUI]** DSP load always, xruns when nonzero, and what a recording
   lost (frames / MIDI events / whole takes) when nonzero, beside the device.
 

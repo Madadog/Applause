@@ -139,16 +139,50 @@ impl App {
         }
     }
 
+    /// The song's chords and keys, worked out now if nobody has yet.
+    fn harmony_now(&self) -> std::sync::Arc<applause_edit::harmony::Analysis> {
+        let heard = self.harmony.heard();
+        match heard.keys.is_empty() && heard.chords.is_empty() {
+            true => std::sync::Arc::new(applause_edit::harmony::of(self.session.document())),
+            false => heard,
+        }
+    }
+
+    /// The chord sheet, if it is open.
+    pub(super) fn chart_window(&mut self, ui: &mut egui::Ui) {
+        use crate::chart::Asked;
+        let (title, paper) = (self.project_name(), self.paper());
+        let heard = self.harmony.heard();
+        let asked = self.chart.show(ui, self.session.document(), &heard, &title, paper);
+        match asked {
+            Asked::Nothing => {}
+            Asked::Pdf => self.dispatch(vec![Intent::act(crate::verbs::CHORDS_PDF)]),
+            Asked::Copy => {
+                let chart = crate::chart::of(self.session.document(), &heard, &self.chart.how);
+                ui.ctx().copy_text(chart.text(&title));
+                self.status = "The chord sheet is on the clipboard as text".into();
+            }
+        }
+    }
+
+    /// Write the chord sheet to a PDF, with the capo and the rest as in its window.
+    pub(super) fn print_chords(&mut self, to: &Path) {
+        let heard = self.harmony_now();
+        let chart = crate::chart::of(self.session.document(), &heard, &self.chart.how);
+        let file = crate::chart::pdf(&chart, &self.project_name(), self.paper());
+        self.status = match std::fs::write(to, file) {
+            Ok(()) => format!("Exported {}", to.display()),
+            Err(e) => format!("Could not write {}: {e}", to.display()),
+        };
+    }
+
     /// Write the song's sheet music to a PDF, or one for each of its tracks
     /// into a folder, with the clefs and the tracks chosen on the sheet.
     pub(super) fn print_score(&mut self, to: &Path, each: bool) {
         self.sheet.paper = self.paper();
         self.sheet.staves.clone_from(&self.session.prefs().staves);
         let doc = self.session.document();
-        let mut heard = self.harmony.heard();
-        if heard.keys.is_empty() && heard.chords.is_empty() {
-            heard = std::sync::Arc::new(applause_edit::harmony::of(doc));
-        }
+        let heard = self.harmony_now();
         let want = print::players(doc, self.sheet.everyone(doc));
         if want.is_empty() {
             self.status = "There are no notes on the tracks the sheet shows".into();

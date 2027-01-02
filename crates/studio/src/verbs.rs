@@ -115,6 +115,8 @@ verbs! {
     // A list with dates and a search is a window, so it is this frontend's;
     // what comes out of it is an ordinary `project.open`.
     "project.recent"      => "Open Recent…",
+    // The song on a page, as a band plays from it.
+    "project.chord-sheet" => "Chord Sheet…",
     // What kind of file, how loud and how much of the song: a window.
     "project.export-audio" => "Export Audio…",
     // Several projects open at once is something a window does — see
@@ -301,6 +303,8 @@ fn save_point() -> Action {
 /// Performed by `App::print_score`, since the pages are drawn as the window's.
 pub const SCORE_PDF: &str = "project.export-score-pdf";
 pub const PARTS_PDF: &str = "project.export-parts-pdf";
+/// The chord sheet, as it is written in its window.
+pub const CHORDS_PDF: &str = "project.export-chords-pdf";
 
 fn score_pdfs(r: &mut Registry) {
     let plays = |c: &applause_edit::action::Ctx| {
@@ -331,6 +335,17 @@ fn score_pdfs(r: &mut Registry) {
             prompt: "Folder for the parts",
             default: None,
             picking: Picking::directory("Export"),
+        }),
+    );
+    r.add(
+        Action::new(CHORDS_PDF, "Export Chord Sheet as PDF…", p, |_| {
+            Outcome::request(Request::App(CHORDS_PDF))
+        })
+        .when(|c| applause_edit::ops::form::stretch(c.doc, None).is_some())
+        .asking(ActionParam::Path {
+            prompt: "Export to (.pdf)",
+            default: None,
+            picking: Picking::save("Export", &["pdf"]),
         }),
     );
 }

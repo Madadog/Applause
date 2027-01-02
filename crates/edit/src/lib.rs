@@ -12,6 +12,7 @@
 //!
 //! | | |
 //! |---|---|
+//! | [`chart`] | the song on a page, as a band plays from it. |
 //! | [`Selection`] | one value holding every kind at once, with one [`prune`](Selection::prune). |
 //! | [`Focus`] | which surface the keyboard talks to, and which action namespaces it owns. |
 //! | [`Clipboard`] | one typed buffer: the last copy wins. |
@@ -46,6 +47,7 @@ use applause_one_build as _;
 
 pub mod action;
 pub mod actions;
+pub mod chart;
 pub mod clipboard;
 pub mod drive;
 pub mod drums;

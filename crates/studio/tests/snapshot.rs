@@ -1284,6 +1284,33 @@ fn a_song_is_made_of_a_loop_in_a_grid() {
 }
 
 #[test]
+fn a_chord_sheet_has_the_parts_their_bars_and_their_words() {
+    use applause_model::ids::MarkerId;
+    use applause_model::marker::MarkerCommand;
+    use applause_time::MusicalTime;
+    let mut app = App::mix();
+    app.mixer = false;
+    let text = "Verse\nNobody told me it was late\nNobody left the light on\n\n\
+                Chorus\nHome, home by the long way round";
+    let words = applause_model::words::WordsCommand::Set { text: text.into() };
+    let marks = [(0, "Verse"), (4, "Chorus"), (6, "End")].into_iter().enumerate();
+    let marks = marks.map(|(i, (bar, name))| {
+        let (id, at) = (MarkerId(900 + i as u64), MusicalTime::BEAT * (4 * bar));
+        MarkerCommand::Add { id, at, name: name.into() }.into()
+    });
+    app.session.edit_all(marks.chain([words.into()]).collect::<Vec<_>>());
+    app.perform_own("project.chord-sheet");
+    let mut h = harness(app);
+    // The chords are worked out beside the window.
+    for _ in 0..40 {
+        h.step();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    h.run();
+    snapshot(&mut h, "chord-sheet");
+}
+
+#[test]
 fn two_mixes_have_a_switch_on_the_master() {
     let mut app = App::demo(Shape::demo());
     app.session.edit_all([applause_model::routing::RoutingCommand::SwapMix.into()]);

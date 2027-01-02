@@ -190,6 +190,7 @@ per_project! {
         graph: crate::graph::Graph,
         sound_lane: crate::sound_lane::Window,
         form: crate::form::Window,
+        chart: crate::chart::Window,
         faces: crate::faces::Faces,
     }
     machine: {
