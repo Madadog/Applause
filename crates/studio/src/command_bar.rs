@@ -1266,6 +1266,7 @@ pub const MENUS: &[Menu] = &[
                 "view.toggle-history",
                 "view.toggle-notepad",
                 "view.insert-",
+                "view.keep-chain",
                 "view.close-plugin-windows",
                 "view.browse-",
                 "view.edit-loop",
