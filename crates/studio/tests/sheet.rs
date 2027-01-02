@@ -538,3 +538,122 @@ fn words_have_a_line_of_their_own_under_the_notes() {
     act(&mut h, "note.unwrite");
     assert_eq!(spot(&h).frame.height, tall);
 }
+
+/// What one letter after another of a page's text says, by the fonts' own
+/// account of themselves, and how many pages there are.
+fn read_pdf(path: &std::path::Path) -> (String, usize) {
+    let file = std::fs::read(path).expect("it was written");
+    assert!(file.starts_with(b"%PDF-1.4"));
+    let text = String::from_utf8_lossy(&file);
+    // Every object is where the table at the end says.
+    let start = text.rsplit("startxref\n").next().unwrap();
+    let start: usize = start.lines().next().unwrap().parse().unwrap();
+    let table = std::str::from_utf8(&file[start..]).unwrap();
+    let places = table.lines().filter(|l| l.ends_with(" 00000 n "));
+    let mut streams = Vec::new();
+    for (i, l) in places.enumerate() {
+        let at: usize = l[..10].parse().unwrap();
+        let what = &file[at..];
+        assert!(what.starts_with(format!("{} 0 obj\n", i + 1).as_bytes()));
+        let end = what.windows(6).position(|w| w == b"endobj").unwrap();
+        let begun = what[..end].windows(7).position(|w| w == b"stream\n");
+        streams.push(begun.map_or(String::new(), |b| {
+            let packed = &what[b + 7..end];
+            let out = miniz_oxide::inflate::decompress_to_vec_zlib(packed);
+            String::from_utf8(out.expect("it unpacks")).unwrap()
+        }));
+    }
+    let says: std::collections::BTreeMap<String, Vec<char>> = (text.lines())
+        .filter(|l| l.contains("/Subtype /Type3"))
+        .enumerate()
+        .map(|(i, l)| {
+            let map = l.split("/ToUnicode ").nth(1).unwrap();
+            let map: usize = map.split(' ').next().unwrap().parse().unwrap();
+            let chars = streams[map - 1].lines().filter(|l| l.matches('<').count() == 2);
+            let chars = chars.filter(|l| !l.contains("begin")).map(|l| {
+                let hex = l.rsplit('<').next().unwrap().trim_end_matches('>');
+                char::from_u32(u32::from_str_radix(hex, 16).unwrap_or(0)).unwrap_or('?')
+            });
+            (i.to_string(), chars.collect())
+        })
+        .collect();
+    let names = text.lines().find(|l| l.starts_with("<< /") && l.contains(".0 "));
+    let names = names.unwrap().split('/').skip(1);
+    let order: Vec<&str> = names.map(|n| n.split(' ').next().unwrap()).collect();
+    let mut out = String::new();
+    for page in streams.iter().filter(|s| s.contains(" Tf\n")) {
+        let mut font = 0;
+        for l in page.lines() {
+            if let Some(name) = l.strip_suffix(" Tf") {
+                let name = name[1..].split(' ').next().unwrap();
+                font = order.iter().position(|o| *o == name).unwrap();
+            } else if let Some(c) = l.strip_suffix("> Tj") {
+                let i = usize::from_str_radix(&c[c.len() - 2..], 16).unwrap();
+                out.push(says[&font.to_string()][i]);
+            } else if l == "ET" {
+                out.push('\n');
+            }
+        }
+    }
+    (out, text.matches("/Type /Page /").count())
+}
+
+#[test]
+fn the_score_is_printed_with_its_words_and_each_player_has_a_part() {
+    let mut h = open(App::recital());
+    // Two letters that the font draws as one, and a sign from another font.
+    let first = h.state().session.document().tracks[0].id;
+    h.state_mut().driver.edit.selection.select_track(first);
+    (h.state_mut()).dispatch(vec![Intent::act_with(
+        "track.rename-selected",
+        applause_edit::Value::Text("Fine fife → high".into()),
+    )]);
+    h.run();
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("all.pdf");
+    let path = |p: &std::path::Path| applause_edit::Value::Text(p.to_string_lossy().into_owned());
+    let say = |h: &mut H, id: &str, to: &std::path::Path| {
+        let intent = Intent::act_with(id, path(to));
+        h.state_mut().dispatch(vec![intent]);
+        h.run();
+    };
+    say(&mut h, "project.export-score-pdf", &to);
+    let (text, pages) = read_pdf(&to);
+    let doc = h.state().session.document();
+    let players: Vec<String> = (doc.tracks.iter())
+        .filter(|t| t.clips.iter().any(|c| !c.notes.is_empty()))
+        .map(|t| t.name.to_string())
+        .collect();
+    assert!(players.len() > 1 && pages > 0);
+    for name in &players {
+        assert!(text.contains(name.as_str()), "{name} is beside its staves");
+    }
+    // A clef and a notehead, from the music font.
+    assert!(text.contains('\u{E050}') && text.contains('\u{E0A4}'));
+
+    // One left out on the sheet has no part either.
+    let gone = doc.tracks.iter().find(|t| t.name == players[0].as_str()).unwrap().id;
+    h.state_mut().sheet.hidden.insert(gone);
+    let parts = dir.path().join("parts");
+    std::fs::create_dir(&parts).unwrap();
+    say(&mut h, "project.export-parts-pdf", &parts);
+    let mut files: Vec<_> = std::fs::read_dir(&parts).unwrap().map(|f| f.unwrap().path()).collect();
+    files.sort();
+    assert_eq!(files.len(), players.len() - 1, "{}", h.state().status);
+    for name in &players[1..] {
+        let file = files.iter().find(|f| f.to_string_lossy().contains(name.as_str()));
+        let (text, _) = read_pdf(file.expect("a file with the player's name"));
+        let others = players.iter().filter(|o| *o != name && !name.contains(o.as_str()));
+        assert!(text.contains(name.as_str()));
+        for other in others {
+            assert!(!text.contains(other.as_str()), "{other} is not in {name}'s");
+        }
+    }
+    if let Some(keep) = std::env::var_os("KEEP_PDFS") {
+        let keep = std::path::PathBuf::from(keep);
+        std::fs::copy(&to, keep.join("all.pdf")).unwrap();
+        for f in files {
+            std::fs::copy(&f, keep.join(f.file_name().unwrap())).unwrap();
+        }
+    }
+}

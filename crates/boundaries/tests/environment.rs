@@ -168,7 +168,7 @@ const ASKERS: &[(&str, &str)] = &[
     ),
     (
         "crates/studio/src/app.rs",
-        "HOME, to write the settings path as ~/… (App::adopt_machine)",
+        "HOME, to write the settings path as ~/…, and the country, for its paper (App::adopt_machine)",
     ),
     (
         "crates/studio/src/files.rs",

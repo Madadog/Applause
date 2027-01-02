@@ -41,6 +41,7 @@ mod hand;
 pub mod keys;
 mod paint;
 pub mod plan;
+pub mod print;
 mod tools;
 pub use tools::LENGTHS;
 pub mod write;
@@ -72,6 +73,8 @@ pub struct State {
     pub pages: bool,
     /// From one staff line to the next, in points.
     pub size: f32,
+    /// What a PDF of it is for. The settings keep it.
+    pub paper: crate::pdf::Paper,
     pub look: Look,
     pub clefs: BTreeMap<TrackId, Setting>,
     /// Tracks left out of the whole score.
@@ -94,6 +97,7 @@ impl Default for State {
             on: false,
             pages: false,
             size: SIZE,
+            paper: crate::pdf::Paper::default(),
             look: Look::default(),
             clefs: BTreeMap::new(),
             hidden: BTreeSet::new(),
@@ -154,6 +158,8 @@ pub struct Spot {
     followed: Option<usize>,
     /// Show empty bars after the last one of a page.
     blank: bool,
+    /// It is for a printer, which has no pixels to keep to.
+    paper: bool,
 }
 
 impl Default for Spot {
@@ -170,6 +176,7 @@ impl Default for Spot {
             grab: hand::Grab::default(),
             followed: None,
             blank: false,
+            paper: false,
         }
     }
 }
@@ -202,7 +209,15 @@ impl Spot {
     /// The top line of a staff, on the screen, on a whole pixel.
     fn top(&self, line: &Line, staff: usize) -> f32 {
         let y = self.frame.staves.get(staff).map_or(0.0, |s| s.y);
-        (self.canvas.min.y + line.y + y * self.sp).round()
+        self.snap(self.canvas.min.y + line.y + y * self.sp)
+    }
+
+    fn snap(&self, v: f32) -> f32 {
+        if self.paper {
+            v
+        } else {
+            v.round()
+        }
     }
 }
 

@@ -599,6 +599,10 @@ pub struct Settings {
     /// Whether a recording that is stretched for the first time keeps its pitch, or goes
     /// lower and higher like a tape: what was chosen last.
     pub keep_pitch: bool,
+    /// What sheet music is printed on, if it has been chosen: what the country uses
+    /// if not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper: Option<crate::pdf::Paper>,
     /// What a new MIDI track gets in its instrument slot; `None` leaves it
     /// empty. Out of the box it is the built-in synth: a track that makes no
     /// sound when its first note is drawn is the wrong first thing to meet.
@@ -777,6 +781,7 @@ impl Default for Settings {
             scale: 1.0,
             roll_tools: Tools::default(),
             keep_pitch: true,
+            paper: None,
             default_instrument: Some(PluginRef::Builtin(BuiltinId::PolySynth)),
             colour_new_tracks: true,
             bindings: Keymap::default(),

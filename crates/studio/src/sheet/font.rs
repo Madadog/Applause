@@ -36,6 +36,8 @@ pub struct Pen {
     signs: HashMap<(char, u32), (Arc<Galley>, Vec2)>,
     /// How many points a staff space is.
     pub sp: f32,
+    /// It draws for a printer: in lines, where the screen takes triangles.
+    pub paper: bool,
     shapes: Vec<Shape>,
 }
 
@@ -50,6 +52,7 @@ impl Pen {
             family: known.then_some(family),
             signs: HashMap::new(),
             sp,
+            paper: false,
             shapes: Vec::new(),
         }
     }
@@ -122,8 +125,16 @@ impl Pen {
         };
         let thick = self.sp * 0.22 * bow.signum();
         let (inner, outer) = (curve(bow - thick), curve(bow));
-        let mut mesh = Mesh::default();
         const STEPS: u32 = 12;
+        if self.paper {
+            let on = |c: &CubicBezierShape, i: u32| c.sample(i as f32 / STEPS as f32);
+            let points = (0..=STEPS).map(|i| on(&outer, i));
+            let back = (0..=STEPS).rev().map(|i| on(&inner, i));
+            let points = points.chain(back).collect();
+            (self.shapes).push(Shape::convex_polygon(points, colour, Stroke::NONE));
+            return;
+        }
+        let mut mesh = Mesh::default();
         for i in 0..=STEPS {
             let t = i as f32 / STEPS as f32;
             mesh.colored_vertex(inner.sample(t), colour);

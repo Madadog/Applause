@@ -1797,8 +1797,16 @@ Besides the tools (1–4) and the keys above:
 - Drums — a drum track gets a percussion staff, read by its own drum map.
 - Words — what is written on the notes stands in a line under the track's staves,
   a syllable to a moment, and the notes make room for it.
-- Export — **[GUI]** **Export…** on the sheet; also **[Menu]** File ▸ Export
-  Score as MusicXML… (`project.export-musicxml`), for a notation program, with
+- On paper — **[GUI]** **Export** on the sheet: **Score as PDF…** is the whole
+  song with its title, **A PDF for Each Player…** a file for every track into a
+  folder, each with that track's music, the chord names and the markers. Also
+  **[Menu]** File ▸ Export Score as PDF… (`project.export-score-pdf`) and Export
+  a PDF for Each Player… (`project.export-parts-pdf`). With the clefs, tracks and
+  readings chosen on the sheet, on A4 or US Letter (chosen there too). Lines and
+  letters, not pictures: sharp at any size, and the words can be searched. Tracks
+  with no notes are left out.
+- For a notation program — **Score as MusicXML…** in the same place; also
+  **[Menu]** File ▸ Export Score as MusicXML… (`project.export-musicxml`), with
   its words.
 
 Editing uses the roll's own commands and undo. Changing a pitch leaves a note's
@@ -1825,8 +1833,9 @@ letters only while writing. **[Menu]** Sheet has them all, and Play as Written.
 
 - Limits: two voices to a staff. A respelling cannot be kept: set the key or the
   chord. Keys are named by one pitch, so G♭ major shows as F♯ major. No
-  dynamics, slurs, printing or PDF. What is hidden, the clefs and the layout are
-  kept while the project is open, not saved in it.
+  dynamics or slurs, and the empty bars of a part are written out one by one.
+  What is hidden, the clefs and the layout are kept while the project is open,
+  not saved in it.
 
 ## The library of loops: drums, bass, chords and bands
 

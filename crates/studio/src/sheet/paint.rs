@@ -12,14 +12,14 @@ use super::{Page, Spot, State};
 use crate::theme;
 
 /// The colours of a page, from the theme's.
-struct Inks {
+pub(super) struct Inks {
     ink: Color32,
     staff: Color32,
     /// What belongs to clips that are not being edited.
     faint: Color32,
 }
 
-fn inks() -> Inks {
+pub(super) fn inks() -> Inks {
     let (ink, paper) = (theme::text(), theme::roll_white());
     Inks {
         ink,
@@ -151,7 +151,7 @@ impl Page<'_> {
         (top, bottom)
     }
 
-    fn staves(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks) {
+    pub(super) fn staves(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks) {
         let (a, z) = (line.x, line.end(spot.sp));
         let left = spot.canvas.min.x;
         for s in 0..spot.frame.staves.len() {
@@ -159,7 +159,7 @@ impl Page<'_> {
         }
     }
 
-    fn bar_lines(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks) {
+    pub(super) fn bar_lines(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks) {
         let sp = spot.sp;
         let left = spot.canvas.min.x;
         let last = spot.score.music();
@@ -168,7 +168,7 @@ impl Page<'_> {
             let top = spot.top(line, g.staves.start);
             let bottom = spot.top(line, g.staves.end - 1) + sp * 4.0;
             for p in &line.bars {
-                let x = (left + p.x + p.laid.w * sp).round();
+                let x = spot.snap(left + p.x + p.laid.w * sp);
                 let at = |x: f32| [pos2(x, top), pos2(x, bottom)];
                 if p.bar + 1 == last {
                     // The end: a thin line and a thick one.
@@ -183,7 +183,7 @@ impl Page<'_> {
             }
         }
         if self.pages && spot.frame.staves.len() > 1 {
-            let x = (left + line.x).round();
+            let x = spot.snap(left + line.x);
             let (top, bottom) = (
                 spot.top(line, 0),
                 spot.top(line, spot.frame.staves.len() - 1) + sp * 4.0,
@@ -193,7 +193,7 @@ impl Page<'_> {
     }
 
     /// Notes, rests, beams and everything else inside the bars.
-    fn music(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks) {
+    pub(super) fn music(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks) {
         let sp = spot.sp;
         let seen = spot.canvas.expand(sp * 6.0);
         let bars = spot.score.bars();
@@ -227,7 +227,7 @@ impl Page<'_> {
 
     /// What is written on the notes, in a line under the staves of each track
     /// and each under its note.
-    fn words(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks) {
+    pub(super) fn words(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks) {
         let sp = spot.sp;
         let seen = spot.canvas.expand(sp * 2.0).y_range();
         for (i, g) in spot.frame.groups.iter().enumerate() {
@@ -264,7 +264,7 @@ impl Page<'_> {
 
     /// The clefs and key signatures at the start of a line, at `x` on the
     /// screen.
-    fn heads(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks, x: f32) {
+    pub(super) fn heads(&self, pen: &mut Pen, spot: &Spot, line: &Line, c: &Inks, x: f32) {
         let Some(first) = line.bars.first() else {
             return;
         };
@@ -283,7 +283,7 @@ impl Page<'_> {
     }
 
     /// Track names, each beside its staves, to the right edge of `area`.
-    fn names(&self, pen: &mut Pen, spot: &Spot, line: &Line, area: Rect) {
+    pub(super) fn names(&self, pen: &mut Pen, spot: &Spot, line: &Line, area: Rect) {
         let sp = spot.sp;
         for g in &spot.frame.groups {
             let top = spot.top(line, g.staves.start);
@@ -358,7 +358,7 @@ impl Page<'_> {
     }
 
     /// Chord names over a line, centred on `y`.
-    fn chords(&self, pen: &mut Pen, spot: &Spot, line: &Line, y: f32) {
+    pub(super) fn chords(&self, pen: &mut Pen, spot: &Spot, line: &Line, y: f32) {
         let bars = spot.score.bars();
         let (Some(a), Some(z)) = (line.bars.first(), line.bars.last()) else {
             return;
@@ -398,7 +398,7 @@ impl Page<'_> {
 
     /// Markers, tempo changes and bar numbers over a line, centred on `y`.
     /// Every bar is numbered on a ruler; a line of a page numbers its first.
-    fn landmarks(&self, pen: &mut Pen, spot: &Spot, line: &Line, y: f32, every: bool) {
+    pub(super) fn landmarks(&self, pen: &mut Pen, spot: &Spot, line: &Line, y: f32, every: bool) {
         let bars = spot.score.bars();
         let left = spot.canvas.min.x;
         let mut free = f32::MIN;
@@ -583,9 +583,11 @@ fn chords_next(
 
 /// The five lines of a staff.
 fn lines(pen: &mut Pen, a: f32, b: f32, top: f32, colour: Color32) {
+    // A pixel, or what engravers print.
+    let w = if pen.paper { pen.sp * 0.13 } else { 1.0 };
     for i in 0..5 {
         let y = top + i as f32 * pen.sp;
-        pen.line(pos2(a, y), pos2(b, y), 1.0, colour);
+        pen.line(pos2(a, y), pos2(b, y), w, colour);
     }
 }
 

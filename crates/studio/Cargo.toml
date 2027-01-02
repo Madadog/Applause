@@ -32,6 +32,10 @@ serde_json = { workspace = true }
 # + wgpu loop around it, and only `main.rs` names it. That split is what lets
 # every surface be tested headlessly under `egui_kittest`.
 egui = "0.35"
+# For the score as a PDF (`pdf.rs`): the outlines of its letters, read as egui
+# reads them, and the packing. Both are in the tree already.
+skrifa = "0.42"
+miniz_oxide = "0.8"
 
 # The window, which in a browser is a page: see `src/web/`.
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]

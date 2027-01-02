@@ -145,11 +145,36 @@ pub(super) fn show(
         }
     }
     ui.separator();
-    verb(
-        ui.button("Export…")
-            .on_hover_text("Save the whole score as MusicXML, for a notation program"),
-        "project.export-musicxml",
-    );
+    ui.menu_button("Export", |ui| {
+        for (label, tip, id) in [
+            (
+                "Score as PDF…",
+                "The whole song, to print or to send",
+                crate::verbs::SCORE_PDF,
+            ),
+            (
+                "A PDF for Each Player…",
+                "A file for every track shown, each with its own music only",
+                crate::verbs::PARTS_PDF,
+            ),
+            (
+                "Score as MusicXML…",
+                "For a notation program",
+                "project.export-musicxml",
+            ),
+        ] {
+            let resp = ui.button(label).on_hover_text(tip);
+            if resp.clicked() {
+                ui.close();
+            }
+            verb(resp, id);
+        }
+        ui.separator();
+        ui.label("Paper");
+        super::print::papers(ui, &mut state.paper);
+    })
+    .response
+    .on_hover_text("Print it, or take it to a notation program");
     if !whole && !detached {
         verb(
             ui.button("Pop Out")

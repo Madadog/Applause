@@ -294,6 +294,8 @@ pub struct App {
     pub mixer_zoom: f32,
     /// This machine's settings, and the window that edits them.
     pub settings: crate::settings::Settings,
+    /// What printers hold where this machine is, for who has not chosen.
+    paper_here: crate::pdf::Paper,
     /// The file this machine's settings are kept in, once the app has been
     /// given one: by [`Self::adopt_machine`], which only the binary calls, or
     /// by [`Self::keep_settings_in`] for a test with a folder of its own. An
@@ -574,6 +576,7 @@ impl App {
             kits: Default::default(),
             mixer_zoom: 1.0,
             settings: crate::settings::Settings::default(),
+            paper_here: crate::pdf::Paper::default(),
             settings_file: None,
             settings_shown: String::new(),
             unpacking: None,
@@ -1392,6 +1395,12 @@ impl App {
                 Intent::Action(id, value) if self.tabbed(&id, &value) => continue,
                 Intent::Action(id, Some(Value::Text(path))) if id == verbs::SAVE_POINT => {
                     self.save_point(std::path::Path::new(&path));
+                    continue;
+                }
+                Intent::Action(id, Some(Value::Text(path)))
+                    if id == verbs::SCORE_PDF || id == verbs::PARTS_PDF =>
+                {
+                    self.print_score(std::path::Path::new(&path), id == verbs::PARTS_PDF);
                     continue;
                 }
                 // The sound is taken when it is asked for, not when the file
@@ -4152,6 +4161,11 @@ impl App {
         self.sidebar.loops.mine.keep_in(loops);
         let heard = applause_session::sources::cache_dir().join("heard");
         self.sidebar.shelves.ears.keep_in(heard);
+
+        let said = ["LC_ALL", "LC_PAPER", "LANG"];
+        let mut said = said.iter().filter_map(|v| std::env::var(v).ok());
+        let place = said.find(|v| !v.is_empty()).unwrap_or_default();
+        self.paper_here = crate::pdf::Paper::of(&place);
 
         let file = crate::settings::path();
         let home = std::env::var_os("HOME").map(PathBuf::from);

@@ -40,6 +40,7 @@ macro_rules! verbs {
             )+
             r.add(open_in_tab());
             r.add(save_point());
+            score_pdfs(r);
         }
     };
 }
@@ -289,6 +290,44 @@ fn save_point() -> Action {
         default: None,
         picking: Picking::save("Save", &["wav"]),
     })
+}
+
+/// The song's sheet music as a PDF: all of it, or a file for each player.
+/// Performed by `App::print_score`, since the pages are drawn as the window's.
+pub const SCORE_PDF: &str = "project.export-score-pdf";
+pub const PARTS_PDF: &str = "project.export-parts-pdf";
+
+fn score_pdfs(r: &mut Registry) {
+    let plays = |c: &applause_edit::action::Ctx| {
+        let midi = |t: &&applause_model::track::Track| {
+            t.kind == applause_model::track::TrackKind::Midi
+        };
+        let mut clips = c.doc.tracks.iter().filter(midi).flat_map(|t| &t.clips);
+        clips.any(|c| !c.notes.is_empty())
+    };
+    let p = Category::Project;
+    r.add(
+        Action::new(SCORE_PDF, "Export Score as PDF…", p, |_| {
+            Outcome::request(Request::App(SCORE_PDF))
+        })
+        .when(plays)
+        .asking(ActionParam::Path {
+            prompt: "Export to (.pdf)",
+            default: None,
+            picking: Picking::save("Export", &["pdf"]),
+        }),
+    );
+    r.add(
+        Action::new(PARTS_PDF, "Export a PDF for Each Player…", p, |_| {
+            Outcome::request(Request::App(PARTS_PDF))
+        })
+        .when(plays)
+        .asking(ActionParam::Path {
+            prompt: "Folder for the parts",
+            default: None,
+            picking: Picking::directory("Export"),
+        }),
+    );
 }
 
 /// Whether an action id belongs to this frontend rather than to the edit

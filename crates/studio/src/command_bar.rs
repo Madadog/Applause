@@ -612,6 +612,8 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&[
                 "project.export-audio",
                 "project.export-midi",
+                "project.export-score-pdf",
+                "project.export-parts-pdf",
                 "project.export-musicxml",
                 "project.export-daw",
                 "file.export-wav",

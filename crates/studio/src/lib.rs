@@ -180,6 +180,7 @@ pub mod over;
 pub mod overview;
 pub mod pace;
 pub mod pane;
+pub mod pdf;
 pub mod piano;
 pub mod pitch;
 pub mod plate;

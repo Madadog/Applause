@@ -6,8 +6,11 @@
 //! whole song. The focus stays the piano roll's in both, so every verb that
 //! works on notes does.
 
+use std::path::Path;
+
 use applause_edit::action::Edit;
 use applause_edit::keymap::Where;
+use applause_edit::score::Want;
 use applause_edit::{Focus, PianoTarget, Scope, Value};
 use applause_model::ids::{ClipId, IdAlloc, TrackId};
 use egui::{Rect, Ui};
@@ -15,7 +18,7 @@ use egui::{Rect, Ui};
 use super::{App, Layout};
 use crate::intent::Intent;
 use crate::sheet::write::{Caret, Writer};
-use crate::sheet::Sheet;
+use crate::sheet::{print, Sheet};
 
 /// How long a note typed by its letter sounds, in seconds.
 const ONE_SHOT: f64 = 0.35;
@@ -73,11 +76,12 @@ impl App {
         ids: &mut IdAlloc,
     ) -> Vec<Intent> {
         let heard = self.harmony.heard();
+        self.sheet.paper = self.paper();
         let view = match own_time {
             true => &mut self.roll_view,
             false => &mut self.view,
         };
-        Sheet {
+        let said = Sheet {
             doc: self.session.document(),
             version: (self.session.documents(), self.session.revision()),
             heard: &heard,
@@ -91,7 +95,9 @@ impl App {
             follow: self.follow,
             detached,
         }
-        .show_in(ui, rect)
+        .show_in(ui, rect);
+        self.keep_paper();
+        said
     }
 
     /// The whole song as a score, in what is left of `ui`.
@@ -99,7 +105,8 @@ impl App {
         let rect = ui.available_rect_before_wrap();
         ui.allocate_rect(rect, egui::Sense::hover());
         let heard = self.harmony.heard();
-        Sheet {
+        self.sheet.paper = self.paper();
+        let said = Sheet {
             doc: self.session.document(),
             version: (self.session.documents(), self.session.revision()),
             heard: &heard,
@@ -113,7 +120,64 @@ impl App {
             follow: self.follow,
             detached: false,
         }
-        .show_in(ui, rect)
+        .show_in(ui, rect);
+        self.keep_paper();
+        said
+    }
+
+    fn paper(&self) -> crate::pdf::Paper {
+        self.settings.paper.unwrap_or(self.paper_here)
+    }
+
+    /// The paper chosen over the sheet is every project's.
+    fn keep_paper(&mut self) {
+        if self.paper() != self.sheet.paper {
+            self.settings.paper = Some(self.sheet.paper);
+            self.save_settings();
+        }
+    }
+
+    /// Write the song's sheet music to a PDF, or one for each of its tracks
+    /// into a folder, with the clefs and the tracks chosen on the sheet.
+    pub(super) fn print_score(&mut self, to: &Path, each: bool) {
+        self.sheet.paper = self.paper();
+        let doc = self.session.document();
+        let mut heard = self.harmony.heard();
+        if heard.keys.is_empty() && heard.chords.is_empty() {
+            heard = std::sync::Arc::new(applause_edit::harmony::of(doc));
+        }
+        let want = print::players(doc, self.sheet.everyone(doc));
+        if want.is_empty() {
+            self.status = "There are no notes on the tracks the sheet shows".into();
+            return;
+        }
+        let title = self.project_name();
+        let name = |w: &Want| doc.track(w.track).map_or(String::new(), |t| t.name.to_string());
+        let write = |to: &Path, want: &[Want], part: Option<&str>| {
+            let file = print::pdf(doc, &heard, &self.sheet, want, &title, part);
+            std::fs::write(to, file).map_err(|e| format!("Could not write {}: {e}", to.display()))
+        };
+        let done = if each {
+            let mut taken = Vec::new();
+            let all = want.iter().try_for_each(|w| {
+                let part = name(w);
+                let plain = crate::presets::clean(&format!("{title} - {part}"));
+                // Two tracks can have one name, and each is a player.
+                let mut file = plain.clone();
+                let mut n = 2;
+                while taken.contains(&file.to_lowercase()) {
+                    file = format!("{plain} {n}");
+                    n += 1;
+                }
+                taken.push(file.to_lowercase());
+                write(&to.join(format!("{file}.pdf")), &[*w], Some(&part))
+            });
+            all.map(|()| format!("Wrote {} part(s) into {}", want.len(), to.display()))
+        } else {
+            let part = (want.len() == 1).then(|| name(&want[0]));
+            write(to, &want, part.as_deref()).map(|()| format!("Wrote the score to {}", to.display()))
+        };
+        self.status = done.unwrap_or_else(|why| why);
     }
 
     /// Put the pen down, if it is in hand: the first thing Escape does.

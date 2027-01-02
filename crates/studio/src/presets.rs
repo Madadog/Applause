@@ -143,7 +143,7 @@ impl Library {
 
 /// A name a file system will take: path separators and control characters
 /// replaced, surrounding space and dots trimmed.
-fn clean(name: &str) -> String {
+pub(crate) fn clean(name: &str) -> String {
     let replaced: String = name
         .chars()
         .map(|c| match c {
