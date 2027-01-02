@@ -177,6 +177,7 @@ pub mod meter;
 pub mod mixer;
 #[cfg_attr(target_os = "emscripten", path = "web/native.rs")]
 pub mod native;
+mod naming;
 pub mod modulation;
 pub mod notepad;
 pub mod offer;

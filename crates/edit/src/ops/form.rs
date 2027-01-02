@@ -229,7 +229,7 @@ pub fn known(doc: &Document, tracks: &[TrackId]) -> Vec<Role> {
 }
 
 /// What a track's name says it does. Words, so that a *Basson* is no bass.
-fn named(name: &str) -> Option<Role> {
+pub fn named(name: &str) -> Option<Role> {
     const WORDS: &[(Role, &[&str])] = &[
         (Bass, &["bass", "sub", "808"]),
         (

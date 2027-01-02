@@ -280,6 +280,9 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Add drum track — **[GUI]** "Drum Track" in "+ Add track" and the console's "+";
   **[Menu]** Track ▸ Add Drum Track (`track.add-drums`): a MIDI track named
   "Drums" ("Drums 2"…) with a Drum Machine on it, selected, in one undo step.
+- A MIDI track **goes by its sound until you name it**: choose *Finger Bass* for *MIDI 2*
+  and that is its name, and another sound changes it again. A name that was typed
+  stays. One undo takes back both.
 - Copy whole tracks — **[GUI]** click a header (or a strip) and Ctrl+C / X / V:
   the instrument and inserts as they are set now, clips, lanes, colour, gain
   and pan. Routing between tracks copied together is kept; anything else goes
@@ -1190,7 +1193,12 @@ arrangement, or on the timeline under the track's own clips (`view.editor-*`,
     to be opened is as tall, and it is remembered. It opens on the notes there are,
     scrolled into sight. The wheel scrolls the notes, and the tracks once the
     notes are at their end.
-  - On a track with no clips yet, double-click where the notes should begin.
+  - A track with no clip yet can be written on all the same: the bar that is clicked in
+    becomes its first clip, with the note in it, in one step. It opens where the track
+    plays: all the main drums of a kit, low for a bass, and round middle C for what is
+    not known. So does the full roll of an empty clip, and it follows another sound.
+  - **The pencil writes right at a clip's start and right after its end** with a click. A
+    drag there still moves the clip's side.
 
 - **Double-click a MIDI clip** (or `e`) for the **full roll**, framed on the
   clip (at least the Fit preferences' bars and octaves). The full roll — and a

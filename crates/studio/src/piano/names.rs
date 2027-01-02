@@ -23,7 +23,16 @@ use crate::theme;
 pub(crate) struct KeyNames {
     legend: Option<Legend>,
     named: BTreeMap<u8, String>,
+    /// Where to look before anything is written: the lowest and highest of the main
+    /// drums, or of what it plays most.
+    home: Option<(u8, u8)>,
 }
+
+/// Where a bass mostly is: from its low E to two octaves over its A.
+const LOW: (u8, u8) = (28, 48);
+
+/// Where the sixteen pads of most kits are, and the second bass drum under them.
+const PADS: std::ops::RangeInclusive<u8> = 35..=51;
 
 fn legend(i: &PluginInstance) -> Option<Legend> {
     match i.plugin {
@@ -37,8 +46,16 @@ impl KeyNames {
     /// Those of `t`, whose plugin has said `said` of its notes.
     pub fn of(t: &Track, said: &[(u8, String)]) -> Self {
         let mut named = BTreeMap::new();
+        let legend = t.instrument.as_ref().and_then(legend);
+        let middle = |l: &Legend| (l.range.0 / 2 + l.range.1 / 2, l.range.0 / 2 + l.range.1 / 2);
+        let low = crate::naming::plays_low(t).then_some(LOW);
+        let mut home = low.or_else(|| legend.as_ref().map(middle));
         if let Some(map) = applause_edit::drums::known_map(t) {
             named.extend(map.get().lanes.iter().map(|l| (l.note, l.name.clone())));
+            let keys = || named.keys().copied();
+            let ends = |k: Vec<u8>| k.first().copied().zip(k.last().copied());
+            home = ends(keys().filter(|k| PADS.contains(k)).collect())
+                .or_else(|| ends(keys().take(16).collect()));
         }
         // What the plugin itself says is nearer the truth than a map for its kind,
         // but not than one somebody has chosen.
@@ -49,9 +66,15 @@ impl KeyNames {
             }
         }
         Self {
-            legend: t.instrument.as_ref().and_then(legend),
+            legend,
             named,
+            home,
         }
+    }
+
+    /// The keys to look at before anything is written, if not those round middle C.
+    pub fn home(&self) -> Option<(u8, u8)> {
+        self.home
     }
 
     /// What `key` does, if it chooses how to play and is no note.
@@ -122,6 +145,17 @@ mod tests {
         // A track that is only called something like it.
         let bass = KeyNames::of(&track("Kick bass", BuiltinId::PolySynth), &[]);
         assert_eq!(bass.word(36), None);
+    }
+
+    #[test]
+    fn what_is_empty_is_looked_at_where_it_plays() {
+        let home = |name, id| KeyNames::of(&track(name, id), &[]).home();
+        assert_eq!(home("Beat", BuiltinId::DrumMachine), Some((35, 51)));
+        assert_eq!(home("Finger Bass", BuiltinId::PolySynth), Some(LOW));
+        // A sound under the heading of basses, whose name does not say so.
+        assert_eq!(home("Acid 2", BuiltinId::PolySynth), Some(LOW));
+        assert_eq!(home("Saw Lead", BuiltinId::PolySynth), None);
+        assert!(home("Solo", BuiltinId::Winds).is_some());
     }
 
     #[test]

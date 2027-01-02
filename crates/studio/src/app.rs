@@ -1747,10 +1747,11 @@ impl App {
         // The live state into the document first, so that undoing the
         // load puts back what was playing — see `Session::load_patch`.
         let (track, slot) = self.session.capture_state(processor)?;
-        let mut done = self.driver.apply(
-            &mut self.session,
-            Outcome::command(PluginCommand::SetPatch { track, slot, patch }),
-        );
+        let mut cmds = vec![PluginCommand::SetPatch { track, slot, patch }.into()];
+        if slot == PluginSlot::Instrument {
+            cmds.extend(crate::naming::after(self.session.document(), track, name));
+        }
+        let mut done = self.driver.apply(&mut self.session, Outcome::commands(cmds));
         done.status
             .get_or_insert_with(|| format!("Loaded preset {name}"));
         Some(done)
@@ -3244,6 +3245,10 @@ impl App {
                     }
                     .into(),
                 );
+                if slot == PluginSlot::Instrument {
+                    let doc = self.session.document();
+                    outcome.commands.extend(crate::naming::after(doc, target, &name));
+                }
                 outcome.status = Some(format!("Added {name}"));
             }
             D::Loop { .. } | D::Files(_) => return,
@@ -6145,6 +6150,11 @@ impl App {
                 browser::Chosen::Insert(plugin, sound) => {
                     let patch = sound.and_then(|name| crate::faces::presets::patch(&plugin, name));
                     let (track, slot) = (browsing.track, browsing.slot);
+                    let called = match sound {
+                        Some(name) => name.to_string(),
+                        None => crate::rack::plugin_name(&plugin),
+                    };
+                    let called = crate::naming::after(self.session.document(), track, &called);
                     // Chosen for a slot with an effect in it, it is instead of
                     // that one. An instrument's is replaced as it is.
                     let t = self.session.document().track(track);
@@ -6186,6 +6196,7 @@ impl App {
                     if let (Some((within, to)), PluginSlot::Fx(from)) = (part, slot) {
                         cmds.push(PluginCommand::PlaceFx { track, from, within, to }.into());
                     }
+                    cmds.extend(called.filter(|_| slot == PluginSlot::Instrument));
                     out.push(Intent::Command(cmds));
                 }
             }

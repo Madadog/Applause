@@ -51,6 +51,8 @@ pub struct Open {
     sought: bool,
     /// The clip last pressed in: what is pasted goes there.
     clip: Option<ClipId>,
+    /// With no clip yet, the one that is to be, and where.
+    begins: Option<(ClipId, MusicalTime)>,
 }
 
 impl Open {
@@ -61,6 +63,7 @@ impl Open {
             lane: LaneView { h: LANE_H, ..LaneView::default() },
             sought: true,
             clip: None,
+            begins: None,
         }
     }
 }
@@ -197,9 +200,27 @@ impl Arrange<'_> {
             .or_else(|| clips.iter().copied().find(|c| sel.clips().contains(*c)))
             .or_else(|| t.clips.iter().min_by_key(off).map(|c| c.id));
 
+        // A track with no clip yet is written on all the same: the bar under the
+        // pointer is as if it were one, and is once something is written.
+        let begun = match target {
+            Some(_) => None,
+            None => {
+                let (id, start, len) = self.to_begin(ui, rect, t, open.begins);
+                open.begins = Some((id, start));
+                let clip = ClipCommand::AddMidi { track: t.id, clip: id, start, len };
+                let mut with = doc.clone();
+                with.apply(clip.clone());
+                Some((with, clip, id))
+            }
+        };
+        let clips = begun.as_ref().map_or(clips, |(_, _, id)| vec![*id]);
+        let target = target.or(begun.as_ref().map(|(_, _, id)| *id));
+        let mut wrote = Vec::new();
+
         let was = (open.state.pitch, open.state.drums.y);
         match target {
             Some(clip) => {
+                let doc = begun.as_ref().map_or(doc, |(with, _, _)| with);
                 let wide = gutter(rect.min.x - area.min.x, written.kit.is_some());
                 let roll = Roll {
                     doc,
@@ -228,10 +249,31 @@ impl Arrange<'_> {
                     more: More { strip: true, in_row: true, ..written.more },
                 };
                 let whole = rect.with_min_x(rect.min.x - wide);
-                out.extend(roll.show_in(ui, whole));
+                wrote = roll.show_in(ui, whole);
             }
-            None => out.extend(self.nothing_written(ui, rect, t)),
+            None => {}
         }
+        if let Some((_, clip, _)) = begun {
+            ui.painter_at(rect).text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "No notes here yet: click where the first should be",
+                egui::FontId::proportional(12.0),
+                theme::text_dim(),
+            );
+            // Until then nothing is to know of it, and then it comes before all else.
+            match wrote.iter().position(|i| matches!(i, Intent::Command(_))) {
+                Some(k) => {
+                    let mut first = wrote.remove(k);
+                    if let Intent::Command(cmds) = &mut first {
+                        cmds.insert(0, clip.into());
+                    }
+                    wrote.insert(0, first);
+                }
+                None => wrote.retain(|i| !matches!(i, Intent::Cursor(_))),
+            }
+        }
+        out.extend(wrote);
 
         // The wheel moves the notes up and down; once they are at their end, or
         // all of them are in sight, it moves the tracks.
@@ -262,16 +304,20 @@ impl Arrange<'_> {
         out
     }
 
-    /// A track with no clip: the first is made with a double click, as in the row
-    /// of any other.
-    fn nothing_written(&mut self, ui: &mut Ui, rect: Rect, t: &Track) -> Vec<Intent> {
-        ui.painter_at(rect).rect_filled(rect, 0.0, theme::roll_black());
-        crate::piano::hint(ui, rect, "No notes here yet. Double-click where they should begin");
-        let resp = ui.interact(rect, crate::pane::id(("no-notes", t.id.0)), Sense::click());
-        match resp.interact_pointer_pos().filter(|_| resp.twice()) {
-            Some(at) => self.new_clip(t, self.view.tick_at(at.x - rect.min.x)),
-            None => Vec::new(),
-        }
+    /// Where the first clip of `t` would be: the bar under the pointer, or the one
+    /// it was in last, and always the same clip.
+    fn to_begin(
+        &mut self,
+        ui: &Ui,
+        rect: Rect,
+        t: &Track,
+        was: Option<(ClipId, MusicalTime)>,
+    ) -> (ClipId, MusicalTime, MusicalTime) {
+        let over = ui.input(|i| i.pointer.hover_pos()).filter(|at| rect.contains(*at));
+        let at = over.map(|at| self.view.tick_at(at.x - rect.min.x));
+        let at = at.or(was.map(|w| w.1)).unwrap_or_default();
+        let (start, len) = self.free_bar(t, at);
+        (was.map_or_else(|| self.ids.clip(), |w| w.0), start, len)
     }
 
     /// An empty clip on `t`, of the bar `at` is in or what is free of it, and

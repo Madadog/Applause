@@ -309,7 +309,7 @@ enum Under {
 pub const WELCOME: &[&str] = &[
     "“+ Add track” on the left adds one, and so does Track ▸ Add MIDI Track.",
     "A MIDI track plays through the instrument named on it: click that to open it, right-click to replace it.",
-    "Double-click an empty row to draw a clip, and double-click the clip to write notes.",
+    "N on a track opens its notes right there: click to write. Double-click an empty row for a clip.",
     "Loops, on the far left, has bass lines, chords and beats to begin with.",
     "File ▸ Import Audio Files… brings in recordings, and files can be dropped here.",
     "Ctrl+P finds everything else.",

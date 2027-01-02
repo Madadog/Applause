@@ -170,6 +170,8 @@ const NOTE_LABEL_H: f32 = 10.0;
 const MIN_KEY_LABEL_H: f32 = 15.0;
 /// Below this key height it labels nothing at all.
 const MIN_C_LABEL_H: f32 = 7.0;
+/// The least height of a key at which the name of what it plays can be read.
+const MIN_WORD_H: f32 = 8.0;
 
 /// What the lane under the notes shows.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -219,6 +221,8 @@ pub struct RollState {
     /// How many rows it had last frame (128 unless it is folded; zero before
     /// the first), so that folding it frames its notes again.
     pub rows: u16,
+    /// Where it was to be looked at last frame with nothing in it.
+    pub home: Option<(u8, u8)>,
     /// How it looks while it is a drum roll.
     pub drums: drum_roll::Looks,
     /// The selected notes as they were last looked at.
@@ -1172,6 +1176,12 @@ impl<'a> Roll<'a> {
             self.state.fitted &= self.state.rows == 0;
             self.state.rows = rows;
         }
+        // Given another sound before anything is written, it is looked at where that plays.
+        let home = self.more.keys.home();
+        if self.state.home != home {
+            self.state.fitted &= each(parts).next().is_some();
+            self.state.home = home;
+        }
         if !self.state.fitted {
             self.state.fitted = true;
             self.fit_pitch_to(parts, h);
@@ -1903,7 +1913,11 @@ impl<'a> Roll<'a> {
             Tool::Knife | Tool::Bend | Tool::Modulation => false,
         };
         let pitch = self.state.pitch.at(y, canvas.height());
-        let inside = self.room_at(parts, tick).filter(|_| self.side_at(parts, x, tool).is_none());
+        // A side is there to be dragged: a click of the pen on it writes, or the first
+        // note of a clip and the one after its last would be hard to hit.
+        let writes = matches!(tool, Tool::Pencil | Tool::Repeat);
+        let inside = self.room_at(parts, tick);
+        let inside = inside.filter(|_| writes || self.side_at(parts, x, tool).is_none());
         if let (true, Some(part), Some(pitch)) = (draws, inside, pitch) {
             let len = match tool {
                 Tool::Pencil => self.tools.pencil.unwrap_or(NoteLen::Last),
@@ -3728,7 +3742,7 @@ impl<'a> Roll<'a> {
                 _ => Color32::from_gray(236),
             };
             if let Some(word) = word {
-                if key_h >= MIN_C_LABEL_H {
+                if key_h >= MIN_WORD_H {
                     let font = FontId::proportional((key_h - 2.0).clamp(7.0, 9.5));
                     let text = p.layout_no_wrap(word.to_string(), font, on(fill));
                     // From the left, so what is cut off is the end.
@@ -4822,11 +4836,13 @@ impl<'a> Roll<'a> {
         // A row of the timeline is low, and its notes are to be big enough to take
         // hold of.
         let (octaves, margin) = match self.more.in_row {
+            // All of the kit, as big as it fits.
+            true if notes.is_empty() && self.more.keys.home().is_some_and(|(l, h)| h > l + 12) => (1, 0),
             true => (self.fit.min_octaves.min(2), self.fit.margin.min(3)),
             false => (self.fit.min_octaves, self.fit.margin),
         };
         let (lo, hi) = match notes.is_empty() {
-            true => (60, 60),
+            true => self.more.keys.home().unwrap_or((60, 60)),
             false => notes
                 .iter()
                 .fold((127, 0), |(l, h), n| (l.min(n.pitch), h.max(n.pitch))),
@@ -5153,7 +5169,7 @@ fn draw_len(snap: Snap) -> MusicalTime {
 }
 
 /// What the roll shows when it has nothing to edit.
-pub(crate) fn hint(ui: &Ui, rect: Rect, text: &str) {
+fn hint(ui: &Ui, rect: Rect, text: &str) {
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, theme::void());
     p.text(

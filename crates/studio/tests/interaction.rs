@@ -2245,7 +2245,8 @@ fn rough_levels_are_in_a_right_click_beside_the_strips() {
 }
 
 #[test]
-fn a_track_with_no_notes_says_how_to_begin_and_a_double_click_does() {
+fn a_bass_chosen_for_an_empty_track_names_it_and_is_looked_at_low() {
+    use applause_studio::intent::Preset;
     let mut a = App::new();
     a.dispatch(vec![Intent::act("track.add-midi")]);
     let track = a.session.document().tracks[0].id;
@@ -2253,10 +2254,82 @@ fn a_track_with_no_notes_says_how_to_begin_and_a_double_click_does() {
     a.mixer = false;
     let mut h = app(a);
     h.run();
-    let p = pos2(ARR_X0 + 40.0, ARR_Y0 + NOTES_Y + 60.0);
-    double_click(&mut h, p);
+    let synth = h.state().session.document().tracks[0].instrument.as_ref().unwrap().id;
+    h.state_mut().dispatch(vec![Intent::Preset(Preset::Load(synth, "Finger Bass".into()))]);
     h.run();
-    assert_eq!(h.state().session.document().tracks[0].clips.len(), 1);
+    assert_eq!(h.state().session.document().tracks[0].name, "Finger Bass");
+    h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
+    let t = h.state().session.document().tracks[0].clone();
+    assert_eq!((t.name.as_str(), t.instrument.unwrap().params.len()), ("MIDI 1", 1));
+    h.state_mut().dispatch(vec![Intent::act("edit.redo")]);
+    h.run();
+    h.state_mut().settings.roll_tools.tool = Tool::Pencil;
+    let x = ARR_X0 + h.state().view.x_of(MusicalTime::BEAT) + 1.0;
+    click(&mut h, pos2(x, ARR_Y0 + NOTES_Y + 60.0));
+    h.run();
+    let pitch = h.state().session.document().tracks[0].clips[0].notes[0].pitch;
+    assert!((28..=48).contains(&pitch), "{pitch}");
+}
+
+#[test]
+fn the_pen_writes_right_at_a_clips_start_and_right_after_its_end() {
+    let mut a = App::new();
+    a.dispatch(vec![Intent::act("track.add-midi")]);
+    let track = a.session.document().tracks[0].id;
+    open_notes(&mut a, track);
+    a.mixer = false;
+    a.settings.roll_tools.tool = Tool::Pencil;
+    let mut h = app(a);
+    h.run();
+    let bar = MusicalTime::BEAT * 4;
+    // A hair off each side, where the clip's own sides are taken hold of by a drag.
+    for (k, at) in [MusicalTime::ZERO, bar].into_iter().enumerate() {
+        let x = ARR_X0 + h.state().view.x_of(at) + 1.0;
+        click(&mut h, pos2(x, ARR_Y0 + NOTES_Y + 60.0));
+        h.run();
+        let clips = &h.state().session.document().tracks[0].clips;
+        assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0].notes.iter().map(|n| n.start).max(), Some(at));
+        assert_eq!((clips[0].notes.len(), clips[0].len), (k + 1, bar * (k as i64 + 1)));
+    }
+}
+
+#[test]
+fn a_track_with_no_clip_is_written_on_where_it_is_clicked() {
+    let mut a = App::new();
+    a.dispatch(vec![Intent::act("track.add-midi")]);
+    let track = a.session.document().tracks[0].id;
+    let steps = a.session.history().depth().0;
+    open_notes(&mut a, track);
+    a.mixer = false;
+    a.settings.roll_tools.tool = Tool::Pencil;
+    let mut h = app(a);
+    h.run();
+    let clips = |h: &Harness<'static, App>| h.state().session.document().tracks[0].clips.clone();
+    assert!(clips(&h).is_empty(), "looking at it makes nothing");
+
+    // In the third bar: the clip is that bar, with the note in it.
+    let bar = MusicalTime::BEAT * 4;
+    let at = bar * 2 + MusicalTime::BEAT;
+    let x = ARR_X0 + h.state().view.x_of(at) + 2.0;
+    click(&mut h, pos2(x, ARR_Y0 + NOTES_Y + 60.0));
+    h.run();
+    let made = clips(&h);
+    assert_eq!(made.len(), 1);
+    assert_eq!((made[0].start, made[0].len), (bar * 2, bar));
+    assert_eq!(made[0].notes.len(), 1);
+    assert_eq!(made[0].start + made[0].notes[0].start, at);
+    let here = PianoTarget { track, clip: made[0].id };
+    assert_eq!(h.state().driver.edit.focus, Focus::Piano(here));
+
+    // One step takes both back, and it can be begun again.
+    assert_eq!(h.state().session.history().depth().0, steps + 1);
+    h.state_mut().dispatch(vec![Intent::act("edit.undo")]);
+    h.run();
+    assert!(clips(&h).is_empty());
+    click(&mut h, pos2(x, ARR_Y0 + NOTES_Y + 90.0));
+    h.run();
+    assert_eq!(clips(&h)[0].notes.len(), 1);
 }
 
 #[test]

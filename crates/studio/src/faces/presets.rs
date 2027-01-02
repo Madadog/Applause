@@ -124,7 +124,7 @@ fn builtin(id: BuiltinId) -> Vec<(&'static str, Sets)> {
 
 /// What the ones that come with `plugin` are for, where there are too many for
 /// one list: each heading, and which are under it.
-fn families(plugin: &PluginRef) -> Vec<(&'static str, Vec<&'static str>)> {
+pub fn families(plugin: &PluginRef) -> Vec<(&'static str, Vec<&'static str>)> {
     let shelf = shelf(plugin);
     if !shelf.is_empty() {
         let mut out: Vec<(&'static str, Vec<&'static str>)> = Vec::new();
