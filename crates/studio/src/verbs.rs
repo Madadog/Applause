@@ -103,6 +103,9 @@ verbs! {
     "view.toggle-modulation" => "LFOs and Macros",
     // Words and remarks, saved with the song.
     "view.toggle-notepad" => "Notepad",
+    "view.toggle-prompter" => "Lyrics Prompter",
+    "lyrics.line-now"     => "Lyrics: This Line Begins Now",
+    "lyrics.clear-times"  => "Lyrics: Forget When the Lines Begin",
     "view.detach-looper"  => "Looper in Its Own Window",
     "view.detach-mixer"   => "Mixer in Its Own Window",
     "view.detach-piano"   => "Piano Roll in Its Own Window",
@@ -385,6 +388,10 @@ pub fn keymap() -> applause_edit::Keymap {
         "view.toggle-inline",
     ));
     m.bind(Binding::new(KeyChord::ctrl('e'), "view.toggle-split"));
+    m.bind(Binding::new(
+        KeyChord::with(Mods::SHIFT, applause_edit::keymap::Named::Enter),
+        "lyrics.line-now",
+    ));
     m.bind(Binding::new(KeyChord::ctrl_shift('o'), "project.recent"));
     m.bind(Binding::new(
         KeyChord::ctrl_shift('e'),

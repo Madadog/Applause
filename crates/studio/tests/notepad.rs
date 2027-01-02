@@ -98,3 +98,66 @@ fn what_is_typed_is_the_songs_and_one_step_of_undo() {
     }
     assert_eq!(h.state().session.history().depth().0, steps);
 }
+
+/// Words under the names of two sections, and the prompter in place of the page.
+fn sung() -> Rig {
+    let mut h = rig();
+    let page = h.get_by_label("The song's words and remarks").rect();
+    assert!(page.height() > 200.0, "{page:?}");
+    // Far below the last line is the page as well.
+    press(&mut h, egui::pos2(page.center().x, page.bottom() - 10.0));
+    write(&mut h, "Section A\nDown by the river\nI was waiting for you\nAgain and again");
+    assert!(words(&h).ends_with("Again and again"), "{}", words(&h));
+    h.state_mut().dispatch(vec![Intent::act("view.toggle-prompter")]);
+    h.run_steps(3);
+    h
+}
+
+fn press(h: &mut Rig, pos: egui::Pos2) {
+    for pressed in [true, false] {
+        h.input_mut().events.extend([
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+}
+
+fn go(h: &mut Rig, beat: f64) {
+    let at = MusicalTime::from_beats(beat);
+    h.state_mut().dispatch(vec![Intent::Live(TransientCommand::Locate { at })]);
+    h.run_steps(2);
+}
+
+#[test]
+fn lines_are_put_where_they_begin_as_they_are_sung() {
+    let mut h = sung();
+    let steps = h.state().session.history().depth().0;
+    go(&mut h, 2.0);
+    h.state_mut().dispatch(vec![Intent::act("lyrics.line-now")]);
+    h.run_steps(2);
+    assert_eq!(h.state().session.history().depth().0, steps + 1, "{}", words(&h));
+    assert!(words(&h).contains("bar 1 beat 3: "), "{}", words(&h));
+    go(&mut h, 5.0);
+    h.state_mut().dispatch(vec![Intent::act("lyrics.line-now")]);
+    h.run_steps(2);
+    assert!(words(&h).contains("bar 2 beat 2: "), "{}", words(&h));
+    h.snapshot("prompter");
+
+    // A press on a line goes to where it begins.
+    let all = h.get_by_label("The line that is sung").rect();
+    go(&mut h, 20.0);
+    go(&mut h, 2.0);
+    press(&mut h, egui::pos2(all.left() + 60.0, all.top() + all.height() * 0.33 + 50.0));
+    assert_eq!(h.state().session.transient().playhead, MusicalTime::from_beats(5.0));
+
+    h.state_mut().dispatch(vec![Intent::act("lyrics.clear-times")]);
+    h.run_steps(2);
+    assert!(!words(&h).contains("beat"), "{}", words(&h));
+}

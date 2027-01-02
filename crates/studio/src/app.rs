@@ -4089,6 +4089,7 @@ impl App {
             "view.toggle-looper" => self.looper.open,
             "view.toggle-modulation" => self.modulation,
             "view.toggle-notepad" => self.notepad.open,
+            "view.toggle-prompter" => self.notepad.open && self.notepad.prompter.on,
             "view.detach-looper" => self.looper.open && self.looper.detached,
             "view.detach-piano" => self.roll_detached,
             "view.toggle-tempo" => self.tempo_lane,
@@ -4767,6 +4768,7 @@ impl App {
             "view.toggle-routing" => self.routing = !self.routing,
             "view.toggle-modulation" => self.modulation = !self.modulation,
             "view.toggle-notepad" => self.notepad.open = !self.notepad.open,
+            "view.toggle-prompter" | "lyrics.line-now" | "lyrics.clear-times" => self.perform_lyrics(id),
             "view.toggle-locations" => self.locations = !self.locations,
             "view.toggle-history" => self.history.open = !self.history.open,
             "view.toggle-sidebar" => {

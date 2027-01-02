@@ -143,3 +143,17 @@ fn a_usual_name_is_pressed_instead_of_typed() {
     assert!(!s.app().palette.is_open());
     assert_eq!(names(&s), named(&[("Verse", 0.0), ("Chorus", 8.0), ("Bridge", 12.0)]));
 }
+
+#[test]
+fn two_clicks_before_the_first_section_ask_what_that_part_is_called() {
+    let mut s = Song::new();
+    let at = lane(&s, 2.0);
+    s.click(at, PointerButton::Primary, 1, Modifiers::NONE);
+    s.act("marker.remove-selected");
+    let first = names(&s)[0].clone();
+    assert_eq!((first.1, s.doc().markers.len()), (0.0, 2), "the verse has no name now");
+    s.h.run_steps(40);
+    let at = lane(&s, 1.0);
+    s.click(at, PointerButton::Primary, 2, Modifiers::NONE);
+    assert!(s.app().palette.is_open());
+}

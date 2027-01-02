@@ -17,6 +17,8 @@ impl App {
         self.looper.open = was.looper;
         self.modulation = was.modulation;
         self.notepad.open = was.notepad;
+        self.notepad.prompter.on = was.prompter;
+        self.notepad.prompter.size = was.prompter_size;
     }
 
     /// Note what is open, to be written down when the button is let go.
@@ -28,6 +30,8 @@ impl App {
             looper: self.looper.open,
             modulation: self.modulation,
             notepad: self.notepad.open,
+            prompter: self.notepad.prompter.on,
+            prompter_size: self.notepad.prompter.size,
             ..self.settings.window.clone()
         };
         if now != self.settings.window {

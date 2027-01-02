@@ -241,7 +241,8 @@ typing a number into a prompt is [Menu] even though the result is drawn.
     field: Intro, Verse, Pre-Chorus, Chorus, Bridge, Solo, Break, Drop, Outro, each in
     the colour it will have.
   - Double-click where there is no section, or further along in one, to begin one at the
-    nearest bar line (Alt: just there). A marker after the end of the song is a small flag.
+    nearest bar line (Alt: just there). On what comes before the first section, it asks for
+    a name for that. A marker after the end of the song is a small flag.
   - A tempo on its way to the next goes on to whatever then follows it.
   - **Make a Song of a Loop…** (`section.make-song`, in the same menu) — from some good
     bars to a whole song. The bars are the time selected, else the loop, else everything
@@ -270,7 +271,7 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   goes there and selects it; double-click the name to rename it; move to the
   playhead; remove; add), and every mixer scene (recall, rename in place,
   delete, save the mixer as a new one).
-- Notepad — **[GUI]** File ▸ Notepad: plain text at the right of the arrangement,
+- Notepad — **[GUI]** File ▸ Words and Chords ▸ Notepad: plain text at the right of the arrangement,
   saved with the song: its words, who plays what, what is still to be done.
   - **+ Place** writes where the playhead is, as "bar 17" or "bar 17 beat 3". Any place
     written like that, typed or not, is shown in another colour, and a Ctrl-click on it
@@ -279,7 +280,22 @@ typing a number into a prompt is [Menu] even though the result is drawn.
     the words can be sung from the screen. For that the place begins its line.
   - Typing that goes on without a pause of two seconds is one step of undo. No fonts, no
     pictures, and no words sung by themselves: the words on notes are their own.
-- **Chord Sheet** — **[GUI]** File ▸ Chord Sheet… (`project.chord-sheet`): the song on a page
+- Lyrics Prompter — **[GUI]** the other page of the notepad's panel (File ▸ Words and Chords ▸ Lyrics Prompter,
+  or **Prompter** in the panel's header): the words in large letters for whoever sings them.
+  The line that is on is lit and stays a third of the way down while the others roll by;
+  where nobody sings, it counts the bars until somebody does.
+  - The words are the notepad's, under the names of the song's sections. A chorus that is
+    written once comes each time it is sung. Words in a song without sections begin at its
+    beginning.
+  - The lines of a section share its time evenly until they are told when they begin: while
+    the song plays (or is recorded over), press **This Line Now** or Shift+Enter as each one
+    begins. The arrow shows which is next. It is written in the notepad as "bar 9 beat 3: "
+    before the line, on the nearest beat, and can be changed there; what is said of a chorus
+    goes for all of them.
+  - A press on a line goes to where it begins. A− and A+ change the letters, the side of the
+    panel how wide it is; both are remembered. Right-click ▸ Forget When the Lines Begin.
+  - It is in the program's own window, not in one of its own for a second screen.
+- **Chord Sheet** — **[GUI]** File ▸ Words and Chords ▸ Chord Sheet… (`project.chord-sheet`): the song on a page
   for the people who are to play it, in a window as it will be on paper. Each section of the
   song has its name, its bars in rows of four with the chords where they come, and its words.
   Bars that go round are written once between repeat signs, with how often.

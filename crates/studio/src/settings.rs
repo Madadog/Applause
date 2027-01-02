@@ -490,6 +490,11 @@ pub struct Window {
     pub notepad: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notepad_width: Option<f32>,
+    /// Whether it shows its words as they are sung, and how large.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub prompter: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompter_size: Option<f32>,
     pub browser_width: Option<f32>,
     pub mixer_height: Option<f32>,
     pub looper_height: Option<f32>,

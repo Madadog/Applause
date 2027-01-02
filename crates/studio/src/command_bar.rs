@@ -577,6 +577,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("Tuning", "Notes"),
     ("Lane Tool", "Automation"),
     ("Modulation", "Automation"),
+    ("Words and Chords", "File"),
     ("Sections and Markers", "Transport"),
     ("Tempo", "Transport"),
     ("Group", "Track"),
@@ -652,8 +653,6 @@ pub const MENUS: &[Menu] = &[
                 "project.open-in-tab",
                 "project.close-tab",
             ]),
-            // What is written down with it.
-            Group::ids(&["view.toggle-notepad", "project.chord-sheet"]),
             // What comes into the project…
             Group::ids(&["project.import-midi", "project.import-daw", "clip.import-wav"]),
             // …and where to look for it…
@@ -671,7 +670,7 @@ pub const MENUS: &[Menu] = &[
                 "file.export-wav-float",
                 "file.export-stems",
             ]),
-            Group::ids(&["project.", "file."]).but_not(&["project.resample-"]),
+            Group::ids(&["project.", "file."]).but_not(&["project.resample-", "project.chord-sheet"]),
         ],
     },
     Menu {
@@ -1239,6 +1238,14 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&["view.toggle-sections"]),
         ],
     },
+    // What is written down with the song: inside File.
+    Menu {
+        label: "Words and Chords",
+        groups: &[
+            Group::ids(&["view.toggle-notepad", "view.toggle-prompter", "project.chord-sheet"]),
+            Group::ids(&["lyrics."]),
+        ],
+    },
     // How fast the song is, and whether the timeline shows it: inside
     // Transport.
     Menu {
@@ -1323,6 +1330,7 @@ pub const MENUS: &[Menu] = &[
                 "view.toggle-keyboard",
                 "view.toggle-history",
                 "view.toggle-notepad",
+                "view.toggle-prompter",
                 "view.insert-",
                 "view.keep-chain",
                 "view.close-plugin-windows",

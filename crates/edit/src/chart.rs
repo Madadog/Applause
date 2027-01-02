@@ -120,14 +120,14 @@ pub fn of(doc: &Document, heard: &Analysis, how: &Writing, spoken: &[Spoken]) ->
             long,
             bars,
             times: times as u32,
-            words: std::mem::take(&mut words[i]),
+            words: std::mem::take(&mut words[i]).into_iter().map(|w| w.text).collect(),
         }
     });
     Chart { parts: parts.collect(), about: about.join("  ·  ") }
 }
 
 /// A song without markers is one part without a name.
-fn whole(doc: &Document) -> Vec<sections::Section> {
+pub(crate) fn whole(doc: &Document) -> Vec<sections::Section> {
     let clips = doc.tracks.iter().filter(|t| t.in_song()).flat_map(|t| {
         let notes = t.clips.iter().map(|c| c.start + c.len);
         notes.chain(t.audio_clips.iter().map(|c| c.start + c.len))
@@ -211,12 +211,29 @@ fn heading(line: &str) -> String {
     line.trim_matches(all).to_lowercase()
 }
 
-/// The words of each section, out of the notepad.
-fn words(doc: &Document, all: &[sections::Section], spoken: &[Spoken]) -> Vec<Vec<String>> {
+/// A line of the notepad that is sung in a section.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub(crate) struct Word {
+    pub text: String,
+    /// The byte its line begins at there.
+    pub from: usize,
+    /// When it is sung, where that is written before it.
+    pub at: Option<MusicalTime>,
+    /// How much later that is here than it is written: the words of a chorus are
+    /// written once, with the times of the first.
+    pub later: MusicalTime,
+}
+
+/// The words of each section, out of the notepad. A line that is nothing but a
+/// place has said what it is for, and an empty one is left in its stead.
+pub(crate) fn words(doc: &Document, all: &[sections::Section], spoken: &[Spoken]) -> Vec<Vec<Word>> {
     let mut out = vec![Vec::new(); all.len()];
     // Said under a name without a number: for every part of that name that has
     // none of its own.
-    let mut shared: Vec<(String, Vec<String>)> = Vec::new();
+    let mut shared: Vec<(String, Vec<Word>)> = Vec::new();
+    let named = |s: &sections::Section, name: &str| s.marker.is_some() && base(&s.name) == name;
+    let first = |name: &str| all.iter().position(|s| named(s, name));
+    #[derive(Clone, Copy)]
     enum To {
         Nobody,
         Part(usize),
@@ -230,23 +247,26 @@ fn words(doc: &Document, all: &[sections::Section], spoken: &[Spoken]) -> Vec<Ve
         let place = spoken.iter().find(|(l, _, _)| *l == start);
         let mut said = line;
         if let Some((_, end, at)) = place {
-            to = match all.iter().position(|s| s.contains(*at)) {
-                Some(i) => To::Part(i),
-                None => To::Nobody,
+            let part = all.iter().position(|s| s.contains(*at));
+            to = match (part, to) {
+                // When a line of all the choruses is sung is said of the first.
+                (Some(i), To::Shared(k)) if first(&shared[k].0) == Some(i) => to,
+                (Some(i), _) => To::Part(i),
+                (None, _) => To::Nobody,
             };
             said = line.get(end - start..).unwrap_or("");
             said = said.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '"' && c != '(');
         }
         let head = heading(said);
         if !head.is_empty() {
-            let named = |s: &sections::Section| s.marker.is_some() && s.name.to_lowercase() == head;
-            if let Some(i) = all.iter().position(named) {
+            let called = |s: &sections::Section| s.marker.is_some() && s.name.to_lowercase() == head;
+            if let Some(i) = all.iter().position(called) {
                 if place.is_none() {
                     to = To::Part(i);
                 }
                 continue;
             }
-            if all.iter().any(|s| s.marker.is_some() && base(&s.name) == head) {
+            if first(&head).is_some() {
                 if place.is_none() {
                     shared.push((head, Vec::new()));
                     to = To::Shared(shared.len() - 1);
@@ -254,11 +274,16 @@ fn words(doc: &Document, all: &[sections::Section], spoken: &[Spoken]) -> Vec<Ve
                 continue;
             }
         }
-        let line = said.trim_end().to_string();
+        let word = Word {
+            text: said.trim_end().to_string(),
+            from: start,
+            at: place.map(|p| p.2),
+            later: MusicalTime::ZERO,
+        };
         match to {
             To::Nobody => {}
-            To::Part(i) => out[i].push(line),
-            To::Shared(i) => shared[i].1.push(line),
+            To::Part(i) => out[i].push(word),
+            To::Shared(i) => shared[i].1.push(word),
         }
     }
     for lines in out.iter_mut().chain(shared.iter_mut().map(|s| &mut s.1)) {
@@ -267,19 +292,26 @@ fn words(doc: &Document, all: &[sections::Section], spoken: &[Spoken]) -> Vec<Ve
     for (s, own) in all.iter().zip(&mut out) {
         if own.is_empty() {
             let of = shared.iter().find(|(name, lines)| *name == base(&s.name) && !lines.is_empty());
-            own.extend(of.into_iter().flat_map(|(_, lines)| lines.iter().cloned()));
+            let Some((name, lines)) = of else { continue };
+            let later = first(name).map_or(MusicalTime::ZERO, |i| s.start - all[i].start);
+            own.extend(lines.iter().map(|w| Word {
+                // A shorter one has no time for what is sung late in the first.
+                at: w.at.map(|at| at + later).filter(|at| s.contains(*at)),
+                later,
+                ..w.clone()
+            }));
         }
     }
     out
 }
 
 /// No empty lines round it, and never two together.
-fn tidy(lines: &mut Vec<String>) {
-    lines.dedup_by(|a, b| a.is_empty() && b.is_empty());
-    while lines.last().is_some_and(String::is_empty) {
+fn tidy(lines: &mut Vec<Word>) {
+    lines.dedup_by(|a, b| a.text.is_empty() && b.text.is_empty());
+    while lines.last().is_some_and(|l| l.text.is_empty()) {
         lines.pop();
     }
-    if lines.first().is_some_and(String::is_empty) {
+    if lines.first().is_some_and(|l| l.text.is_empty()) {
         lines.remove(0);
     }
 }

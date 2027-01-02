@@ -210,6 +210,9 @@ impl SectionsLane<'_> {
         if let (true, Some(at)) = (resp.twice(), line) {
             // Further along in it another part of the song begins.
             out.extend(self.begin(at));
+        } else if resp.twice() && s.marker.is_none() {
+            // What comes before the first has no name yet, and is given one.
+            out.extend(self.begin(s.start));
         } else if resp.twice() {
             out.extend(s.marker.map(|m| self.picked(m)));
             out.push(Intent::act("section.select"));
@@ -228,8 +231,9 @@ impl SectionsLane<'_> {
                 out.extend(self.put(s, going, ids));
             }
         }
+        let first = if s.marker.is_some() { "select" } else { "name" };
         let resp = resp.on_hover_text(format!(
-            "{name}: {}\nDrag to move this part of the song; double-click its first bar to select it, \
+            "{name}: {}\nDrag to move this part of the song; double-click its first bar to {first} it, \
              and further along to begin another part there",
             applause_edit::actions::edit::in_words(&self.doc.tempo, (s.start, s.end)),
         ));

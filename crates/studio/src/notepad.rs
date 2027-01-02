@@ -18,6 +18,7 @@ use applause_model::words::WordsCommand;
 use applause_time::{MusicalTime, TempoMap};
 
 use crate::intent::Intent;
+use crate::prompter::Prompter;
 
 /// How wide it is when it is first opened, and the least it is of use.
 pub const WIDTH: f32 = 280.0;
@@ -31,6 +32,8 @@ const PAUSE: f64 = 2.0;
 #[derive(Clone, Debug, Default)]
 pub struct Notepad {
     pub open: bool,
+    /// Its words as they are sung, in place of the page they are written on.
+    pub prompter: Prompter,
     typing: Option<Typing>,
 }
 
@@ -157,10 +160,22 @@ impl Notepad {
         let mut insert = false;
         ui.add_space(3.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Notepad").strong());
+            for (on, name, says) in [
+                (false, "Notepad", "Written on: words, who plays what, what is still to be done"),
+                (true, "Prompter", "Its words in large letters, as they are sung"),
+            ] {
+                let text = RichText::new(name).strong();
+                if ui.selectable_label(self.prompter.on == on, text).on_hover_text(says).clicked() {
+                    self.prompter.on = on;
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("×").on_hover_text("Put the notepad away").clicked() {
                     out.push(Intent::act("view.toggle-notepad"));
+                }
+                if self.prompter.on {
+                    self.prompter.sizes(ui);
+                    return;
                 }
                 let here = place(tempo, live.playhead);
                 let what = format!(
@@ -171,6 +186,10 @@ impl Notepad {
             });
         });
         ui.separator();
+        if self.prompter.on {
+            out.extend(self.prompter.show(ui, &live));
+            return out;
+        }
         let was = egui::text_edit::TextEditState::load(ui.ctx(), id).and_then(|s| s.cursor.char_range());
         if insert {
             // Over what is selected, or at the end if nothing was ever typed here.
@@ -190,6 +209,7 @@ impl Notepad {
         let ctrl = ui.input(|i| i.modifiers.command);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let room = ui.available_size();
+            let high = ui.fonts_mut(|f| f.row_height(&FontId::proportional(SIZE)));
             let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wide: f32| {
                 let text = buf.as_str();
                 let places = places(text);
@@ -202,7 +222,8 @@ impl Notepad {
                 .frame(egui::Frame::NONE)
                 .hint_text("Words, who plays what, what is still to be done")
                 .desired_width(f32::INFINITY)
-                .min_size(room)
+                // All of the page is to be written on, and not only what has words.
+                .desired_rows((room.y / high).floor().max(1.0) as usize)
                 .layouter(&mut layouter)
                 .show(ui);
             crate::a11y::text(&shown.response, "The song's words and remarks".into(), &text);
