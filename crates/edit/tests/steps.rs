@@ -76,3 +76,38 @@ fn steps_are_called_by_what_they_did_and_gone_about_in() {
         (vec!["Track added: Bus 1".into()], 1)
     );
 }
+
+/// A note written into a part is one note, however many there were.
+#[test]
+fn a_note_among_others_is_told_of_alone() {
+    use applause_model::ids::NoteId;
+    use applause_model::note::NoteCommand;
+    use applause_time::MusicalTime;
+    let (mut d, mut s) = (Driver::new(), Session::new(Config::default()));
+    let mut named = Named::default();
+    run(&mut d, &mut s, "track.add-midi", None);
+    run(&mut d, &mut s, "clip.add-midi", None);
+    let track = s.document().tracks[0].id;
+    let clip = s.document().tracks[0].clips[0].id;
+    let name = s.document().tracks[0].name.clone();
+    let add = |n: u64| {
+        NoteCommand::Add {
+            track,
+            clip,
+            note: NoteId(9000 + n),
+            pitch: 60,
+            start: MusicalTime(960 * n as i64),
+            len: MusicalTime(480),
+            velocity: 0.8,
+        }
+        .into()
+    };
+    let mut last = |s: &Session| names(&mut named, s).0.last().unwrap().clone();
+    s.edit_all([add(0), add(1), add(2)]);
+    assert_eq!(last(&s), format!("3 notes added: {name}"));
+    s.edit_all([add(3)]);
+    assert_eq!(last(&s), format!("Note added: {name}"));
+    let gone = NoteCommand::Remove { track, clip, note: NoteId(9001) };
+    s.edit_all([gone.into()]);
+    assert_eq!(last(&s), format!("Note removed: {name}"));
+}

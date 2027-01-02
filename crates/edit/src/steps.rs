@@ -16,8 +16,8 @@ use applause_model::clip::ClipEvent;
 use applause_model::diff;
 use applause_model::document::{Document, Event};
 use applause_model::history::{History, Step};
-use applause_model::ids::TrackId;
-use applause_model::note::NoteEvent;
+use applause_model::ids::{ClipId, NoteId, TrackId};
+use applause_model::note::{Note, NoteEvent};
 use applause_model::plugin::{PluginEvent, PluginSlot};
 use applause_model::routing::RoutingEvent;
 use applause_model::track::TrackEvent;
@@ -43,11 +43,27 @@ pub fn what(before: &Document, after: &Document) -> String {
         let strip = |doc: &Document| doc.strips().find(|t| t.id == id).map(|t| t.name.clone());
         strip(after).or_else(|| strip(before)).unwrap_or_default()
     };
+    let events = diff(before, after);
+    let put_back: BTreeSet<(TrackId, ClipId)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Note(NoteEvent::Added { track, clip, .. } | NoteEvent::Removed { track, clip, .. }) => {
+                Some((*track, *clip))
+            }
+            _ => None,
+        })
+        .collect();
+    let of_notes = put_back.iter().flat_map(|(track, clip)| {
+        let kinds = each_note(notes_of(before, *track, *clip), notes_of(after, *track, *clip));
+        kinds.into_iter().map(|k| (k, Some(*track)))
+    });
+    let clips: BTreeSet<ClipId> = put_back.iter().map(|(_, clip)| *clip).collect();
+    let others = events
+        .iter()
+        .filter(|e| !matches!(e, Event::Note(n) if clips.contains(&n.clip())))
+        .filter_map(|e| told(e, before, after));
     let mut kinds: Vec<(Kind, usize, BTreeSet<TrackId>)> = Vec::new();
-    for e in diff(before, after) {
-        let Some((kind, track)) = told(&e, before, after) else {
-            continue;
-        };
+    for (kind, track) in others.chain(of_notes) {
         let at = kinds.iter().position(|k| k.0 == kind).unwrap_or_else(|| {
             kinds.push((kind, 0, BTreeSet::new()));
             kinds.len() - 1
@@ -69,6 +85,29 @@ pub fn what(before: &Document, after: &Document) -> String {
         1 => format!("{said}: {}", named(*tracks.first().expect("one"))),
         n => format!("{said}, on {n} tracks"),
     }
+}
+
+fn notes_of(doc: &Document, track: TrackId, clip: ClipId) -> &[Note] {
+    let clip = doc.track(track).and_then(|t| t.clips.iter().find(|c| c.id == clip));
+    clip.map_or(&[], |c| &c.notes)
+}
+
+/// What was done to each note of a clip whose notes are told of as all taken out and put
+/// back, which is how one note more or less is told of.
+fn each_note(before: &[Note], after: &[Note]) -> Vec<Kind> {
+    let mut was: HashMap<NoteId, &Note> = before.iter().map(|n| (n.id, n)).collect();
+    let mut out = Vec::new();
+    for is in after {
+        out.push(match was.remove(&is.id) {
+            None => kind(4, "note", "added"),
+            Some(was) if was == is => continue,
+            Some(was) if (was.start, was.pitch) != (is.start, is.pitch) => kind(5, "note", "moved"),
+            Some(was) if was.len != is.len => kind(6, "note", "made longer or shorter"),
+            Some(_) => kind(6, "note", "changed"),
+        });
+    }
+    out.extend(was.values().map(|_| kind(5, "note", "removed")));
+    out
 }
 
 fn capital(s: &str) -> String {
