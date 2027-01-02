@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use applause_audio_file::{About, Cover, Format, SoundWriter, WavReader};
+use applause_audio_file::{About, Chapter, Cover, Format, SoundWriter, WavReader};
 
 const RATE: u32 = 48_000;
 
@@ -193,6 +193,10 @@ fn a_file_says_what_it_is() {
         number: Some((3, 11)),
         // Longer than a page of an Opus holds.
         cover: Some(Cover::of([&[0xff, 0xd8, 0xff][..], &[7; 200_000]].concat()).unwrap().into()),
+        chapters: vec![
+            Chapter { name: "Hello".into(), from: 0.0, to: 0.1 },
+            Chapter { name: "Ärger".into(), from: 0.1, to: 0.2 },
+        ],
     };
     let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
     for format in [Format::Wav24, Format::WavFloat, Format::Flac16, Format::Mp3(192), Format::Opus(96)] {
@@ -219,6 +223,11 @@ fn a_file_says_what_it_is() {
             _ => (b"TRACKNUMBER=3".to_vec(), b"METADATA_BLOCK_PICTURE=AAAAAwAAAAppbWFnZS9qcGVn".to_vec()),
         };
         assert!(has(&numbered) && has(&covered), "{format:?}");
+        match format.ending() {
+            "mp3" => assert!(has(b"CTOC") && has(b"CHAP") && has(b"ch1\0\0\0\0\x64\0\0\0\xc8") && has(&utf16("Ärger"))),
+            "wav" => assert!(!has("Ärger".as_bytes())),
+            _ => assert!(has(b"CHAPTER002=00:00:00.100") && has("CHAPTER002NAME=Ärger".as_bytes())),
+        }
         if format.ending() == "wav" {
             assert_eq!(bytes[4..8], (bytes.len() as u32 - 8).to_le_bytes());
         }

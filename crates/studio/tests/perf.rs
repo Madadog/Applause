@@ -109,6 +109,7 @@ fn arrange_over(
                 fit: Default::default(),
                 focus: Focus::Arrange,
                 knife: false,
+                range: false,
                 keep_pitch: true,
                 open,
                 lanes: &mut Default::default(),

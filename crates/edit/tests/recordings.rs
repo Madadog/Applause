@@ -350,3 +350,82 @@ fn songs_are_put_in_a_row_and_keep_their_length_at_another_tempo() {
     desk.s.undo();
     assert!(desk.s.document().markers.is_empty());
 }
+
+/// Two people talk, each on a track, with music under them: what is too long a pause of both
+/// is made shorter on both, and the music stays.
+#[test]
+fn pauses_of_everybody_are_shortened_together_and_the_music_stays() {
+    let second = 48_000;
+    let talk = |when: &[(f32, f32)]| {
+        let mut all: Vec<f32> = (0..second * 12).map(|i| (i as f32 * 1.7).sin() * 0.0005).collect();
+        for (from, to) in when {
+            for i in (from * 48_000.0) as usize..(to * 48_000.0) as usize {
+                all[i] = (i as f32 * 0.04).sin() * 0.4;
+            }
+        }
+        all
+    };
+    // Quiet together from 3 to 5 and from 8 to 11. From 6 to 7 only one of them is.
+    let mut desk = Desk::new(&[(talk(&[(0.5, 3.0), (5.0, 6.0), (7.0, 8.0)]), 0, 24, 0)]);
+    let (guest, music) = (TrackId(2), TrackId(3));
+    for (track, sound) in [(guest, talk(&[(6.0, 7.5), (11.0, 11.8)])), (music, vec![0.1; second * 12])] {
+        let take = track.0 + 10;
+        desk.s.adopt_take(take, vec![sound]);
+        let clip = desk.s.ids().clip();
+        desk.s.edit_all(vec![
+            TrackCommand::Add { id: track, kind: TrackKind::Audio, name: "More".into() }.into(),
+            ClipCommand::AddAudio {
+                track,
+                clip,
+                source: AudioSource::Take(take),
+                start: BEAT * 0,
+                len: BEAT * 24,
+                offset_samples: 0,
+            }
+            .into(),
+        ]);
+    }
+    let mut sel = Selection::new();
+    for t in desk.s.document().tracks.iter().take(2) {
+        sel.add_clip(t.id, t.audio_clips[0].id);
+    }
+    desk.d.edit.selection = sel;
+    desk.run("clip.shorten-pauses", Some(1.0)).unwrap();
+    let doc = desk.s.document();
+    let end = |t: usize| doc.tracks[t].audio_clips.iter().map(|c| doc.tempo.seconds_at(c.start + c.len)).fold(0.0, f64::max);
+    assert_eq!(doc.tracks[0].audio_clips.len(), 3);
+    // A second of the two and two of the three, but for the breath that is left at each.
+    assert!((end(0) - 9.0).abs() < 0.35, "{}", end(0));
+    assert_eq!(end(0), end(1));
+    assert_eq!((doc.tracks[2].audio_clips.len(), end(2)), (1, 12.0));
+    assert!(desk.run("clip.shorten-pauses", Some(5.0)).is_err());
+}
+
+/// With time selected and no clip, Delete empties it on the selected tracks, and the verb for
+/// it closes them up. What is copied is the piece.
+#[test]
+fn time_inside_a_clip_is_deleted_closed_up_and_copied() {
+    let sound = vec![0.3; 48_000 * 4];
+    let mut desk = Desk::new(&[(sound, 0, 8, 0)]);
+    let pick = |desk: &mut Desk| {
+        let mut sel = Selection::new();
+        sel.add_track(TRACK);
+        sel.set_span(Some((BEAT * 2, BEAT * 5)));
+        desk.d.edit.selection = sel;
+    };
+    let at = |desk: &Desk| -> Vec<(i64, i64)> {
+        desk.clips().iter().map(|c| (c.start.0 / BEAT.0, c.len.0 / BEAT.0)).collect()
+    };
+    pick(&mut desk);
+    desk.run("edit.copy", None).unwrap();
+    assert_eq!(at(&desk), [(0, 8)]);
+    desk.run("edit.delete", None).unwrap();
+    assert_eq!(at(&desk), [(0, 2), (5, 3)]);
+    desk.s.undo();
+    pick(&mut desk);
+    desk.run("edit.delete-time-here", None).unwrap();
+    assert_eq!(at(&desk), [(0, 2), (2, 3)]);
+    desk.s.transport(applause_model::transport::TransientCommand::Locate { at: BEAT * 20 });
+    desk.run("edit.paste", None).unwrap();
+    assert!(at(&desk).contains(&(20, 3)), "{:?}", at(&desk));
+}

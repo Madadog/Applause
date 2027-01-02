@@ -103,14 +103,70 @@ impl Batch {
         ids: &mut IdAlloc,
         source_samples: &impl Fn(MusicalTime) -> u64,
     ) {
-        for (_, id, start, end) in self.clips() {
-            if start < at && at < end {
+        self.split_on(at, |_| true, ids, source_samples);
+    }
+
+    /// The same on the tracks `on` says.
+    fn split_on(
+        &mut self,
+        at: MusicalTime,
+        on: impl Fn(TrackId) -> bool,
+        ids: &mut IdAlloc,
+        source_samples: &impl Fn(MusicalTime) -> u64,
+    ) {
+        for (track, id, start, end) in self.clips() {
+            if on(track) && start < at && at < end {
                 let batch = {
                     let right = ids.clip();
                     super::takes::split(&self.scratch, id, at, right, ids, source_samples)
                 };
                 self.extend(batch);
             }
+        }
+    }
+
+    /// What `len` taken out at `at` does to the lanes of the tracks `on` says.
+    fn close_lanes(&mut self, at: MusicalTime, len: MusicalTime, on: impl Fn(TrackId) -> bool) {
+        let end = at + len;
+        for (track, lane, mut curve) in self.lanes().into_iter().filter(|(t, ..)| on(*t)) {
+            let (Some(first), Some(last)) = (curve.points().first(), curve.points().last()) else {
+                continue;
+            };
+            let (first, last) = (first.at, last.at);
+            if last < at {
+                continue;
+            }
+            // What the lane read just before the stretch it keeps reading there,
+            // and what it read at the stretch's end it reads where the end now
+            // is: a point a tick before the cut says the first, since the two
+            // cannot share a position.
+            let before = MusicalTime(at.0 - 1);
+            let mut from = at;
+            let mut points = Vec::new();
+            if first < before && at.0 > 0 {
+                curve.pin(before);
+                if let Some(p) = curve.point_at(before) {
+                    points.push(Breakpoint::new(before, p.value, Interp::Linear));
+                    from = before;
+                }
+            }
+            if first < end {
+                curve.pin(end);
+            }
+            // Past the last point if that is in what is cut: the pin is all there
+            // is then to say what the rest of the song reads.
+            let after = curve.between(end, last.max(end)).iter();
+            points.extend(after.map(|p| Breakpoint {
+                at: p.at - len,
+                ..*p
+            }));
+            self.push(AutomationCommand::Replace {
+                track,
+                lane,
+                from,
+                to: last,
+                points,
+            });
         }
     }
 
@@ -334,46 +390,7 @@ pub fn delete(
             b.takes_follow(clip, MusicalTime::ZERO - len);
         }
     }
-    for (track, lane, mut curve) in b.lanes() {
-        let (Some(first), Some(last)) = (curve.points().first(), curve.points().last()) else {
-            continue;
-        };
-        let (first, last) = (first.at, last.at);
-        if last < at {
-            continue;
-        }
-        // What the lane read just before the stretch it keeps reading there,
-        // and what it read at the stretch's end it reads where the end now
-        // is: a point a tick before the cut says the first, since the two
-        // cannot share a position.
-        let before = MusicalTime(at.0 - 1);
-        let mut from = at;
-        let mut points = Vec::new();
-        if first < before && at.0 > 0 {
-            curve.pin(before);
-            if let Some(p) = curve.point_at(before) {
-                points.push(Breakpoint::new(before, p.value, Interp::Linear));
-                from = before;
-            }
-        }
-        if first < end {
-            curve.pin(end);
-        }
-        // Past the last point if that is in what is cut: the pin is all there
-        // is then to say what the rest of the song reads.
-        let after = curve.between(end, last.max(end)).iter();
-        points.extend(after.map(|p| Breakpoint {
-            at: p.at - len,
-            ..*p
-        }));
-        b.push(AutomationCommand::Replace {
-            track,
-            lane,
-            from,
-            to: last,
-            points,
-        });
-    }
+    b.close_lanes(at, len, |_| true);
     for m in &doc.markers {
         if m.at >= at && m.at < end {
             b.push(MarkerCommand::Remove { id: m.id });
@@ -452,6 +469,62 @@ pub fn delete(
         }
     }
     b.cmds
+}
+
+/// Take these stretches out of some of the tracks: what is inside them goes, and with
+/// `close` what is after them on those tracks closes up, clips and automation. The rest of
+/// the song, its tempo and its markers stay where they are, as does music under speech.
+pub fn take_out(
+    doc: &Document,
+    tracks: &[TrackId],
+    stretches: &[(MusicalTime, MusicalTime)],
+    close: bool,
+    ids: &mut IdAlloc,
+    source_samples: impl Fn(MusicalTime) -> u64,
+) -> Vec<Command> {
+    let on = |t: TrackId| tracks.contains(&t);
+    let mut stretches: Vec<_> = stretches.iter().copied().filter(|(a, b)| b > a).collect();
+    // From the last, so that the others are still where they were.
+    stretches.sort_by(|a, b| b.cmp(a));
+    let mut b = Batch::new(doc);
+    for (at, end) in stretches {
+        b.split_on(at, on, ids, &source_samples);
+        b.split_on(end, on, ids, &source_samples);
+        for (track, clip, start, _) in b.clips() {
+            if !on(track) || start < at {
+                continue;
+            }
+            if start < end {
+                b.push(ClipCommand::Remove { track, clip });
+            } else if close {
+                let start = start - (end - at);
+                b.push(ClipCommand::Move { track, clip, start });
+                b.takes_follow(clip, at - end);
+            }
+        }
+        if close {
+            b.close_lanes(at, end - at, on);
+        }
+    }
+    b.cmds
+}
+
+/// What is in this stretch on some of the tracks, its clips cut at the two ends, to be
+/// copied.
+pub fn inside(
+    doc: &Document,
+    tracks: &[TrackId],
+    (at, end): (MusicalTime, MusicalTime),
+    ids: &mut IdAlloc,
+    source_samples: impl Fn(MusicalTime) -> u64,
+) -> Vec<crate::clipboard::CopiedClip> {
+    let on = |t: TrackId| tracks.contains(&t);
+    let mut b = Batch::new(doc);
+    b.split_on(at, on, ids, &source_samples);
+    b.split_on(end, on, ids, &source_samples);
+    let within = b.clips().into_iter().filter(|(t, _, a, z)| on(*t) && *a >= at && *z <= end);
+    let found: Vec<_> = within.filter_map(|(_, clip, ..)| super::clips::find(&b.scratch, clip)).collect();
+    super::clips::copy(&found)
 }
 
 /// Play the stretch from `at` for `len` twice: room is made after it, as

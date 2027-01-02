@@ -479,6 +479,7 @@ impl App {
                     fit: self.settings.roll_fit,
                     focus: self.driver.edit.focus,
                     knife: self.knife,
+                    range: self.range,
                     keep_pitch: self.driver.edit.keep_pitch,
                     open: &self.open,
                     shown: &shown,

@@ -205,7 +205,7 @@ impl SoundWriter {
                     ..Default::default()
                 };
                 for (name, what) in self.about.words().into_iter().chain(self.about.picture_word()) {
-                    options.tags.push(name, &what);
+                    options.tags.push(&name, &what);
                 }
                 let packed = ruopus::ogg::OggOpusStreamEncoder::new(Vec::new(), channels, &options)
                     .and_then(|mut to| {

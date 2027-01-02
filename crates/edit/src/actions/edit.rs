@@ -129,19 +129,29 @@ pub fn install(r: &mut Registry) {
             default: Some(|_| 1.0),
         }),
         // --- the generic five -----------------------------------------------
-        Action::new("edit.delete", "Delete", p, |c| forward(c, "delete"))
-            .when(|c| what(c) != What::Nothing)
+        Action::new("edit.delete", "Delete", p, |c| match only_time(c) {
+            true => on_tracks(c, false),
+            false => forward(c, "delete"),
+        })
+            .when(|c| only_time(c) || what(c) != What::Nothing)
             .or_say(why_not_delete),
         // …except that Copy and Cut take whole tracks when tracks are what is
         // selected. Delete does not: Delete on a track header is
         // `track.delete`, and a track should not go because a clip that was
         // selected had already gone.
         Action::new("edit.copy", "Copy", p, |c| match takes_tracks(c) {
+            _ if only_time(c) => copy_time(c),
             true => super::track::copy(c),
             false => forward(c, "copy"),
         })
         .needs(|c| copies(c) || tracks_only(c), "Nothing is selected"),
         Action::new("edit.cut", "Cut", p, |c| match takes_tracks(c) {
+            _ if only_time(c) => {
+                let copied = copy_time(c);
+                let mut cut = on_tracks(c, false);
+                cut.edits.extend(copied.edits);
+                cut
+            }
             true => super::track::cut(c),
             false => forward(c, "cut"),
         })
@@ -199,6 +209,10 @@ pub fn install(r: &mut Registry) {
         .needs(|c| stretch(c).is_some(), "Drag over a stretch of time first, or set a loop"),
         Action::new("edit.delete-time", "Delete Time", p, |c| time(c, false))
             .needs(|c| stretch(c).is_some(), "Drag over a stretch of time first, or set a loop"),
+        Action::new("edit.delete-time-here", "Delete Time on Selected Tracks", p, |c| on_tracks(c, true))
+            .needs(has_time, "Drag over a stretch of time first, or with Ctrl over a clip"),
+        Action::new("edit.clear-time", "Clear Time on Selected Tracks", p, |c| on_tracks(c, false))
+            .needs(has_time, "Drag over a stretch of time first, or with Ctrl over a clip"),
         Action::new("edit.select-loop", "Select the Loop's Time", p, |c| {
             let mut s = c.edit.selection.clone();
             s.set_span(c.doc.loop_region);
@@ -813,6 +827,56 @@ fn time(c: &mut Ctx, insert: bool) -> Outcome {
         false => format!("Deleted {}", in_words(tempo, (from, to))),
     };
     Outcome::selecting(cmds, selection).saying(what)
+}
+
+/// A stretch of time is selected, and tracks with it.
+fn has_time(c: &Ctx) -> bool {
+    c.edit.selection.span().is_some() && !c.edit.selection.tracks().is_empty()
+}
+
+/// The time alone is selected, and no clip with it: it was drawn inside one.
+fn only_time(c: &Ctx) -> bool {
+    c.edit.focus.scope() == Scope::Arrange && has_time(c) && c.edit.selection.clips().is_empty() && what(c) == What::Nothing
+}
+
+/// What is in the selected stretch on the selected tracks, for a paste.
+fn copy_time(c: &mut Ctx) -> Outcome {
+    let Some(span) = c.edit.selection.span() else {
+        return Outcome::refused("select a stretch of time first");
+    };
+    let rate = c.sample_rate;
+    let tempo = &c.doc.tempo;
+    let samples = |t: MusicalTime| tempo.ticks_to_samples(t, rate);
+    let tracks: Vec<_> = c.edit.selection.tracks().sorted().collect();
+    let copied = crate::ops::time::inside(c.doc, &tracks, span, c.ids, samples);
+    if copied.is_empty() {
+        return Outcome::refused("there is nothing there on those tracks");
+    }
+    let said = format!("Copied {}", in_words(tempo, span));
+    Outcome::edit(Edit::Clipboard(crate::Clipboard::Clips(copied))).saying(said)
+}
+
+/// Take the selected stretch out of the selected tracks, and with `close` close up what
+/// is after it there.
+fn on_tracks(c: &mut Ctx, close: bool) -> Outcome {
+    let Some(span) = c.edit.selection.span() else {
+        return Outcome::refused("select a stretch of time first");
+    };
+    let rate = c.sample_rate;
+    let tempo = &c.doc.tempo;
+    let samples = |t: MusicalTime| tempo.ticks_to_samples(t, rate);
+    let tracks: Vec<_> = c.edit.selection.tracks().sorted().collect();
+    let cmds = crate::ops::time::take_out(c.doc, &tracks, &[span], close, c.ids, samples);
+    if cmds.is_empty() {
+        return Outcome::refused("there is nothing there on those tracks");
+    }
+    let mut selection = c.edit.selection.clone();
+    if close {
+        selection.set_span(None);
+    }
+    let what = if close { "Deleted" } else { "Cleared" };
+    let said = format!("{what} {} on {}", in_words(tempo, span), many(tracks.len(), "track"));
+    Outcome::selecting(cmds, selection).saying(said)
 }
 
 /// Every clip that starts at or after `from` on the selected tracks — or on

@@ -19,7 +19,19 @@ pub struct About {
     pub number: Option<(u32, u32)>,
     /// What is on the cover. A WAV has no place for it.
     pub cover: Option<Arc<Cover>>,
+    /// The parts of it, for a player to list and jump to. A WAV has no place for them either.
+    pub chapters: Vec<Chapter>,
 }
+
+/// From when to when, in seconds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chapter {
+    pub name: String,
+    pub from: f64,
+    pub to: f64,
+}
+
+impl Eq for Chapter {}
 
 /// A picture, as it is in its own file.
 #[derive(Clone, PartialEq, Eq)]
@@ -71,6 +83,22 @@ impl Cover {
     }
 }
 
+/// One thing that an ID3 tag says.
+fn frame(name: &str, what: &[u8]) -> Vec<u8> {
+    let mut out = name.as_bytes().to_vec();
+    out.extend((what.len() as u32).to_be_bytes());
+    out.extend([0, 0]);
+    out.extend(what);
+    out
+}
+
+/// The same in words: as UTF-16, with its order said first, since this kind knows no UTF-8.
+fn words(name: &str, what: &str) -> Vec<u8> {
+    let words = std::iter::once(0xfeff).chain(what.encode_utf16());
+    let words: Vec<u8> = std::iter::once(1).chain(words.flat_map(u16::to_le_bytes)).collect();
+    frame(name, &words)
+}
+
 /// Three bytes as four letters, for where only words can be written.
 fn letters(bytes: &[u8]) -> String {
     const ALL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -108,22 +136,30 @@ impl About {
     pub(crate) fn id3(&self) -> Vec<u8> {
         let mut frames = Vec::new();
         for ([name, ..], what) in self.said().filter(|(names, _)| !names[0].is_empty()) {
-            // As UTF-16, with its order said first: this kind knows no UTF-8.
-            let words = std::iter::once(0xfeff).chain(what.encode_utf16());
-            let words: Vec<u8> = words.flat_map(u16::to_le_bytes).collect();
-            frames.extend(name.as_bytes());
-            frames.extend((words.len() as u32 + 1).to_be_bytes());
-            frames.extend([0, 0, 1]);
-            frames.extend(words);
+            frames.extend(words(name, &what));
+        }
+        // The list of the chapters, and each of them. There can be no more in a list.
+        let chapters = &self.chapters[..self.chapters.len().min(255)];
+        if !chapters.is_empty() {
+            let name = |n: usize| format!("ch{n}\0").into_bytes();
+            let mut list = b"toc\0\x03".to_vec();
+            list.push(chapters.len() as u8);
+            list.extend((0..chapters.len()).flat_map(name));
+            frames.extend(frame("CTOC", &list));
+            for (n, c) in chapters.iter().enumerate() {
+                let mut one = name(n);
+                one.extend([c.from, c.to].into_iter().flat_map(|s| ((s * 1000.0).round() as u32).to_be_bytes()));
+                one.extend([0xff; 8]); // where that is in the file is not said
+                one.extend(words("TIT2", &c.name));
+                frames.extend(frame("CHAP", &one));
+            }
         }
         if let Some(cover) = &self.cover {
-            let long = 1 + cover.kind.len() + 1 + 1 + 1 + cover.bytes.len();
-            frames.extend(b"APIC");
-            frames.extend((long as u32).to_be_bytes());
-            frames.extend([0, 0, 0]);
-            frames.extend(cover.kind.as_bytes());
-            frames.extend([0, 3, 0]); // the front, and no words to it
-            frames.extend(&cover.bytes);
+            let mut picture = vec![0];
+            picture.extend(cover.kind.as_bytes());
+            picture.extend([0, 3, 0]); // the front, and no words to it
+            picture.extend(&cover.bytes);
+            frames.extend(frame("APIC", &picture));
         }
         if frames.is_empty() {
             return frames;
@@ -136,9 +172,16 @@ impl About {
     }
 
     /// As the words of a FLAC and an Opus.
-    pub(crate) fn words(&self) -> Vec<(&'static str, String)> {
+    pub(crate) fn words(&self) -> Vec<(String, String)> {
         let named = self.said().filter(|(names, _)| !names[1].is_empty());
-        named.map(|([_, name, _], what)| (name, what.into_owned())).collect()
+        let named = named.map(|([_, name, _], what)| (name.to_string(), what.into_owned()));
+        let chapters = (1..).zip(&self.chapters).flat_map(|(n, c)| {
+            let ms = (c.from * 1000.0).round() as u64;
+            let (s, m) = (ms / 1000, ms / 60_000);
+            let at = format!("{:02}:{:02}:{:02}.{:03}", m / 60, m % 60, s % 60, ms % 1000);
+            [(format!("CHAPTER{n:03}"), at), (format!("CHAPTER{n:03}NAME"), c.name.clone())]
+        });
+        named.chain(chapters).collect()
     }
 
     /// The cover as a block of a FLAC.
@@ -147,8 +190,8 @@ impl About {
     }
 
     /// The same among the words of an Opus.
-    pub(crate) fn picture_word(&self) -> Option<(&'static str, String)> {
-        Some(("METADATA_BLOCK_PICTURE", letters(&self.picture()?)))
+    pub(crate) fn picture_word(&self) -> Option<(String, String)> {
+        Some(("METADATA_BLOCK_PICTURE".into(), letters(&self.picture()?)))
     }
 
     /// As the list of a WAV, or nothing.

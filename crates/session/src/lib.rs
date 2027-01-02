@@ -77,7 +77,7 @@ pub mod thumbs;
 pub mod trial;
 
 pub use applause_dsp::even::Hand;
-pub use applause_audio_file::{About, Cover, Format as SoundFormat};
+pub use applause_audio_file::{About, Chapter, Cover, Format as SoundFormat};
 pub use audio::{
     input_devices, midi_ports, output_devices, Device, DeviceRequest, EngineCell, InputRequest,
     Player, STALL,

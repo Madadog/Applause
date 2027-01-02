@@ -65,6 +65,8 @@ pub struct Bar<'a> {
 pub struct Timeline {
     /// Whether the knife is out.
     pub knife: bool,
+    /// Whether a drag over the arrangement selects time.
+    pub range: bool,
     /// What the **Show** menu ticks: a verb, what it is called, and whether it
     /// is on.
     pub show: Vec<(&'static str, &'static str, bool)>,
@@ -238,6 +240,7 @@ impl Bar<'_> {
             knife: self.timeline.is_some() && fits(w(KNIFE)),
             tap: fits(w("Tap")),
             panic: fits(w("Panic") + line),
+            range: self.timeline.is_some() && fits(w(RANGE)),
         }
     }
 
@@ -569,6 +572,14 @@ impl Bar<'_> {
                         out.push(Intent::act("view.toggle-knife"));
                     }
                 }
+                if room.range {
+                    let tip = "Drag over clips to select a stretch of time, to delete, copy or loop it. \
+                               A click puts the playhead there";
+                    let tip = keyed(ui, tip, "view.toggle-range");
+                    if switch(ui, timeline.range, RANGE).on_hover_text(tip).clicked() {
+                        out.push(Intent::act("view.toggle-range"));
+                    }
+                }
                 if room.show {
                     out.extend(show_menu(ui, timeline));
                 }
@@ -683,6 +694,7 @@ const FOLLOW: [&str; 2] = ["⇥", "⇥ Follow"];
 
 const RECORD: [&str; 2] = ["⏺", "⏺ Record"];
 const KNIFE: &str = "Knife";
+const RANGE: &str = "Range";
 const KEYS: [&str; 2] = ["⌨", "⌨ Keys"];
 
 /// A button that is on or off. It has a frame while it is off too, so that it
@@ -791,6 +803,7 @@ struct Room {
     words: bool,
     show: bool,
     knife: bool,
+    range: bool,
     tap: bool,
     panic: bool,
 }

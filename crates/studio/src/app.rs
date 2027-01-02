@@ -284,6 +284,8 @@ pub struct App {
     /// Whether the knife is out. It changes what a click on the arrangement
     /// means and nothing else.
     pub knife: bool,
+    /// Whether the tool is out that picks out time wherever a drag begins.
+    pub range: bool,
     /// Whether the hits of the recordings are shown on their clips, to be moved.
     pub timing: bool,
     /// Whether the volume lines of recordings are shown, to be drawn — see
@@ -581,6 +583,7 @@ impl App {
             manager: crate::manager::Manager::default(),
             follow: true,
             knife: false,
+            range: false,
             timing: false,
             volume_lines: false,
             mixer: true,
@@ -4144,6 +4147,7 @@ impl App {
                 lead_in(&self.note_rows.keys().copied().collect())
             }
             "view.toggle-knife" => self.knife,
+            "view.toggle-range" => self.range,
             "view.toggle-timing" => self.timing,
             "view.toggle-levels" => self.volume_lines,
             "view.editor-arrange" => self.layout == Layout::Arrange,
@@ -5047,6 +5051,11 @@ impl App {
                 }
                 // The knife goes away first: a tool in your hand is the
                 // innermost thing to get out of.
+                if self.range {
+                    self.range = false;
+                    self.status = "Selecting clips again".into();
+                    return true;
+                }
                 if self.knife {
                     self.knife = false;
                     self.status = "Knife away".into();
@@ -5232,8 +5241,17 @@ impl App {
                 }
                 .into();
             }
+            "view.toggle-range" => {
+                self.range = !self.range;
+                self.knife = false;
+                self.status = match self.range {
+                    true => "Drag over clips to select time: Delete empties it, Ctrl+Shift+Delete closes it up".into(),
+                    false => "Selecting clips again".into(),
+                };
+            }
             "view.toggle-knife" => {
                 self.knife = !self.knife;
+                self.range = false;
                 self.status = match self.knife {
                     true => "Knife — click a clip to split it there".into(),
                     false => "Knife away".into(),
@@ -6971,6 +6989,7 @@ impl App {
         let over = matches!(self.layout, Layout::Arrange | Layout::Split);
         let timeline = over.then(|| crate::transport::Timeline {
             knife: self.knife,
+            range: self.range,
             show: (crate::transport::SHOWS.into_iter())
                 .map(|(verb, name)| (verb, name, self.switch(verb) == Some(true)))
                 .collect(),

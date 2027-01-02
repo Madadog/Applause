@@ -228,6 +228,8 @@ pub struct Arrange<'a> {
     pub focus: Focus,
     /// Whether the knife is out: a click splits the clip under the pointer.
     pub knife: bool,
+    /// Whether a drag picks out time wherever it begins, on a clip too.
+    pub range: bool,
     /// Whether a recording that is stretched for the first time keeps its pitch.
     pub keep_pitch: bool,
 
@@ -1171,7 +1173,12 @@ impl<'a> Arrange<'a> {
         }
 
         // A hover says what the press will do.
-        if let Some(p) = resp.hover_pos() {
+        if let Some(p) = resp.hover_pos().filter(|_| self.range) {
+            let (_, y) = local(p);
+            if rows.track_at(y).is_some() {
+                ui.ctx().set_cursor_icon(CursorIcon::Text);
+            }
+        } else if let Some(p) = resp.hover_pos() {
             let (x, y) = local(p);
             let hit = self.at(rows, x, y);
             match hit.map(|h| h.part) {
@@ -1202,7 +1209,7 @@ impl<'a> Arrange<'a> {
                 // Only the body selects what it grabbed, because moving acts on
                 // the selection. The others name the one clip they edit, so a
                 // fade dragged on one clip leaves the selection alone.
-                let grab = match self.at(rows, x, y) {
+                let grab = match self.at(rows, x, y).filter(|_| !self.range) {
                     Some(h) => match h.part {
                         Part::Edge(left) => Grab::Resize {
                             track: h.track,
@@ -1391,7 +1398,7 @@ impl<'a> Arrange<'a> {
                 let (x, y) = (p.x - canvas.min.x, p.y - canvas.min.y);
                 let track = rows.track_at(y).map(|t| self.strip(Row::Track(t)).id);
                 let kept = match under {
-                    Some(Under::Clip(_, clip)) => self.sel.clips().contains(clip),
+                    Some(Under::Clip(_, clip)) => self.range || self.sel.clips().contains(clip),
                     _ => true,
                 };
                 kept && track.is_some_and(|t| self.in_stretch(t, self.view.tick_at(x)))
@@ -1502,6 +1509,7 @@ impl<'a> Arrange<'a> {
                         });
                         row(ui, "Crossfade", "clip.crossfade-selected");
                         row(ui, "Cut Out Silence…", "clip.cut-silence-selected");
+                        row(ui, "Shorten Pauses…", "clip.shorten-pauses");
                         row(ui, "Take Out Steady Noise", "clip.remove-noise");
                         ui.menu_button("Write as Notes", |ui| {
                             row(ui, "Melody", "clip.melody-to-notes");
@@ -1748,6 +1756,18 @@ impl<'a> Arrange<'a> {
             return out;
         }
 
+        // A click with the tool for time puts the playhead there.
+        if resp.clicked() && self.range {
+            let mut sel = Selection::new();
+            if let Some(track) = rows.track_at(y) {
+                sel.select_track(self.strip(Row::Track(track)).id);
+            }
+            out.push(Intent::cursor(Edit::Selection(sel)));
+            let at = self.view.tick_at(x).max(MusicalTime::ZERO);
+            out.push(Intent::Live(TransientCommand::Locate { at }));
+            return out;
+        }
+
         if resp.clicked() {
             let mut sel = self.sel.clone();
             let (additive, run) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
@@ -1896,6 +1916,8 @@ impl<'a> Arrange<'a> {
             ("Repeat Time", "edit.repeat-time", true),
             ("Insert Silence", "edit.insert-silence", true),
             ("Delete Time", "edit.delete-time", true),
+            ("Delete Time on These Tracks", "edit.delete-time-here", false),
+            ("Clear It on These Tracks", "edit.clear-time", false),
         ] {
             if (both || picked.is_some()) && offer::row(ui, label, verb) {
                 out.push(Intent::act(verb));
@@ -2005,6 +2027,10 @@ impl<'a> Arrange<'a> {
                     let touches = |start: MusicalTime, len: MusicalTime| {
                         start.0 < t1.0 && start.0 + len.0 > t0.0
                     };
+                    // With the tool for it, the time is meant and not what is in it.
+                    if self.range {
+                        continue;
+                    }
                     for c in t.clips.iter().filter(|c| touches(c.start, c.len)) {
                         sel.add_clip(t.id, c.id);
                     }
@@ -2813,6 +2839,10 @@ impl<'a> Arrange<'a> {
         }
         if let Some(Placing::Repeat { clip, to, .. }) = placing {
             self.paint_repeats(&p, &columns, vis, rows, clip, to);
+        }
+        // Where the time is meant and not the clips, over them too.
+        if self.sel.clips().is_empty() {
+            self.paint_stretch(&p, canvas, rows);
         }
         self.stretch_ends(&p, canvas);
 

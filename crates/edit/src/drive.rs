@@ -1200,6 +1200,29 @@ impl Driver {
                 clips.iter().for_each(|(track, clip)| self.edit.selection.add_clip(*track, *clip));
                 session.edit_all(cmds)
             }
+            R::ShortenPauses { clips, longest } => {
+                let pauses = session.pauses(&clips, longest)?;
+                if pauses.is_empty() {
+                    return Err(format!(
+                        "no pause is longer than {} seconds (music among the clips never pauses: select the voices)",
+                        crate::action::tidy(longest)
+                    ));
+                }
+                let doc = session.document().clone();
+                let rate = session.sample_rate() as u32;
+                let samples = |t| doc.tempo.ticks_to_samples(t, rate);
+                let tracks: BTreeSet<_> = clips.iter().map(|(track, _)| *track).collect();
+                let tracks: Vec<_> = tracks.into_iter().collect();
+                let cmds = crate::ops::time::take_out(&doc, &tracks, &pauses, true, session.ids(), samples);
+                let gone = pauses.iter().map(|(a, b)| doc.tempo.seconds_at(*b) - doc.tempo.seconds_at(*a));
+                let gone: f64 = gone.sum();
+                done.status = Some(format!(
+                    "Shortened {}: {gone:.1} seconds less on {}",
+                    many(pauses.len(), "pause"),
+                    many(tracks.len(), "track")
+                ));
+                session.edit_all(cmds)
+            }
             R::RideClips { clips, much } => {
                 let hand = applause_session::Hand { much, most: 12.0 };
                 let rate = session.config().sample_rate as u32;

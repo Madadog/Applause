@@ -91,6 +91,30 @@ fn the_verbs_say_what_they_do() {
     assert_eq!(s.clip(RIFF).notes.len(), 4);
 }
 
+/// With the tool for time a drag over a clip picks out the time there and leaves the clip,
+/// Delete empties it, and a click puts the playhead there.
+#[test]
+fn time_is_picked_out_over_a_clip_and_deleted() {
+    let mut s = Song::new();
+    s.act("view.toggle-range");
+    let was = s.spans(BASS);
+    s.drag(s.at(BASS, 1.0), s.at(BASS, 3.0), Modifiers::NONE);
+    assert_eq!(s.spans(BASS), was, "nothing is moved");
+    s.act("edit.delete");
+    assert_eq!(s.spans(BASS)[..2], [(0.0, 1.0), (3.0, 1.0)]);
+    s.undo();
+    s.act("edit.delete-time-here");
+    assert_eq!(s.spans(BASS)[..2], [(0.0, 1.0), (1.0, 1.0)]);
+    s.undo();
+    s.click(s.at(BASS, 6.0), egui::PointerButton::Primary, 1, Modifiers::NONE);
+    let head = s.h.state().session.transient().playhead.beats();
+    assert!((head - 6.0).abs() < 0.1, "{head}");
+    // Away again, and a drag moves the clip.
+    s.act("view.toggle-range");
+    s.drag(s.at(BASS, 2.0), s.at(BASS, 4.0), Modifiers::NONE);
+    assert_ne!(s.spans(BASS), was);
+}
+
 #[test]
 fn a_clip_is_repeated_up_to_the_songs_end_or_the_next_clip() {
     let mut s = Song::new();

@@ -437,6 +437,12 @@ pub enum Request {
         clips: Vec<(TrackId, applause_model::ids::ClipId)>,
         gap: f64,
     },
+    /// Make the pauses in these clips no longer than so many seconds, on their tracks alone —
+    /// see `Session::pauses`.
+    ShortenPauses {
+        clips: Vec<(TrackId, applause_model::ids::ClipId)>,
+        longest: f64,
+    },
     /// Draw the volume lines of these clips by what is heard of them, so that all of it is
     /// as loud as the rest: so much of the way, 1 being all of it. See `Session::ridden`.
     RideClips {

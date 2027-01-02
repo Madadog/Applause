@@ -234,6 +234,7 @@ enum Piece {
     More(PathBuf, u16, Vec<f32>),
     Notes(PathBuf, Vec<u8>),
     End(PathBuf),
+    Gone(PathBuf),
 }
 
 /// Write what comes to the files it is for: how many channels there are, in four
@@ -259,6 +260,11 @@ fn write_aside(said: mpsc::Receiver<Piece>) {
             Piece::Notes(path, bytes) => (path, Vec::new(), bytes),
             Piece::End(path) => {
                 open.remove(&path);
+                continue;
+            }
+            Piece::Gone(path) => {
+                open.remove(&path);
+                let _ = std::fs::remove_file(&path);
                 continue;
             }
         };
@@ -314,6 +320,7 @@ pub struct TakeSource<Id: Copy + Eq + Hash + Send + 'static> {
     ret: Consumer<FinishedTake<Id>>,
     outlines: Arc<Outlines<Id>>,
     aside: Arc<Aside<Id>>,
+    gone: Arc<Mutex<Vec<PathBuf>>>,
     _handle: JoinHandle<()>,
 }
 
@@ -328,6 +335,12 @@ impl<Id: Copy + Eq + Hash + Send + 'static> TakeSource<Id> {
     /// copied from its beginning.
     pub fn keep_aside(&self, place: Option<Places<Id>>) {
         *self.aside.lock().unwrap_or_else(PoisonError::into_inner) = place;
+    }
+
+    /// Remove these copies, of takes that are over, and whatever of them is still on its way
+    /// there. In a moment: the thread that writes them does it.
+    pub fn remove_aside(&self, these: impl IntoIterator<Item = PathBuf>) {
+        self.gone.lock().unwrap_or_else(PoisonError::into_inner).extend(these);
     }
 
     /// Bring `pairs`, the outline of take `id` as it was when this was last
@@ -380,9 +393,11 @@ impl<Id: Copy + Eq + Hash + Send + 'static> CaptureBus<Id> {
         let kept = Arc::clone(&outlines);
         let aside = Arc::new(Aside::default());
         let places = Arc::clone(&aside);
+        let gone = Arc::new(Mutex::new(Vec::new()));
+        let going = Arc::clone(&gone);
         let handle = std::thread::Builder::new()
             .name("applause-capture".into())
-            .spawn(move || worker(ctl_rx, data_rx, ret_tx, &kept, &places))
+            .spawn(move || worker(ctl_rx, data_rx, ret_tx, &kept, &places, &going))
             .expect("spawn capture worker");
         Self {
             sink: CaptureSink {
@@ -393,6 +408,7 @@ impl<Id: Copy + Eq + Hash + Send + 'static> CaptureBus<Id> {
                 ret: ret_rx,
                 outlines,
                 aside,
+                gone,
                 _handle: handle,
             },
         }
@@ -445,6 +461,7 @@ fn worker<Id: Copy + Eq + Hash>(
     mut ret: Producer<FinishedTake<Id>>,
     outlines: &Outlines<Id>,
     places: &Aside<Id>,
+    gone: &Mutex<Vec<PathBuf>>,
 ) {
     // The thread that writes copies, once there is one to write, and for each
     // take how much of it has gone there.
@@ -493,6 +510,8 @@ fn worker<Id: Copy + Eq + Hash>(
     let mut wait = IDLE;
     loop {
         let mut worked = false;
+        // Taken before what there is to be written is looked at, and done after it.
+        let going = std::mem::take(&mut *gone.lock().unwrap_or_else(PoisonError::into_inner));
         while let Ok(msg) = ctl.pop() {
             worked = true;
             match msg {
@@ -555,6 +574,10 @@ fn worker<Id: Copy + Eq + Hash>(
                     }
                 }
             }
+        }
+        for path in going {
+            tell(Piece::Gone(notes_beside(&path)));
+            tell(Piece::Gone(path));
         }
         if worked {
             wait = IDLE;

@@ -13,7 +13,7 @@ use egui::{Color32, RichText, Ui};
 use serde::{Deserialize, Serialize};
 
 use applause_model::document::Document;
-use applause_session::{About, Cover, Export, Exported, HowLoud, Measured, Progress, SoundFormat, CEILING};
+use applause_session::{About, Chapter, Cover, Export, Exported, HowLoud, Measured, Progress, SoundFormat, CEILING};
 use applause_time::MusicalTime;
 
 use crate::theme;
@@ -112,6 +112,8 @@ pub struct Choice {
     pub year: String,
     /// The picture on the cover, a JPEG or a PNG.
     pub cover: Option<std::path::PathBuf>,
+    /// The sections are listed in the file, for a player to jump to.
+    pub chapters: bool,
 }
 
 impl Default for Choice {
@@ -129,6 +131,7 @@ impl Default for Choice {
             album: String::new(),
             year: String::new(),
             cover: None,
+            chapters: false,
         }
     }
 }
@@ -282,6 +285,21 @@ impl Window {
             None => ("Beginning".into(), s.start.max(from)),
         });
         named.collect()
+    }
+
+    /// The sections as chapters, in seconds from where the file begins, if they are to be.
+    fn chapters(&self, live: &Live<'_>, choice: &Choice, one: bool) -> Vec<Chapter> {
+        let sections = self.sections(live);
+        let Some((from, until)) = self.stretch(live, self.part) else {
+            return Vec::new();
+        };
+        if !(choice.chapters && one && choice.kind_now() != Kind::Wav && sections.len() > 1) {
+            return Vec::new();
+        }
+        let at = |t| live.doc.tempo.seconds_at(t) - live.doc.tempo.seconds_at(from);
+        let ends: Vec<_> = sections.iter().skip(1).map(|s| s.1).chain([until]).collect();
+        let all = sections.into_iter().zip(ends);
+        all.map(|((name, start), end)| Chapter { name, from: at(start), to: at(end) }).collect()
     }
 
     fn body(&mut self, ui: &mut Ui, live: &Live<'_>, choice: &mut Choice) -> Asked {
@@ -544,6 +562,14 @@ impl Window {
                 }
             });
         });
+        row(ui, "", |ui| {
+            let some = !several && choice.kind_now() != Kind::Wav && self.sections(live).len() > 1;
+            ui.add_enabled(some, egui::Checkbox::new(&mut choice.chapters, "The sections are its chapters"))
+                .on_hover_text("A player that knows of chapters lists them by name and goes from one to the next")
+                .on_disabled_hover_text(
+                    "For a mix with more than one section, in one file that is not a WAV",
+                );
+        });
         ui.separator();
 
         if before != (choice.clone(), self.part, self.title.clone()) {
@@ -611,6 +637,7 @@ impl Window {
                             year: choice.year.clone(),
                             number: None,
                             cover: cover.ok().flatten(),
+                            chapters: self.chapters(live, choice, !several),
                         },
                     });
                 }

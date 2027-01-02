@@ -219,6 +219,7 @@ verbs! {
     // project. What comes out of it is the same `ops::clips::split` batch
     // `clip.split-at-playhead` emits.
     "view.toggle-knife"   => "Knife",
+    "view.toggle-range"   => "Select Time Over Clips",
     "view.toggle-timing"  => "Show the Hits in Recordings",
     "view.toggle-levels"  => "Show the Volume Lines of Recordings",
     // The full roll, framed on the selected clips — what double-clicking a
@@ -473,6 +474,11 @@ pub fn keymap() -> applause_edit::Keymap {
             verb,
         ));
     }
+    m.bind(Binding::in_scope(
+        KeyChord::new(Mods::SHIFT, Key::Char('v')),
+        applause_edit::keymap::Where::Arrange,
+        "view.toggle-range",
+    ));
     // Shift+B for the knife: bare `b` already splits at the playhead, and the
     // two are the same verb aimed differently.
     m.bind(Binding::new(

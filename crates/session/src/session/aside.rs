@@ -145,6 +145,8 @@ impl Session {
         if let Some(dir) = self.aside.dir.take() {
             let finished = self.finished_aside();
             remove(&dir, &finished);
+            // One that was over just now may not be written yet.
+            self.handle.remove_kept_in(&dir.join(FOLDER), finished.iter().copied());
             self.forget_aside(&finished);
         }
         self.aside.list.clear();

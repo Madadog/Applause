@@ -266,6 +266,18 @@ pub fn install(r: &mut Registry) {
             })
         })
         .needs(|c| audio(c).len() > 1, "Select several audio clips: for one, use Volume Line > Even Out Inside Clips"),
+        Action::new("clip.shorten-pauses", "Shorten Pauses…", k, |c| {
+            let Some(longest) = c.number() else {
+                return Outcome::refused("no length given");
+            };
+            let longest = longest.clamp(0.05, 60.0);
+            Outcome::request(Request::ShortenPauses { clips: audio(c), longest })
+        })
+        .needs(has_audio, "Select the voices first")
+        .asking(ActionParam::Number {
+            prompt: "The longest pause to leave, in seconds (the other tracks stay)",
+            default: Some(|_| 0.8),
+        }),
         Action::new("clip.ride-levels", "Even Out Inside Clips…", k, |c| {
             let Some(much) = c.number() else {
                 return Outcome::refused("no amount given");

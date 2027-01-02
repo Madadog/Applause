@@ -741,6 +741,10 @@ Limits:
   - **Insert Silence**: that much empty time where it begins, on every track.
   - **Delete Time** (`ctrl+shift+delete`): it is cut out of every track, and
     what is after closes up.
+  - **Delete Time on These Tracks** (`edit.delete-time-here`) closes up the tracks the
+    stretch is on and no others, so that music under two voices stays as it is;
+    **Clear It on These Tracks** (`edit.clear-time`) leaves the gap. The tempo and the
+    markers stay.
   - Loop the Selection, Zoom to Selection, and **Split at the Selection's
     Ends**, which cuts the clips of the selected tracks there and leaves the
     pieces inside selected.
@@ -748,6 +752,11 @@ Limits:
   With no stretch selected the first three mean the **loop**, and the ruler's
   menu says which bars that is. Each is one undo step, and also **[Menu]** Edit,
   with "Select the Loop's Time".
+- **Range** — **[GUI]** the switch beside Knife, shift+`V` (`view.toggle-range`): while it
+  is on, a drag picks out time wherever it begins, over clips too, and the clips are not
+  picked. Then Delete empties that time on those tracks, Copy and Cut take what is in it,
+  and right-click has all of the above. A click puts the playhead there. Alt is off the
+  grid. Escape puts it away.
 - A clip's own menu — **[GUI]** right-click a clip: Open in Piano Roll (MIDI),
   Split at Playhead, Glue Clips, Duplicate, Cut, Copy, Mute (or Unmute, on a muted clip:
   the row says what it will do), Rename…, Reverse, Set Gain…,
@@ -789,6 +798,11 @@ Limits:
   - **Even Out Loudness** (`clip.even-out-selected`): the clips are made as loud
     as one another to the ear (LUFS), and turned down together if one of them
     would clip. A clip that is silent is left alone.
+  - **Shorten Pauses…** (`clip.shorten-pauses`): where nobody is heard on any of the
+    selected clips for longer than the seconds typed, the pause becomes that long, on all
+    of their tracks together and on no others. Select the voices of a conversation and not
+    the music, which never pauses. What is a pause is told for each track by how loud its
+    speech and its room are, and a pause at the beginning or the end is left.
   - **Crossfade** (`clip.crossfade-selected`): two clips that overlap go over
     from one to the other, both heard at equal power, both curves drawn. Clips
     that only meet are first drawn 25 ms over the edge each. It is two fades and
@@ -5256,6 +5270,9 @@ an audio strip's **in** button, the Audio Device dialog.
     a **Cover**, a JPEG or a PNG of up to 8 MB (not in a WAV, which has no place for one). The title is
     the project's name until you write another, and the track's name for a file from each
     track; the others are there again the next time. In a WAV few programs look for them.
+  - **The sections are its chapters**: an MP3, a FLAC or an Opus of the mix lists the song's
+    sections by name and time, and a player that knows of chapters, as those for podcasts
+    do, goes from one to the next.
   - An MP3 is as long as the song to the sample, where what plays it reads what the file
     says of that, so that a loop stays a loop.
   - **Loudness**: as it is, the highest peak at −1 dB, or −14, −16 or −23 LUFS. Only

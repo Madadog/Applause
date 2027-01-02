@@ -700,6 +700,8 @@ pub const MENUS: &[Menu] = &[
                 "edit.repeat-time",
                 "edit.insert-silence",
                 "edit.delete-time",
+                "edit.delete-time-here",
+                "edit.clear-time",
                 "edit.split-at-ends",
             ]),
             Group::ids(&["edit.insert-bars", "edit.delete-bars", "clip.paste-at-bar"]),
@@ -713,6 +715,7 @@ pub const MENUS: &[Menu] = &[
             Group::ids(&[
                 "clip.split-at-playhead",
                 "view.toggle-knife",
+                "view.toggle-range",
                 "clip.merge-selected",
                 "clip.trim-",
             ]),
@@ -740,6 +743,7 @@ pub const MENUS: &[Menu] = &[
                 "clip.clear-levels",
                 "clip.crossfade-selected",
                 "clip.cut-silence-selected",
+                "clip.shorten-pauses",
                 "clip.remove-noise",
                 "clip.melody-to-notes",
                 "clip.drums-to-notes",
@@ -781,7 +785,7 @@ pub const MENUS: &[Menu] = &[
                 "clip.set-fade-",
                 "clip.crossfade-selected",
             ]),
-            Group::ids(&["clip.cut-silence-selected", "clip.remove-noise"]),
+            Group::ids(&["clip.cut-silence-selected", "clip.shorten-pauses", "clip.remove-noise"]),
             Group::ids(&["clip.melody-to-notes", "clip.drums-to-notes"]),
             // How long it lasts, and what that does to it.
             Group::ids(&[
@@ -1338,6 +1342,7 @@ pub const MENUS: &[Menu] = &[
             ]),
             Group::ids(&["view."]).but_not(&[
                 "view.toggle-knife",
+                "view.toggle-range",
                 "view.toggle-timing",
                 "view.toggle-levels",
                 "view.toggle-keyboard",

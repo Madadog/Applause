@@ -449,6 +449,12 @@ impl EngineHandle {
         }));
     }
 
+    /// Remove the copies of these takes, which are over, from `dir`, and what of them is still
+    /// on its way there.
+    pub fn remove_kept_in(&self, dir: &Path, takes: impl IntoIterator<Item = u64>) {
+        self.audio.remove_aside(takes.into_iter().map(|take| dir.join(take.to_string())));
+    }
+
     /// What has been heard of an audio take so far: the lowest and highest
     /// sample of every [`SKETCH`] frames, added to `pairs`, and how many frames
     /// that is. See [`TakeSource::sketch`].

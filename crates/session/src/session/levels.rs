@@ -9,6 +9,7 @@
 //! dragged on them, and silence is cut by cutting the clips, and all of it can be
 //! dragged back afterwards.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use applause_dsp::even::Hand;
@@ -124,6 +125,14 @@ fn silences(peaks: &[f32], frames: usize, floor: f32, rate: f64) -> Vec<(usize, 
         close(from, frames);
     }
     out
+}
+
+/// The level between somebody speaking and the room they speak in, in dB, of all the peaks
+/// there are from the lowest to the highest. None where all is silence.
+fn under_speech(peaks: &[f32]) -> Option<f32> {
+    let of = |part: f32| Some(db(*peaks.get((peaks.len() as f32 * part) as usize)?));
+    let (room, loud) = (of(0.1)?, of(0.98)?);
+    (loud > NOTHING).then(|| (loud - 30.0).max(room + 6.0).min(loud - 12.0))
 }
 
 /// How many places of something long are listened to, and for how long, in seconds; and how
@@ -707,6 +716,45 @@ impl Session {
         all.filter(|(a, b)| a < b).collect()
     }
 
+    /// Where nobody is heard on any of these clips for longer than `longest` seconds, between
+    /// the first sound and the last: what to take out of each such pause for it to be that
+    /// long. What is a pause is told for each track by how loud it is when it is loud, and by
+    /// its noise.
+    pub fn pauses(
+        &mut self,
+        clips: &[(TrackId, ClipId)],
+        longest: f64,
+    ) -> Result<Vec<(MusicalTime, MusicalTime)>, String> {
+        let mut tracks: BTreeMap<TrackId, Vec<Loudness>> = BTreeMap::new();
+        for &(track, clip) in clips {
+            let heard = self.loudness_of(track, clip)?;
+            tracks.entry(track).or_default().push(heard);
+        }
+        let tempo = self.history.document().tempo.clone();
+        let mut heard: Vec<(f64, f64)> = Vec::new();
+        for clips in tracks.values() {
+            let mut peaks: Vec<f32> = clips.iter().flat_map(|c| &c.peaks).copied().collect();
+            peaks.sort_by(f32::total_cmp);
+            let Some(below) = under_speech(&peaks) else { continue };
+            for c in clips {
+                let quiet = self.quiet_in(c, below);
+                let sounds = crate::compile::uncovered((c.from, c.to), quiet.into_iter());
+                heard.extend(sounds.into_iter().map(|(a, b)| (tempo.seconds_at(a), tempo.seconds_at(b))));
+            }
+        }
+        heard.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let at = |seconds: f64| MusicalTime::from_beats(tempo.beat_at_seconds(seconds));
+        let (mut out, mut until) = (Vec::new(), f64::INFINITY);
+        for (from, to) in heard {
+            if from - until > longest + LOOK {
+                // The same of it is left on either side.
+                out.push((at(until + longest / 2.0), at(from - longest / 2.0)));
+            }
+            until = if until.is_finite() { until.max(to) } else { to };
+        }
+        Ok(out)
+    }
+
     /// How many clips are left of one with `quiet` cut out of it: none if that is all of it.
     pub fn left_of(&self, clip: &Loudness, quiet: &[(MusicalTime, MusicalTime)]) -> usize {
         pieces((clip.from, clip.to), quiet).map_or(1, |left| left.len())
@@ -759,6 +807,19 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speech_is_told_from_its_room() {
+        // Nine tenths silence in a quiet room, and then in a loud one.
+        for (room, below) in [(0.0005, -36.0), (0.05, -20.0)] {
+            let mut peaks = vec![room; 900];
+            peaks.extend([0.5; 100]);
+            let found = under_speech(&peaks).unwrap();
+            assert!((found - below).abs() < 0.1, "{found}");
+        }
+        assert_eq!(under_speech(&[0.0; 50]), None);
+        assert_eq!(under_speech(&[]), None);
+    }
 
     #[test]
     fn a_gap_is_cut_with_room_for_what_is_round_it_and_a_breath_is_not() {
