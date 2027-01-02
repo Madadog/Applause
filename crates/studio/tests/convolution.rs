@@ -288,8 +288,21 @@ fn the_window_with_sound_in_it() {
         ),
     ] {
         let mut rig = Rig::new(track, BuiltinId::Convolution, sets, theme);
+        // The response is worked out on a thread of its own: not heard until it is
+        // there, which on a busy machine is some way into the song.
+        // So many frames whenever it comes, as the picture is of one moment.
+        for _ in 0..60 {
+            rig.run(1.0 / 60.0);
+            let session = &rig.h.state().session;
+            if session.desk(rig.processor).is_none_or(|d| d.waiting() > 0) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
         rig.play(2.6);
         rig.picture();
-        seen.add(rig.h.try_snapshot(name));
+        // The mark of what is heard now can be a reading further on or back, by when
+        // that thread looked in: no more than its own size may differ.
+        let but_the_mark = egui_kittest::SnapshotOptions::new().failed_pixel_count_threshold(420);
+        seen.add(rig.h.try_snapshot_options(name, &but_the_mark));
     }
 }

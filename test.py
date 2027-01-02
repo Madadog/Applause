@@ -17,7 +17,7 @@
 Every file in a crate's `tests/` is a program of its own. They are run several at
 a time, the longest first, and those that measure time by themselves at the end.
 What each says is in target/tests/NAME.log. How long each took is kept there too:
-it is what "slow" goes by, over ten seconds. What is left out is always named.
+it is what "slow" goes by, over 25 seconds. What is left out is always named.
 """
 import argparse
 import json
@@ -31,7 +31,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "target" / "tests"
-SLOW = 10.0
+SLOW = 25.0
 # Programs that hold the time something takes to a limit.
 ALONE = re.compile(r"(speed|realtime|perf|cost|bench)$")
 
