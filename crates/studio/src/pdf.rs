@@ -141,6 +141,26 @@ impl<'a> Pdf<'a> {
                 let (w, h) = (rect.width() * page.k, rect.height() * page.k);
                 let _ = writeln!(page.out, "{} {} {} {} re f", n(a.x), n(a.y), n(w), n(h));
             }
+            // Four curves, each a quarter of it as near as the eye can tell.
+            Shape::Circle(c) if c.fill.a() > 0 => {
+                let (r, b) = (c.radius, c.radius * 0.5523);
+                let to = |x: f32, y: f32| page.at(c.center + egui::vec2(x, y));
+                let from = to(r, 0.0);
+                let mut out = format!("{} {} m", n(from.x), n(from.y));
+                for [a, d, e] in [
+                    [(r, b), (b, r), (0.0, r)],
+                    [(-b, r), (-r, b), (-r, 0.0)],
+                    [(-r, -b), (-b, -r), (0.0, -r)],
+                    [(b, -r), (r, -b), (r, 0.0)],
+                ] {
+                    for (x, y) in [a, d, e] {
+                        let p = to(x, y);
+                        let _ = write!(out, " {} {}", n(p.x), n(p.y));
+                    }
+                    out.push_str(" c");
+                }
+                let _ = writeln!(page.out, "{out} f");
+            }
             Shape::Text(t) => self.text(page, t),
             // Nothing that is printed is drawn with the rest.
             _ => {}
@@ -457,5 +477,23 @@ impl File {
             .bytes(),
         );
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The dots of a repeat sign were left out once.
+    #[test]
+    fn a_dot_is_a_filled_ring_of_four_curves() {
+        let fonts = FontDefinitions::empty();
+        let mut pdf = Pdf::new(Paper::A4, &fonts);
+        let dot = Shape::circle_filled(egui::pos2(10.0, 41.89), 2.0, egui::Color32::BLACK);
+        pdf.page([dot], 1.0);
+        let page = &pdf.pages[0];
+        assert!(page.contains("12 800 m"), "{page}");
+        assert_eq!(page.matches(" c").count(), 4);
+        assert!(page.ends_with(" 12 800 c f\n"), "{page}");
     }
 }

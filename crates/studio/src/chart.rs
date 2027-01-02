@@ -165,15 +165,19 @@ fn row(p: &Painter, bars: &[Bar], (first, last, times): (bool, bool, u32), at: P
     let again = times > 1;
     for (i, bar) in bars.iter().enumerate() {
         let x = at.x + each * i as f32;
-        line(x, 0.8);
+        let repeats = i == 0 && first && again;
+        if !repeats {
+            line(x, 0.8);
+        }
         if let Some(key) = &bar.key {
             p.text(pos2(x, top - 1.0 * k), Align2::LEFT_BOTTOM, key, FontId::proportional(9.0 * k), INK);
         }
         let mut begin = x + 7.0 * k;
-        if i == 0 && first && again {
-            line(x + 2.5 * k, 2.0);
-            dots(x + 7.0 * k);
-            begin += 6.0 * k;
+        if repeats {
+            line(x + 1.0 * k, 2.0);
+            line(x + 4.0 * k, 0.8);
+            dots(x + 8.0 * k);
+            begin += 7.0 * k;
         }
         if let Some((n, d)) = bar.meter {
             for (up, n) in [(-6.5, n), (6.5, d)] {
@@ -184,7 +188,7 @@ fn row(p: &Painter, bars: &[Bar], (first, last, times): (bool, bool, u32), at: P
         }
         // Each where it comes, or after the one before it; smaller if there is no
         // room for all of them.
-        let end = x + each - if again && last && i + 1 == bars.len() { 10.0 } else { 3.0 } * k;
+        let end = x + each - if again && last && i + 1 == bars.len() { 12.0 } else { 3.0 } * k;
         let mut size = CHORD * k;
         loop {
             let mut after = begin;
@@ -205,10 +209,12 @@ fn row(p: &Painter, bars: &[Bar], (first, last, times): (bool, bool, u32), at: P
         }
     }
     let x = at.x + each * bars.len() as f32;
-    line(x, 0.8);
-    if last && again {
-        line(x - 2.5 * k, 2.0);
-        dots(x - 7.0 * k);
+    if !(last && again) {
+        line(x, 0.8);
+    } else {
+        line(x - 1.0 * k, 2.0);
+        line(x - 4.0 * k, 0.8);
+        dots(x - 8.0 * k);
         let (said, font) = (format!("{times} times"), FontId::proportional(10.0 * k));
         // At the end of a full row there is room for it only over the line.
         match bars.len() < ROW {
