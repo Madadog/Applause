@@ -3224,7 +3224,10 @@ impl<'a> Arrange<'a> {
                 }
             }
             // What the header has room for, and what that leaves the name.
-            let plan = crate::header::Plan::of(r);
+            let plan = match self.note_rows.contains_key(&t.id) {
+                true => crate::header::Plan::open(r, self.view.row_h),
+                false => crate::header::Plan::of(r),
+            };
             let text = plan.text;
             let kit = self.kits.get(&t.id);
             let kind = p.text(
@@ -3323,7 +3326,7 @@ impl<'a> Arrange<'a> {
                 }
             }
 
-            out.extend(self.strip_chips(ui, r.with_max_x(text.max.x), t));
+            out.extend(self.strip_chips(ui, r.with_max_x(text.max.x).with_max_y(plan.foot), t));
             if let Some(at) = plan.source {
                 out.extend(self.source(ui, at, t));
             }

@@ -110,6 +110,8 @@ const HELD_W: f32 = 6.0;
 /// little wider, because the first note of a part is written right inside its start.
 const SIDE_W: f32 = 4.0;
 const SIDE_OUT_W: f32 = 6.0;
+/// And the end from inside, because the next note is written right after it.
+const PEN_SIDE_W: f32 = 3.0;
 /// The tool buttons down the sidebar: their size, and where they start under
 /// the gutter's other rows.
 const TOOL_W: f32 = 26.0;
@@ -240,6 +242,10 @@ pub struct Picked {
     seen: (u64, usize, u64),
     who: u64,
     whither: u64,
+    /// The pen has written and what it wrote is not selected yet; and what is selected is
+    /// that.
+    writing: bool,
+    penned: bool,
     /// The pitches and starts alone: what a change of is a move.
     placed: u64,
     /// The song's revision as a drag in the canvas let go of them. That was
@@ -1139,6 +1145,8 @@ impl<'a> Roll<'a> {
             who,
             whither,
             placed,
+            writing: false,
+            penned: was.writing || was.penned && was.who == who,
             dropped: None,
             span,
             many,
@@ -1226,6 +1234,11 @@ impl<'a> Roll<'a> {
     fn frame(&self, canvas: Rect) -> Option<Frame> {
         let on_notes = self.tools.tool == Tool::Knife || self.tools.line().is_some();
         if on_notes || self.gutter <= 0.0 || self.sel.note_count() < 2 {
+            return None;
+        }
+        // What the pen has just put down is no selection somebody made, and the next chord
+        // goes right beside or over it, where the handles would be.
+        if matches!(self.tools.tool, Tool::Pencil | Tool::Repeat) && self.state.picked.penned {
             return None;
         }
         // Worked out when they or the notes last changed, and not in every frame.
@@ -1954,6 +1967,7 @@ impl<'a> Roll<'a> {
     /// New notes — `(clip, clip-local start, length, where)` each — as one
     /// command, selected: alone, or beside what was with `keep`.
     fn add(&mut self, notes: &[(ClipId, MusicalTime, MusicalTime, Aim)], keep: bool) -> Vec<Intent> {
+        self.state.picked.writing = true;
         let mut sel = self.sel.clone();
         if !keep {
             sel.clear_notes();
@@ -2914,20 +2928,28 @@ impl<'a> Roll<'a> {
     /// The side of an edited clip within grabbing distance of `x`: the clip,
     /// and whether it is its start.
     fn side_at(&self, parts: &[Part], x: f32, tool: Tool) -> Option<(ClipId, bool)> {
-        let (within, outside) = match tool {
-            Tool::Pencil | Tool::Repeat => (2.0, SIDE_OUT_W),
-            _ => (SIDE_W, SIDE_W),
+        // Right after the end is where the next note goes, and right after the start the
+        // first, so the pen has the start from outside and the end from inside. On the
+        // timeline the clip itself is right above, with both its sides, and the pen has all
+        // of the row.
+        let writes = matches!(tool, Tool::Pencil | Tool::Repeat);
+        if writes && self.more.in_row {
+            return None;
+        }
+        let (of_start, of_end) = match writes {
+            true => ((0.0, SIDE_OUT_W), (PEN_SIDE_W, 0.0)),
+            false => ((SIDE_W, SIDE_W), (SIDE_W, SIDE_W)),
         };
         // Right beside one clip may be right inside the next.
-        let near = |out: f32| {
+        let near = |out: f32, (within, outside): (f32, f32)| {
             (-within..=0.0).contains(&out)
                 || (0.0..=outside).contains(&out)
                     && (out <= within || part_at(parts, self.view.tick_at(x)).is_none())
         };
         parts.iter().rev().find_map(|p| {
-            if near(x - self.view.x_of(p.end())) {
+            if near(x - self.view.x_of(p.end()), of_end) {
                 Some((p.clip, false))
-            } else if near(self.view.x_of(p.start) - x) {
+            } else if near(self.view.x_of(p.start) - x, of_start) {
                 Some((p.clip, true))
             } else {
                 None

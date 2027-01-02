@@ -1191,14 +1191,18 @@ arrangement, or on the timeline under the track's own clips (`view.editor-*`,
     fits, the rest under *More*, and the velocities, or what else is shown there.
   - **Drag the bottom edge** for the height; a double-click is the usual one. The next
     to be opened is as tall, and it is remembered. It opens on the notes there are,
-    scrolled into sight. The wheel scrolls the notes, and the tracks once the
+    scrolled into sight. The track's buttons stay where they were, so a second click on
+    *N* shuts it. The wheel scrolls the notes, and the tracks once the
     notes are at their end.
   - A track with no clip yet can be written on all the same: the bar that is clicked in
     becomes its first clip, with the note in it, in one step. It opens where the track
     plays: all the main drums of a kit, low for a bass, and round middle C for what is
     not known. So does the full roll of an empty clip, and it follows another sound.
-  - **The pencil writes right at a clip's start and right after its end** with a click. A
-    drag there still moves the clip's side.
+  - **The pencil writes right at a clip's start and right after its end**, so chords can
+    be drawn bar after bar. A clip's sides are dragged in the row of its name above; in
+    the full roll the pencil takes the start from outside it and the end from inside.
+    What the pencil has just written gets no frame to stretch it by: take the cursor
+    for that.
 
 - **Double-click a MIDI clip** (or `e`) for the **full roll**, framed on the
   clip (at least the Fit preferences' bars and octaves). The full roll — and a

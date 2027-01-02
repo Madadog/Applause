@@ -2272,6 +2272,33 @@ fn a_bass_chosen_for_an_empty_track_names_it_and_is_looked_at_low() {
 }
 
 #[test]
+fn chords_are_drawn_bar_after_bar_with_the_pen() {
+    let mut a = App::new();
+    a.dispatch(vec![Intent::act("track.add-midi")]);
+    let track = a.session.document().tracks[0].id;
+    open_notes(&mut a, track);
+    a.mixer = false;
+    a.settings.roll_tools.tool = Tool::Pencil;
+    a.settings.roll_tools.chords = true;
+    let mut h = app(a);
+    h.run();
+    let bar = MusicalTime::BEAT * 4;
+    // Each from a hair inside its bar, where the end of the clip and the last chord's own
+    // handle would be, to the end of it.
+    for k in 0..3 {
+        let x = |t: MusicalTime| ARR_X0 + h.state().view.x_of(t);
+        let y = ARR_Y0 + NOTES_Y + 60.0 - 4.0 * k as f32;
+        let (from, to) = (pos2(x(bar * k) + 3.0, y), pos2(x(bar * (k + 1)) - 1.0, y));
+        drag(&mut h, from, to);
+        h.run();
+        let clips = &h.state().session.document().tracks[0].clips;
+        assert_eq!((clips.len(), clips[0].notes.len() as i64), (1, 3 * (k + 1)), "chord {k}");
+        assert_eq!(clips[0].len, bar * (k + 1));
+        assert!(clips[0].notes.iter().filter(|n| n.start == bar * k).count() == 3);
+    }
+}
+
+#[test]
 fn the_pen_writes_right_at_a_clips_start_and_right_after_its_end() {
     let mut a = App::new();
     a.dispatch(vec![Intent::act("track.add-midi")]);
@@ -2282,7 +2309,7 @@ fn the_pen_writes_right_at_a_clips_start_and_right_after_its_end() {
     let mut h = app(a);
     h.run();
     let bar = MusicalTime::BEAT * 4;
-    // A hair off each side, where the clip's own sides are taken hold of by a drag.
+    // A hair off each side.
     for (k, at) in [MusicalTime::ZERO, bar].into_iter().enumerate() {
         let x = ARR_X0 + h.state().view.x_of(at) + 1.0;
         click(&mut h, pos2(x, ARR_Y0 + NOTES_Y + 60.0));

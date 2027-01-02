@@ -47,6 +47,9 @@ const SWITCHES_AT: f32 = 34.0;
 /// How wide a header has to be for a column of its own beside the switches.
 const COLUMN_AT: f32 = 272.0;
 
+/// What the gain and the pan need under the switches.
+const UNDER_H: f32 = 42.0;
+
 /// Both channels of a meter and the gap between them.
 const METER_W: f32 = 8.0;
 /// The numbers after the fader and the pan.
@@ -97,9 +100,35 @@ pub struct Plan {
     pub meter: Option<Rect>,
     pub gain: Option<Knob>,
     pub pan: Option<Knob>,
+    /// How far down what is beside the name goes: the switches are at the foot of it.
+    pub foot: f32,
 }
 
 impl Plan {
+    /// Of a track whose notes are open under it, with `r` for all of that and `row_h` for
+    /// the row without them. The switches stay where they were, so that the one that opened
+    /// the notes is under the pointer to close them, and what there is room for now goes
+    /// under them.
+    pub fn open(r: Rect, row_h: f32) -> Self {
+        let foot = (r.min.y + (row_h - 2.0).max(SOURCE_AT)).min(r.max.y);
+        let head = Self::of(r.with_max_y(foot));
+        if head.gain.is_some() || r.max.y - foot < UNDER_H {
+            return head;
+        }
+        let mut plan = head;
+        plan.text.max.x = r.max.x;
+        plan.source = head.source.map(|s| s.with_max_x(r.max.x - 5.0));
+        let meter = Rect::from_min_max(
+            pos2(r.max.x - 4.0 - METER_W, foot + 3.0),
+            pos2(r.max.x - 4.0, r.max.y - 3.0),
+        );
+        plan.meter = Some(meter);
+        let (left, right) = (r.min.x + 7.0, meter.min.x - 5.0);
+        plan.gain = Some(knob(left, right, foot + 7.0, 13.0));
+        plan.pan = Some(knob(left, right, foot + 27.0, 10.0));
+        plan
+    }
+
     pub fn of(r: Rect) -> Self {
         let mut plan = Self::without_source(r);
         if r.height() >= SOURCE_AT {
@@ -124,6 +153,7 @@ impl Plan {
             meter: None,
             gain: None,
             pan: None,
+            foot: r.max.y,
         };
         let column = column(r);
         if r.height() < METER_AT && !column {
@@ -139,13 +169,6 @@ impl Plan {
         // Thicker as there is more room, up to what a hand wants.
         let spare = ((r.height() - KNOBS_AT) / 60.0).clamp(0.0, 1.0);
         let (gain_h, pan_h, gap) = (10.0 + 4.0 * spare, 8.0 + 3.0 * spare, 5.0 + 3.0 * spare);
-        let knob = |left: f32, right: f32, y: f32, h: f32| {
-            let split = right - NUMBER_W;
-            Knob {
-                bar: Rect::from_min_max(pos2(left, y), pos2(split - 3.0, y + h)),
-                number: Rect::from_min_max(pos2(split, y), pos2(right, y + h)),
-            }
-        };
         if column {
             // The pair of them in the middle of the height, beside the
             // switches.
@@ -163,6 +186,15 @@ impl Plan {
             plan.gain = Some(knob(left, right, pan_y - gap - gain_h, gain_h));
         }
         plan
+    }
+}
+
+/// A bar from `left`, and its number up to `right`.
+fn knob(left: f32, right: f32, y: f32, h: f32) -> Knob {
+    let split = right - NUMBER_W;
+    Knob {
+        bar: Rect::from_min_max(pos2(left, y), pos2(split - 3.0, y + h)),
+        number: Rect::from_min_max(pos2(split, y), pos2(right, y + h)),
     }
 }
 
@@ -333,6 +365,22 @@ mod tests {
         assert_eq!(at(crate::view::DEFAULT_ROW_H), (true, true, false));
         assert_eq!(at(88.0), (true, true, true), "two steps of the zoom");
         assert!(metered(64.0, NARROW) && !metered(50.0, NARROW));
+    }
+
+    #[test]
+    fn opening_the_notes_leaves_the_switches_where_they_were() {
+        for row_h in [24.0, 48.0, crate::view::DEFAULT_ROW_H, 90.0] {
+            let whole = header(NARROW - 46.0, 132.0);
+            let plan = Plan::open(whole, row_h);
+            let shut = header(NARROW, row_h);
+            if row_h > 50.0 {
+                assert_eq!(plan.foot, shut.max.y, "{row_h}");
+            }
+            let (gain, pan, meter) = (plan.gain.unwrap(), plan.pan.unwrap(), plan.meter.unwrap());
+            assert!(whole.contains_rect(pan.bar) && whole.contains_rect(meter));
+            assert!(gain.bar.max.y < pan.bar.min.y && gain.number.max.x < meter.min.x);
+            assert!(gain.bar.min.y >= plan.foot || row_h > 80.0, "{row_h}");
+        }
     }
 
     #[test]

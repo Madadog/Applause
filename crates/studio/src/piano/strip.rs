@@ -41,6 +41,9 @@ enum Item {
     Length,
     Hold,
     Chords,
+    /// Which chord, while they are written. Apart from the switch, so that what turned
+    /// them on stays where it is to turn them off.
+    Chord,
     Tuning,
     Type,
     Channel,
@@ -51,11 +54,12 @@ enum Item {
 }
 
 impl Item {
-    const ALL: [Item; 11] = [
+    const ALL: [Item; 12] = [
         Item::Grid,
         Item::Length,
         Item::Hold,
         Item::Chords,
+        Item::Chord,
         Item::Tuning,
         Item::Type,
         Item::Channel,
@@ -68,12 +72,13 @@ impl Item {
     /// The most wanted first. Where the roll is too narrow for all of it, the
     /// last of these go into the **More** menu at its end rather than off the
     /// edge.
-    const WANTED: [Item; 11] = [
+    const WANTED: [Item; 12] = [
         Item::Grid,
         Item::Show,
         Item::Shape,
         Item::Hold,
         Item::Chords,
+        Item::Chord,
         Item::Length,
         Item::Tuning,
         Item::Hear,
@@ -174,8 +179,8 @@ impl Roll<'_> {
             Item::Hold if self.tools.hold == Hold::Ratio => 152.0 + LIMIT_W,
             Item::Hold => 152.0,
             Item::Tuning => button(&format!("{} ▾", self.tuned_said())),
-            Item::Chords if self.tools.chords => 310.0,
             Item::Chords => button("Chords"),
+            Item::Chord => 256.0,
             Item::Type => button("Type notes"),
             Item::Grid => match &self.more.grid {
                 Some(grid) => button(&format!("Note grid {} ▾", grid.size())),
@@ -246,13 +251,15 @@ impl Roll<'_> {
         // A drum roll has what is about hits: where they land, their
         // reshaping, and how their stalks go together. Its tools and its
         // lanes are down its own column.
-        let items: &[Item] = match self.kit {
-            Some(_) => &[Item::Grid, Item::Channel, Item::Shape, Item::Velocities, Item::Hear],
-            None => &Item::ALL,
+        let mut items: Vec<Item> = match self.kit {
+            Some(_) => vec![Item::Grid, Item::Channel, Item::Shape, Item::Velocities, Item::Hear],
+            None => Item::ALL.to_vec(),
         };
+        items.retain(|i| *i != Item::Chord || self.tools.chords);
         let wanted = Item::WANTED.into_iter().filter(|i| items.contains(i));
         let lines = items.windows(2).filter(|w| w[0].group() != w[1].group()).count();
-        let said_w = if inner.width() > WIDE { SAID_W } else { 0.0 };
+        // A row of the timeline is for writing: what is selected is said where that leaves room.
+        let said_w = if inner.width() > WIDE && !self.more.in_row { SAID_W } else { 0.0 };
         let mut left = inner.width() - LINE_W * lines as f32 - said_w;
         let whole = left;
         let all: f32 = items.iter().map(|i| self.item_w(ui, *i)).sum();
@@ -464,46 +471,46 @@ impl Roll<'_> {
                 if chords.clicked() {
                     self.tools.chords = !self.tools.chords;
                 }
-                if self.tools.chords {
-                    let kinds: Vec<Kind> = (3..=Stamp::MOST)
-                        .map(Kind::Key)
-                        .chain(Quality::ALL.into_iter().map(Kind::Of))
-                        .collect();
-                    let stamp = &mut self.tools.stamp;
-                    choice(
-                        ui,
-                        inline,
-                        id("roll-chord-kind"),
-                        ("", 96.0),
-                        "Which chord: the one the key has on that note, or one by name",
-                        &mut stamp.kind,
-                        &kinds,
-                        kind_name,
-                        kind_name,
-                    );
-                    choice(
-                        ui,
-                        inline,
-                        id("roll-chord-inversion"),
-                        ("", 64.0),
-                        "Which of its notes is at the bottom",
-                        &mut stamp.inversion,
-                        &[0, 1, 2, 3],
-                        |i| inversion_name(i).to_string(),
-                        |i| inversion_name(i).to_string(),
-                    );
-                    choice(
-                        ui,
-                        inline,
-                        id("roll-chord-voicing"),
-                        ("", 64.0),
-                        "How its notes are spread out",
-                        &mut stamp.voicing,
-                        &Voicing::ALL,
-                        |v| v.name().to_string(),
-                        |v| v.name().to_string(),
-                    );
-                }
+            }
+            Item::Chord => {
+                let kinds: Vec<Kind> = (3..=Stamp::MOST)
+                    .map(Kind::Key)
+                    .chain(Quality::ALL.into_iter().map(Kind::Of))
+                    .collect();
+                let stamp = &mut self.tools.stamp;
+                choice(
+                    ui,
+                    inline,
+                    id("roll-chord-kind"),
+                    ("", 96.0),
+                    "Which chord: the one the key has on that note, or one by name",
+                    &mut stamp.kind,
+                    &kinds,
+                    kind_name,
+                    kind_name,
+                );
+                choice(
+                    ui,
+                    inline,
+                    id("roll-chord-inversion"),
+                    ("", 64.0),
+                    "Which of its notes is at the bottom",
+                    &mut stamp.inversion,
+                    &[0, 1, 2, 3],
+                    |i| inversion_name(i).to_string(),
+                    |i| inversion_name(i).to_string(),
+                );
+                choice(
+                    ui,
+                    inline,
+                    id("roll-chord-voicing"),
+                    ("", 64.0),
+                    "How its notes are spread out",
+                    &mut stamp.voicing,
+                    &Voicing::ALL,
+                    |v| v.name().to_string(),
+                    |v| v.name().to_string(),
+                );
             }
             Item::Type => {
                 let tip = "Type notes at the playhead from the computer's keyboard: Z X C V B N M \
