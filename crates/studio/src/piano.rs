@@ -2573,10 +2573,18 @@ impl<'a> Roll<'a> {
         }
     }
 
+    /// Whether these notes are drums, whichever roll shows them: they are in no key, and
+    /// three of them are not a chord.
+    fn on_drums(&self) -> bool {
+        let track = self.doc.track(self.target.track);
+        track.is_some_and(|t| applause_edit::drums::known_map(t).is_some())
+    }
+
     /// What notes are held to now: the switch, unless Alt lets go of it.
     fn hold(&self) -> ops::tonal::Hold {
         match self.more.free {
             true => ops::tonal::Hold::Off,
+            false if self.on_drums() => ops::tonal::Hold::Off,
             // Keys and chords are of twelve notes: another scale has its own.
             false if self.tools.hold.is_of_twelve() && !self.is_twelve() => ops::tonal::Hold::Off,
             false => self.tools.hold,

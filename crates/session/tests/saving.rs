@@ -55,8 +55,11 @@ fn held_up(dir: &Path) -> (Session, Pipe) {
     clip(&mut session, AudioSource::File(sound.clone()));
     let bytes = std::fs::read(&sound).unwrap();
     std::fs::remove_file(&sound).unwrap();
-    let made = std::process::Command::new("mkfifo").arg(&sound).status();
-    assert!(made.expect("mkfifo").success());
+    // Not by running `mkfifo`: a program being started holds for a moment whatever this
+    // one has open, also the far end of another test's pipe. What was given then went to
+    // nobody, and that test waited for ever.
+    let name = std::ffi::CString::new(sound.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
     (session, Pipe(sound, bytes))
 }
 

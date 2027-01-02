@@ -539,6 +539,46 @@ fn a_loop_chopped_has_its_hits_where_they_were() {
     }
 }
 
+/// From a file, with no clip made first: whole, or a piece to a key.
+#[test]
+fn a_file_goes_into_a_sampler_of_its_own_whole_or_cut_at_its_hits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Break.wav");
+    // Four hits half a second apart, at another rate than the song's.
+    let rate = 44_100;
+    let x: Vec<f32> = (0..rate * 2)
+        .map(|i| {
+            let t = f64::from(i) / f64::from(rate);
+            let t = t % 0.5;
+            ((-t / 0.03).exp() * (std::f64::consts::TAU * 700.0 * t).sin() * 0.8) as f32
+        })
+        .collect();
+    pcm(&path, &x, rate, &[]);
+    let mut s = empty();
+    let tracks = s.document().tracks.len();
+    let zones = |s: &Session, t| {
+        let state = instrument(s, t).state.clone().unwrap();
+        Map::from_bytes(&state).unwrap().zones
+    };
+    let (_, whole, _) = s.sample_file(&path, false).unwrap();
+    assert_eq!(s.document().track(whole).unwrap().name, "Break");
+    assert_eq!(zones(&s, whole).len(), 1);
+    let (_, cut, said) = s.sample_file(&path, true).unwrap();
+    assert!(said.contains("4 pieces"), "{said}");
+    for (n, z) in zones(&s, cut).iter().enumerate() {
+        assert_eq!(usize::from(z.low), 36 + n);
+        assert!((z.start as i64 - n as i64 * i64::from(rate) / 2).abs() < 200, "{n}: {}", z.start);
+    }
+    s.undo();
+    s.undo();
+    assert_eq!(s.document().tracks.len(), tracks, "a step each");
+    // Nothing to cut is said, and makes no track.
+    let hum = dir.path().join("Hum.wav");
+    wav(&hum, 220.0, 1.0, 48_000, &[]);
+    assert!(s.sample_file(&hum, true).is_err());
+    assert_eq!(s.document().tracks.len(), tracks);
+}
+
 #[test]
 fn a_take_that_was_never_a_file_is_an_instrument_too_and_is_saved_with_it() {
     let mut s = Session::new(Config::default());

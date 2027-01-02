@@ -13,7 +13,7 @@ use applause_studio_shared as _;
 
 use applause_edit::focus::{Focus, PianoTarget};
 use applause_model::ids::{ClipId, LaneId, TrackId};
-use applause_model::plugin::BuiltinId;
+use applause_model::plugin::{BuiltinId, PluginCommand, PluginRef, PluginSlot};
 use applause_studio::app::{Later, Layout};
 use applause_studio::fixture::Shape;
 use applause_studio::settings::Tool;
@@ -12581,6 +12581,22 @@ fn typing_past_the_end_of_the_clip_grows_it_and_before_it_starts_at_its_start() 
     h.run();
     let chord: Vec<u8> = fresh(&h, &before).iter().map(|n| n.pitch).collect();
     assert_eq!(chord, [62, 65, 69], "D minor from the key of D");
+
+    // Drums are in no key, and a press is one of them.
+    let track = h.state().session.document().tracks[0].id;
+    let id = h.state_mut().session.ids().processor();
+    h.state_mut().session.edit(PluginCommand::Insert {
+        track,
+        slot: PluginSlot::Instrument,
+        id,
+        plugin: PluginRef::Builtin(BuiltinId::DrumMachine),
+    });
+    h.run();
+    let before = note_ids(&h);
+    h.key_press(Key::S);
+    h.run();
+    let drums: Vec<u8> = fresh(&h, &before).iter().map(|n| n.pitch).collect();
+    assert_eq!(drums, [61], "and not the D that C sharp would be held to");
 }
 
 #[test]

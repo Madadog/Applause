@@ -186,7 +186,7 @@ impl<'a> Roll<'a> {
     /// that is mapped to nothing.
     pub(super) fn written(&self, at: MusicalTime, aim: Aim) -> Vec<Put> {
         let (ground, tuning) = (self.ground(), self.tuning());
-        let (stamp, chords) = (self.tools.stamp, self.tools.chords);
+        let (stamp, chords) = (self.tools.stamp, self.tools.chords && !self.on_drums());
         if !self.by_ratio() && self.is_twelve() {
             if tuning::sounds(tuning, aim.key).is_none() {
                 return Vec::new();

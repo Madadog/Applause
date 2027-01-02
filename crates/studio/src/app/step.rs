@@ -242,11 +242,15 @@ impl App {
             scale: self.session.prefs().scale,
             heard: Some(&self.driver.edit.heard),
         };
-        let root = match key {
+        // What the pencil does on a track of drums: one of them, in no key.
+        let track = self.session.document().track(target.track);
+        let drums = track.is_some_and(|t| applause_edit::drums::known_map(t).is_some());
+        let held = key.filter(|_| !drums);
+        let root = match held {
             Some(_) => ground.held(at, tools.hold, pitch, -1),
             None => pitch,
         };
-        let mut pitches = match (tools.chords, key) {
+        let mut pitches = match (tools.chords, held) {
             (true, Some(_)) => tools.stamp.pitches(root, ground.key(at)),
             _ => vec![root],
         };

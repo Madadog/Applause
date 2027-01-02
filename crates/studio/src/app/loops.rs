@@ -410,7 +410,7 @@ impl App {
                 (at.unwrap_or(transient.playhead), place::Onto::New)
             }
             // Not the song's: `App::drop_in_slot`.
-            Onto::Slot { .. } => return,
+            Onto::Slot { .. } | Onto::Sampler { .. } => return,
             Onto::Selected => {
                 region = doc.loop_region;
                 (transient.playhead, place::Onto::Best(selected))

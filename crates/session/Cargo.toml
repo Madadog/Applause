@@ -43,6 +43,8 @@ vst3 = ["applause-hosts/vst3", "applause-scan/vst3"]
 [dev-dependencies]
 applause-session-shared = { path = "../session-shared" }
 tempfile.workspace = true
+# Named pipes, for `tests/saving.rs`.
+libc.workspace = true
 # The *sending* half of MIDI, for the hardware test alone: `tests/live.rs` opens
 # a loopback port through the session and plays into it, which is the only way
 # to prove the whole chain — port, ring, engine, instrument — against a real

@@ -228,6 +228,8 @@ pub enum Onto {
     Slot { track: TrackId, slot: usize },
     /// Nowhere in particular: a double-click, meaning the selected track.
     Selected,
+    /// A sampler on a new track that plays it, or cut at its hits plays the pieces.
+    Sampler { cut: bool },
 }
 
 /// Whether dropping `what` on a track of `kind` — `None` for a new track —
@@ -693,6 +695,7 @@ impl Sidebar {
                     None | Some(FileKind::SoundFont) => {
                         banks::verbs(&e.path, starred.contains(&e.path))
                     }
+                    Some(FileKind::Audio) => crate::shelves::TO_PUT,
                     Some(_) => &[],
                 }
             },
@@ -702,6 +705,11 @@ impl Sidebar {
         let mut go = None;
         for a in asked {
             match a {
+                Asked::Verb(i, n) if entries[found[i]].kind == Some(FileKind::Audio) => {
+                    let path = entries[found[i]].path.clone();
+                    let what = Dragged::File { path, kind: FileKind::Audio };
+                    out.push(Intent::Drop { what, onto: crate::shelves::PUT[n] });
+                }
                 Asked::Verb(i, 1) => out.push(Intent::Unpack(entries[found[i]].path.clone())),
                 Asked::Star(i) | Asked::Verb(i, _) => {
                     stars::turn(&mut live.remembered.starred, &entries[found[i]].path);

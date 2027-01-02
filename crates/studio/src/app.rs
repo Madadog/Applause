@@ -3169,6 +3169,12 @@ impl App {
         if let D::Files(paths) = what {
             return self.drop_files(paths, onto);
         }
+        if let (D::File { path, .. }, O::Sampler { cut }) = (&what, onto) {
+            let asked = Request::SampleFile { path: path.clone(), cut };
+            let done = self.driver.apply(&mut self.session, Outcome::request(asked));
+            self.absorb(done);
+            return;
+        }
         if let D::File { path, kind: F::Foreign } = &what {
             let path = Value::Text(path.display().to_string());
             self.dispatch(vec![Intent::act_with("project.import-daw", path)]);
@@ -3194,7 +3200,7 @@ impl App {
             match onto {
                 O::Track { track, at } => (Some(track), at),
                 O::NewTrack { at } => (None, at),
-                O::Slot { .. } => return,
+                O::Slot { .. } | O::Sampler { .. } => return,
                 O::Selected => {
                     let selected =
                         self.driver.edit.selection.strip().filter(|t| {
@@ -3405,7 +3411,7 @@ impl App {
         let (track, at) = match onto {
             O::Track { track, at } => (Some(track), at),
             O::NewTrack { at } => (None, at),
-            O::Slot { .. } | O::Selected => (None, None),
+            O::Slot { .. } | O::Selected | O::Sampler { .. } => (None, None),
         };
         if all.is_empty() {
             self.status = match &paths[..] {

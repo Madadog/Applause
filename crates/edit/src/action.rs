@@ -613,6 +613,12 @@ pub enum Request {
         paths: Vec<PathBuf>,
         place: applause_session::samples::Place,
     },
+    /// A sampler on a new track that plays the recording at `path`, whole or `cut` at its
+    /// hits into pads.
+    SampleFile {
+        path: PathBuf,
+        cut: bool,
+    },
     /// Make a sampler of an audio clip, on a track of its own.
     SampleClip {
         track: TrackId,

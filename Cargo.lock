@@ -483,6 +483,7 @@ dependencies = [
  "applause-session-shared",
  "applause-stretch",
  "applause-time",
+ "libc",
  "memmap2",
  "midir",
  "rtrb",

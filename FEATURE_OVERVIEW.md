@@ -1639,6 +1639,8 @@ arrangement, or on the timeline under the track's own clips (`view.editor-*`,
   and so on); the inversion (*Root*, *1st*…); and how it is voiced (*Close*,
   *Open*, *Drop 2*, *Shell*, *Bass and chord*). One note, one undo step, and
   the whole chord follows a drag before the button comes up.
+  A track of drums has no key and no chords, so there the strip has neither this
+  switch nor *Hold to*, and a press writes one drum.
 - **Chords among the selected notes** — **[Menu]** Notes ▸ Chords. Notes that
   begin together (within a 32nd) are a chord. *Name the Chord* says it on the
   status line (the strip's readout says it all the time for a dozen notes or
@@ -5005,6 +5007,10 @@ an audio strip's **in** button, the Audio Device dialog.
   chord lane, at the playhead), then what has one note that is not in it, and so on; in a song
   without one it goes from C up. What has no tempo or no
   key comes last. Pointing at a sound says both under its picture, whatever the order.
+  - **A right-click on a sound** has what to do with it, on the Files tab too: *Put on a
+    New Track* (at the playhead), *Play It from a Sampler* (a new track with a sampler that
+    has it across the keys) and *Cut into Pads at Its Hits* (the same with a loop in pieces,
+    one to a key from C2 up, to be played or written anew). Each is one undo step.
   - **More Like This**, from a right click on a sound, lists everything below the folder with
     what sounds most like it first: the other kicks for a kick, the other shakers for a
     shaker, whatever they are called. The blue label above the list says what it is like; a

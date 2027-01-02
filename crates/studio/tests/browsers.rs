@@ -684,6 +684,10 @@ fn sounds_can_be_in_order_of_tempo_of_key_and_of_how_like_one_they_are() {
         r.h.step();
     }
     r.h.run_steps(3);
+    // What to do with it is there as well.
+    for verb in ["Put on a New Track", "Play It from a Sampler", "Cut into Pads at Its Hits"] {
+        r.h.get_by_label(verb);
+    }
     r.h.get_by_label("More Like This").click();
     r.until("alike", |r| shown(r).len() == 7 && !r.h.state().sidebar.shelves.is_busy());
     r.h.run_steps(3);

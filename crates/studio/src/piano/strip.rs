@@ -256,6 +256,10 @@ impl Roll<'_> {
             None => Item::ALL.to_vec(),
         };
         items.retain(|i| *i != Item::Chord || self.tools.chords);
+        // Nothing of these is done to drums.
+        if self.on_drums() {
+            items.retain(|i| !matches!(i, Item::Hold | Item::Chords | Item::Chord));
+        }
         let wanted = Item::WANTED.into_iter().filter(|i| items.contains(i));
         let lines = items.windows(2).filter(|w| w[0].group() != w[1].group()).count();
         // A row of the timeline is for writing: what is selected is said where that leaves room.

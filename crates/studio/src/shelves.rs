@@ -243,8 +243,21 @@ pub struct Live<'a> {
     pub scale: Option<Scale>,
 }
 
-/// The menu of a sound.
-const ALIKE: &[&str] = &["More Like This"];
+/// The menu of a sound: what there is to do with it, each [`Onto`] of [`PUT`], and then a
+/// look for others.
+const SOUND: &[&str; 4] = &[
+    "Put on a New Track",
+    "Play It from a Sampler",
+    "Cut into Pads at Its Hits",
+    "More Like This",
+];
+pub(crate) const PUT: [Onto; 3] = [
+    Onto::NewTrack { at: None },
+    Onto::Sampler { cut: false },
+    Onto::Sampler { cut: true },
+];
+/// The menu of a sound where there is no looking for others.
+pub(crate) const TO_PUT: &[&str] = &[SOUND[0], SOUND[1], SOUND[2]];
 /// How often a list is put in order anew while its sounds are being listened to, in seconds:
 /// seldom enough to click on something.
 const SETTLES: f64 = 1.5;
@@ -424,7 +437,7 @@ impl Shelves {
             let it = &items[order[i]];
             match it.folder {
                 true => banks::verbs(&it.which.path, starred.contains(&it.which.path)),
-                false if shelf == Shelf::Samples && sounds(it) => ALIKE,
+                false if shelf == Shelf::Samples && sounds(it) => SOUND,
                 false => &[],
             }
         };
@@ -446,9 +459,12 @@ impl Shelves {
         let (mut go, mut alike) = (None, None);
         for a in asked {
             match a {
-                Asked::Verb(i, _) if !items[self.order[i]].folder => {
+                Asked::Verb(i, n) if !items[self.order[i]].folder => {
                     let it = &items[self.order[i]];
-                    alike = Some((it.which.clone(), it.name.clone()));
+                    match PUT.get(n) {
+                        Some(&onto) => out.push(Intent::Drop { what: dragged(it, shelf), onto }),
+                        None => alike = Some((it.which.clone(), it.name.clone())),
+                    }
                 }
                 Asked::Verb(i, 1) => {
                     let bank = items[self.order[i]].which.path.clone();

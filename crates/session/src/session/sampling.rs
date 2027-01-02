@@ -125,29 +125,7 @@ impl Session {
         let here = f64::from(self.cfg.sample_rate);
         let apart = f64::from(about.rate) / here;
         let end = zone.stops(about.frames);
-        // The recording's own samples, and this is at the session's rate.
-        let [from, to] = [zone.start, end].map(|at| ((at as f64 / apart) as usize).min(sound.frames()));
-        let sides = sound.channels();
-        let mono: Vec<f32> = (from..to)
-            .map(|k| (0..sides).map(|c| sound.channel(c)[k]).sum::<f32>() / sides.max(1) as f32)
-            .collect();
-        // As many as there are keys for: of a long recording only the surer ones.
-        let all = onsets::onsets(&mono, here as f32);
-        let most = 128 - usize::from(FIRST_PAD);
-        // What comes before the first hit belongs to it, if it is next to nothing.
-        let near = (here * 0.03) as u64;
-        let found = (0..=10).rev().map(|n| {
-            let mut cuts = onsets::cuts(&all, n as f32 * 0.05);
-            cuts.retain(|c| *c > near);
-            cuts.insert(0, 0);
-            cuts
-        });
-        let cuts = found.into_iter().find(|cuts| cuts.len() <= most);
-        let cuts = cuts.ok_or("it is too long for that: cut a part out of it first")?;
-        if cuts.len() < 2 {
-            return Err("no hits to cut it at were heard in it".into());
-        }
-        let cuts: Vec<u64> = cuts.iter().map(|c| ((from as u64 + c) as f64 * apart).round() as u64).collect();
+        let cuts = hits_in(&sound, (zone.start, end), apart, here)?;
 
         // A tape that runs faster is higher too, and a piece of it likewise.
         let moved = match was.algo {
@@ -201,6 +179,39 @@ impl Session {
         cmds.push(ClipCommand::SetMuted { track, clip, muted: true }.into());
         let chopped = Chopped { track: id, clip: made, pieces: map.zones.len() };
         Ok((self.edit_all(cmds), chopped))
+    }
+
+    /// A sampler on a new track that plays the recording at `path`, or with `cut` the
+    /// pieces between its hits, one to a key from C2 up. The track, and what there is to
+    /// say of it.
+    pub fn sample_file(
+        &mut self,
+        path: &Path,
+        cut: bool,
+    ) -> Result<(Vec<Event>, TrackId, String), String> {
+        let path = package::absolutize(path);
+        let name = path.file_stem().map_or_else(|| "Sampler".into(), |s| s.to_string_lossy().into_owned());
+        let paths = std::slice::from_ref(&path);
+        let put = samples::put(&Patch::default(), paths, Place::Anew, self.unpacked_dir.as_deref())?;
+        let (mut patch, mut said) = (put.patch, put.said);
+        if cut {
+            let map = patch.state.as_deref().and_then(Map::from_bytes);
+            let mut map = map.ok_or("there is nothing in it")?;
+            let info = map.sounds.first().ok_or(UNREAD)?.clone();
+            let source = patch.sounds.first().ok_or(UNREAD)?;
+            let sound = self.sources.get(source).ok_or(UNREAD)?;
+            let here = f64::from(self.cfg.sample_rate);
+            let apart = f64::from(info.rate) / here;
+            let cuts = hits_in(&sound, (0, info.frames), apart, here)?;
+            let like = map.zones.first().cloned().unwrap_or_default();
+            map.zones = onsets::slices(&cuts, info.frames, FIRST_PAD, &Zone { tune: 0.0, ..like });
+            map.shown = Shown::Slices;
+            map.mend();
+            said = format!("Cut at its hits into {} pieces, one to a key from C2 up", map.zones.len());
+            patch.state = Some(map.to_bytes().into());
+        }
+        let (id, cmds) = self.on_a_track(name, patch);
+        Ok((self.edit_all(cmds), id, said))
     }
 
     /// A new track with a sampler on it that plays `patch`.
@@ -297,6 +308,39 @@ impl Session {
 }
 
 /// What a sampler of the recording that `clip` plays is called, and what is in it.
+/// Where to cut a stretch of `sound` so that every piece begins with a hit, the first at
+/// the stretch's beginning. Stretch and cuts are in the recording's own samples, of which
+/// there are `apart` to one of the session's, at `here` a second.
+fn hits_in(
+    sound: &applause_engine::Source,
+    (start, end): (u64, u64),
+    apart: f64,
+    here: f64,
+) -> Result<Vec<u64>, String> {
+    let [from, to] = [start, end].map(|at| ((at as f64 / apart) as usize).min(sound.frames()));
+    let sides = sound.channels();
+    let mono: Vec<f32> = (from..to)
+        .map(|k| (0..sides).map(|c| sound.channel(c)[k]).sum::<f32>() / sides.max(1) as f32)
+        .collect();
+    // As many as there are keys for: of a long recording only the surer ones.
+    let all = onsets::onsets(&mono, here as f32);
+    let most = 128 - usize::from(FIRST_PAD);
+    // What comes before the first hit belongs to it, if it is next to nothing.
+    let near = (here * 0.03) as u64;
+    let mut found = (0..=10).rev().map(|n| {
+        let mut cuts = onsets::cuts(&all, n as f32 * 0.05);
+        cuts.retain(|c| *c > near);
+        cuts.insert(0, 0);
+        cuts
+    });
+    let cuts = found.find(|cuts| cuts.len() <= most);
+    let cuts = cuts.ok_or("it is too long for that: cut a part out of it first")?;
+    if cuts.len() < 2 {
+        return Err("no hits to cut it at were heard in it".into());
+    }
+    Ok(cuts.iter().map(|c| ((from as u64 + c) as f64 * apart).round() as u64).collect())
+}
+
 fn patch_of(clip: &AudioClip, about: &About) -> Result<(String, Patch), String> {
     let name = clip.name.clone().unwrap_or_else(|| about.name.clone());
     let sounds = vec![clip.source.clone()];

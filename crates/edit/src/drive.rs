@@ -1637,6 +1637,12 @@ impl Driver {
                 done.status = Some(said);
                 events
             }
+            R::SampleFile { path, cut } => {
+                let (events, made, said) = session.sample_file(&path, cut)?;
+                self.edit.selection.select_track(made);
+                done.status = Some(said);
+                events
+            }
             R::SampleClip { track, clip } => {
                 let (events, made) = session.sample_clip(track, clip)?;
                 self.edit.selection.select_track(made);
