@@ -33,7 +33,8 @@ typing a number into a prompt is [Menu] even though the result is drawn.
 - Record — **[GUI]** the red **⏺ Record** button on the transport bar (or `R`), filled
   while it is on; what a pass makes and the count-in are beside it. If no track is
   armed it arms the selected one, or the only one there is, and says so; switching it
-  off disarms that one again.
+  off disarms that one again. The line at the foot says what will record, to press Play
+  while the song stands still, or that no track is armed.
 - What recording over something makes — **[GUI]** the readout beside ⏺, lit when
   it is not **Takes**; its menu has the three answers, `alt+r` goes round them,
   and so do **[Menu]** Settings and the Preferences window. Kept with the project

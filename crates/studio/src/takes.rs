@@ -54,14 +54,35 @@ impl Alternate<'_> {
     }
 }
 
+/// Where a take is, in the order they are made in: one is given a file soon after it was
+/// recorded, so what has none yet is newer.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Kept {
+    Filed(Vec<u64>),
+    Here(u64),
+    /// Nothing recorded: what was put with them by hand.
+    Else,
+}
+
+/// When the take in this file was recorded, by the numbers in its name: first the moment
+/// the program was started, then which one it was.
+fn recorded(path: &std::path::Path) -> Option<Vec<u64>> {
+    let numbers = path.file_stem()?.to_str()?.strip_prefix("take-")?;
+    numbers.split('-').map(|n| n.parse().ok()).collect()
+}
+
 impl Alternate<'_> {
     /// What says which of the group was recorded first, the same for every piece
     /// a take is cut in. A piece of MIDI has only its notes to say it by.
-    fn order(&self) -> (u64, ClipId) {
+    fn order(&self) -> (Kept, ClipId) {
         let of = match self {
-            Alternate::Audio(AudioClip { source: AudioSource::Take(n), .. }) => *n,
-            Alternate::Audio(_) => u64::MAX,
-            Alternate::Midi(c) => c.notes.iter().map(|n| n.id.get()).min().unwrap_or(u64::MAX),
+            Alternate::Audio(c) => match &c.source {
+                AudioSource::Take(n) => Kept::Here(*n),
+                AudioSource::File(path) => recorded(path).map_or(Kept::Else, Kept::Filed),
+            },
+            Alternate::Midi(c) => {
+                c.notes.iter().map(|n| n.id.get()).min().map_or(Kept::Else, Kept::Here)
+            }
         };
         (of, self.id())
     }
@@ -133,6 +154,25 @@ mod tests {
         assert_eq!(ids(2), [(4, false)]);
         assert_eq!(ids(3), [(6, false)]);
         assert!(in_row(&t, 4).is_empty());
+    }
+
+    /// The older one of two passes is cut where the newer one ends, and its piece is a
+    /// clip newer than either. Once they have files, only those tell which was first.
+    #[test]
+    fn takes_that_were_given_files_are_in_the_order_they_were_recorded_in() {
+        let of = |id, name: &str| {
+            let mut c = take(id, 7, 0);
+            c.source = AudioSource::File(name.into());
+            c
+        };
+        let mut t = Track::new(TrackId(1), TrackKind::Audio, "vox".into());
+        t.takes = vec![of(9, "/c/take-50-0-2.wav"), of(8, "/c/take-7-0-3.wav")].into();
+        t.audio_clips = vec![of(3, "/c/take-50-0-10.wav")].into();
+        let mut new = take(1, 7, 0);
+        new.source = AudioSource::Take(1);
+        t.takes.push(new);
+        let ids: Vec<_> = (0..4).map(|k| in_row(&t, k)[0].0.id().0).collect();
+        assert_eq!(ids, [8, 9, 3, 1]);
     }
 
     #[test]

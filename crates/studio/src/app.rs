@@ -1553,6 +1553,11 @@ impl App {
                     }
                 },
                 Intent::Command(cmds) | Intent::Amend(cmds) if cmds.is_empty() => continue,
+                // Done as it was told to.
+                Intent::Command(cmds) if self.status == applause_edit::actions::transport::NONE_ARMED => {
+                    self.status.clear();
+                    self.driver.apply(&mut self.session, Outcome::commands(cmds))
+                }
                 Intent::Command(cmds) => self
                     .driver
                     .apply(&mut self.session, Outcome::commands(cmds)),

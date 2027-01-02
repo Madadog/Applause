@@ -13658,3 +13658,19 @@ fn a_folded_bus_stands_for_its_tracks_in_the_arrangement_and_the_mixer() {
     h.run();
     assert!(seen(&h, "Track", &first) && seen(&h, "Strip", &first));
 }
+
+/// Record is lit and nothing moves: the line at the foot says what there is to do.
+#[test]
+fn record_says_what_will_be_recorded_and_what_to_press() {
+    let mut a = App::demo(Shape::demo());
+    a.dispatch(vec![applause_studio::Intent::act("transport.record")]);
+    assert!(a.status.starts_with("No track is armed"), "{}", a.status);
+    let id = a.session.document().tracks[0].id;
+    let arm = applause_model::track::TrackCommand::SetArm { id, arm: true };
+    a.dispatch(vec![applause_studio::Intent::Command(vec![arm.into()])]);
+    assert_eq!(a.status, "");
+    for _ in 0..2 {
+        a.dispatch(vec![applause_studio::Intent::act("transport.record")]);
+    }
+    assert!(a.status.ends_with("is armed to record: press Play to begin"), "{}", a.status);
+}

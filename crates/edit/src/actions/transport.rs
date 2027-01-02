@@ -180,17 +180,34 @@ pub fn install(r: &mut Registry) {
 
 /// Have a recording become this, over what is there.
 /// Record, on or off. With no track armed it arms one, and disarms it again.
+/// What is said when record is on and there is nothing for it to record on.
+pub const NONE_ARMED: &str = "No track is armed, so nothing will be recorded: press R on one";
+
 fn record(c: &mut Ctx) -> Outcome {
     let on = !c.transient.recording;
     let out = Outcome::request(Request::Record(on));
     let arm = |id, arm| TrackCommand::SetArm { id, arm }.into();
     match on {
-        true => match to_arm(c) {
-            Some(t) => Outcome { commands: vec![arm(t.id, true)], ..out }
-                .with(Edit::Arming(Some(t.id)))
-                .saying(format!("{} is armed to record", t.name)),
-            None => out.with(Edit::Arming(None)),
-        },
+        true => {
+            // The button is lit, and while the song stands still nothing else happens.
+            let begin = if c.transient.playing { "" } else { ": press Play to begin" };
+            let armed: Vec<&str> =
+                c.doc.tracks.iter().filter(|t| t.arm).map(|t| t.name.as_str()).collect();
+            match (to_arm(c), &armed[..]) {
+                (Some(t), _) => Outcome { commands: vec![arm(t.id, true)], ..out }
+                    .with(Edit::Arming(Some(t.id)))
+                    .saying(format!("{} is armed to record{begin}", t.name)),
+                (None, []) => out
+                    .with(Edit::Arming(None))
+                    .saying(NONE_ARMED),
+                (None, [one]) => out
+                    .with(Edit::Arming(None))
+                    .saying(format!("{one} is armed to record{begin}")),
+                (None, all) => out
+                    .with(Edit::Arming(None))
+                    .saying(format!("{} are armed to record{begin}", many(all.len(), "track"))),
+            }
+        }
         false => {
             let armed = c.doc.tracks.iter().filter(|t| t.arm);
             let own = armed.map(|t| t.id).filter(|t| Some(*t) == c.edit.arming);
