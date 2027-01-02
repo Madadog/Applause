@@ -27,8 +27,18 @@ pub fn install(r: &mut Registry) {
         }),
         Action::new("note.lyrics", "Put Words to Notes…", n, |c| {
             let marks = applause_speech::spread(c.text().unwrap_or_default());
-            let on = marks::singing(c.doc, &notes(c));
-            let (cmds, left) = marks::share(c.doc, &on, &marks);
+            let chosen = notes(c);
+            let on = marks::singing(c.doc, &chosen);
+            let (mut cmds, mut left) = marks::share(c.doc, &on, &marks);
+            if let Some(whole) = marks::from_the_top(c.doc, &chosen).filter(|_| left > 0) {
+                let (all, over) = marks::share(c.doc, &whole, &marks);
+                if over < left {
+                    (cmds, left) = (all, over);
+                    if left == 0 {
+                        return Outcome::commands(cmds).saying("put from the first note on");
+                    }
+                }
+            }
             match (cmds.is_empty(), left) {
                 (true, 0) => Outcome::refused("no words that are not there already"),
                 (_, 0) => Outcome::commands(cmds),

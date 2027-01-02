@@ -1377,7 +1377,9 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   note (Shift+Tab the one before), Escape leaves the note as it was. **[Menu]**
   Notes ▸ Writing on Notes ▸ Put Words to Notes… (`note.lyrics`) takes a whole
   line as it is spoken and shares its syllables out, from the selected note on
-  or over the selected ones; done again, it begins with what is there. The same
+  or over the selected ones; done again, it begins with what is there. A line too
+  long for what follows the one selected note goes on the clip from its first note, if
+  nothing is sung there yet: the note written last is the selected one. The same
   menu writes one thing on every selected note (`note.write`), adds or removes
   one way of playing (`note.way`) and rubs it all out (`note.unwrite`). Beside
   the keyboard, under the tools, a track of the Speech Synth has a **Words…**

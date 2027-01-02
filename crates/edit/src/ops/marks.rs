@@ -148,6 +148,17 @@ pub fn singing(doc: &Document, groups: &[Group]) -> Vec<Group> {
     groups.to_vec()
 }
 
+/// Every note of the clip the one selected note is in, if nothing is sung there yet.
+/// The one written last is the one selected, so a line too long for what follows it is
+/// for the whole tune.
+pub fn from_the_top(doc: &Document, groups: &[Group]) -> Option<Vec<Group>> {
+    let [g] = groups else { return None };
+    let [_] = g.notes[..] else { return None };
+    let all = all_in(doc, g.track, g.clip)?;
+    let sung = |n: &Note| !ways::split(&n.expression.mark).0.is_empty();
+    (!all.notes.iter().any(sung)).then(|| vec![all])
+}
+
 /// Every moment at which a track has notes beginning, in order. The notes of a
 /// chord sing one syllable, and each track sings the whole line.
 type Moments<'a> = BTreeMap<TrackId, BTreeMap<MusicalTime, Vec<(&'a Group, &'a Note)>>>;

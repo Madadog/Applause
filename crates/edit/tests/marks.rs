@@ -182,6 +182,20 @@ fn words_are_typed_as_they_are_spoken_and_can_be_typed_again() {
     assert!(said.unwrap().contains("2 syllables"));
 }
 
+/// Whoever has just written a tune has its last note selected.
+#[test]
+fn a_line_for_a_whole_tune_goes_on_it_from_its_first_note() {
+    let mut d = Document::default();
+    add(&mut d, 1, 0, &[&[60], &[62], &[64], &[65]]);
+    let said = run(&mut d, &[104], "note.lyrics", Some("give me your an- swer"));
+    assert!(said.unwrap().contains("one syllable"));
+    assert_eq!(written(&d), ["give", "me", "your", "an-"]);
+    // With words there, one put on the last note is for that note.
+    let said = run(&mut d, &[104], "note.lyrics", Some("new ones"));
+    assert!(said.unwrap().contains("one syllable"));
+    assert_eq!(written(&d), ["give", "me", "your", "new"]);
+}
+
 #[test]
 fn how_a_note_is_sung_stays_with_it_when_the_words_change() {
     let mut d = Document::default();
