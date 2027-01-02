@@ -291,9 +291,13 @@ pub fn main() -> eframe::Result<()> {
         applause_studio::headless::run(size.into(), scale, Arc::clone(&link), build)
             .map_err(|why| eframe::Error::AppCreation(why.into()))
     } else {
+        // `web/icon.svg`, 128 wide. Where a desktop goes by the entry in its menu it has
+        // the icon from there.
+        let icon = eframe::icon_data::from_png_bytes(include_bytes!("icon.png"));
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_title("Applause")
+                .with_icon(icon.unwrap_or_default())
                 .with_inner_size(size)
                 .with_min_inner_size([720.0, 480.0]),
             ..Default::default()
