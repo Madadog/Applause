@@ -10,6 +10,8 @@
 //! every one of those references must go with it, each as its own event, or a
 //! folding client keeps a strip pointed at a track that no longer exists.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::automation::AutomationLane;
@@ -146,6 +148,11 @@ pub struct Track {
     /// the analysis, or decided by hand. See [`crate::harmony`].
     #[serde(default, skip_serializing_if = "is_auto")]
     pub harmony: Use,
+
+    /// The keys whose notes in its clips are not played: the lanes of a drum roll
+    /// that are muted. What is played on them by hand is heard.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub hushed: BTreeSet<u8>,
 
     /// Whether it goes by the song's tuning. Left to itself, unless it is drums:
     /// see [`crate::tuning`].
@@ -359,6 +366,7 @@ impl Track {
             colour: None,
             harmony: Use::Auto,
             tuned: Use::Auto,
+            hushed: BTreeSet::new(),
             drums: None,
             loops: Vec::new(),
             versions: Vec::new(),
@@ -485,6 +493,11 @@ pub enum TrackCommand {
     SetTuned {
         id: TrackId,
         usage: Use,
+    },
+    /// Leave out what its clips have on these keys, and play all others.
+    SetHushed {
+        id: TrackId,
+        keys: BTreeSet<u8>,
     },
     /// Make the track drums, part of a kit, with a map that says which note is
     /// which; or with `None` stop saying so.
@@ -613,6 +626,10 @@ pub enum TrackEvent {
     TunedChanged {
         id: TrackId,
         usage: Use,
+    },
+    HushedChanged {
+        id: TrackId,
+        keys: BTreeSet<u8>,
     },
     DrumsChanged {
         id: TrackId,
@@ -812,6 +829,13 @@ impl Document {
                     None => return reject(format!("no such track {id}")),
                 }
                 vec![E::TunedChanged { id, usage }.into()]
+            }
+            C::SetHushed { id, keys } => {
+                match self.track_mut(id) {
+                    Some(t) => t.hushed = keys.clone(),
+                    None => return reject(format!("no such track {id}")),
+                }
+                vec![E::HushedChanged { id, keys }.into()]
             }
             C::SetDrums { id, drums } => {
                 if let Some(Err(why)) = drums.as_ref().map(|d| d.check()) {
@@ -1038,6 +1062,11 @@ impl Document {
                     t.tuned = *usage;
                 }
             }
+            E::HushedChanged { id, keys } => {
+                if let Some(t) = self.track_mut(*id) {
+                    t.hushed = keys.clone();
+                }
+            }
             E::DrumsChanged { id, drums } => {
                 if let Some(t) = self.track_mut(*id) {
                     t.drums = drums.clone();
@@ -1250,6 +1279,10 @@ pub(crate) fn diff_track(events: &mut Vec<Event>, work: &mut Document, nt: &Trac
     if wt.tuned != nt.tuned {
         let usage = nt.tuned;
         emit(events, work, TrackEvent::TunedChanged { id, usage }.into());
+    }
+    if wt.hushed != nt.hushed {
+        let keys = nt.hushed.clone();
+        emit(events, work, TrackEvent::HushedChanged { id, keys }.into());
     }
     if wt.drums != nt.drums {
         let drums = nt.drums.clone();

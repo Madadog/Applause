@@ -397,6 +397,33 @@ fn a_lanes_name_sounds_it_and_its_menu_is_about_it() {
 }
 
 #[test]
+fn a_lane_is_muted_and_heard_alone_from_its_name() {
+    let mut h = desk();
+    let (id, _) = track(&h, &h.state().session.document().tracks[0].name.clone());
+    let hushed = |h: &H| h.state().session.document().track(id).unwrap().hushed.clone();
+    let press = |h: &mut H, what: &str| {
+        let p = h.get_by_label(&format!("Lane {}", what.split(' ').nth(1).unwrap())).rect().center();
+        h.hover_at(p);
+        h.run_steps(3);
+        h.get_by_label(what).click();
+        h.run_steps(3);
+    };
+    press(&mut h, "Mute Kick");
+    assert_eq!(hushed(&h), [36].into());
+    press(&mut h, "Solo Snare");
+    assert_eq!(hushed(&h).len(), 127);
+    assert!(!hushed(&h).contains(&38));
+    // Another beside it, and then all of them.
+    press(&mut h, "Mute Kick");
+    assert_eq!(hushed(&h).len(), 126);
+    press(&mut h, "Mute Kick");
+    press(&mut h, "Solo Snare");
+    assert!(hushed(&h).is_empty());
+    undo(&mut h);
+    assert_eq!(hushed(&h).len(), 127);
+}
+
+#[test]
 fn the_velocities_are_those_of_the_lane_that_was_pressed() {
     let mut h = desk();
     let lane = |h: &H| {

@@ -918,6 +918,7 @@ pub const MENUS: &[Menu] = &[
                 "drums.remove-lane",
                 "drums.lane-",
             ]),
+            Group::ids(&["drums.mute-lane", "drums.solo-lane", "drums.hear-all"]),
             // One track or many.
             Group::ids(&[
                 "drums.split-",

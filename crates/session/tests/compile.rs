@@ -384,6 +384,18 @@ fn a_muted_note_is_not_played() {
     assert_eq!(edges(&program), [(0, 60, true), (4 * BEAT, 60, false)]);
 }
 
+/// And so with all the notes of a key that is muted on the track.
+#[test]
+fn the_notes_of_a_muted_key_are_not_played() {
+    let clips = [(10, 0, 60), (11, 1, 64)].map(|(id, at, key)| {
+        clip_with_note(id, MusicalTime::BEAT * at, MusicalTime::BEAT, key)
+    });
+    let mut doc = midi_doc(clips.into());
+    doc.tracks[0].hushed = [60].into();
+    let program = build(&doc, &Park::default());
+    assert_eq!(edges(&program), [(BEAT, 64, true), (2 * BEAT, 64, false)]);
+}
+
 /// A note that runs under a covering clip and out the other side sounds again
 /// from that edge — and a covering clip with no notes in it is still a cover:
 /// it is a silent clip, not an absent one.

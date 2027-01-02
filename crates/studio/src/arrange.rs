@@ -446,6 +446,18 @@ impl<'a> Arrange<'a> {
     fn strip(&self, row: Row) -> &'a Track {
         crate::rows::strip(self.doc, row)
     }
+
+    /// Where a clip drawn at `at` goes: the bar that is in, or what is free of it
+    /// between the clips that are there.
+    fn free_bar(&self, track: &Track, at: MusicalTime) -> (MusicalTime, MusicalTime) {
+        let tempo = &self.doc.tempo;
+        let at = at.at_least_zero();
+        let bar = tempo.start_of_bar(tempo.bar_beat_at(at).bar);
+        let ends = track.clips.iter().map(|c| c.start + c.len).filter(|e| *e <= at);
+        let starts = track.clips.iter().map(|c| c.start).filter(|s| *s > at);
+        let start = ends.fold(bar, MusicalTime::max);
+        (start, starts.fold(tempo.next_bar(at), MusicalTime::min) - start)
+    }
 }
 
 impl<'a> Arrange<'a> {
@@ -1689,8 +1701,7 @@ impl<'a> Arrange<'a> {
             if let Some(row) = rows.at(y).filter(|b| b.row.is_track()) {
                 let t = self.strip(row.row);
                 if t.kind == TrackKind::Midi {
-                    let start = self.snap.floor(self.view.tick_at(x));
-                    let len = self.doc.tempo.ticks_per_bar(start);
+                    let (start, len) = self.free_bar(t, self.view.tick_at(x));
                     let clip = self.ids.clip();
                     let mut sel = self.sel.clone();
                     sel.select_clip(t.id, clip);

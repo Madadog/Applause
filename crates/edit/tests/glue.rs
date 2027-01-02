@@ -72,7 +72,7 @@ fn select(d: &mut Driver, clips: &[(u64, u64)]) {
 /// What the sequencer plays of a track: the key, and from which beat to which.
 fn heard(s: &Session, track: u64) -> Vec<(u8, f64, f64)> {
     let t = s.document().track(TrackId(track)).unwrap();
-    let mut out: Vec<_> = (compile::heard(&t.clips).iter())
+    let mut out: Vec<_> = (compile::heard(&t.clips, &t.hushed).iter())
         .map(|h| (h.pitch, h.start.beats(), h.end.beats()))
         .collect();
     out.sort_by(|a, b| a.partial_cmp(b).unwrap());

@@ -4510,6 +4510,7 @@ impl<'a> Roll<'a> {
             // A muted note is hollow: where it is and what it is, and
             // plainly not sounding.
             let muted = n.expression.muted
+                || self.doc.track(part.track).is_some_and(|t| t.hushed.contains(&n.pitch))
                 || phrases.as_ref().is_some_and(|p| p.passes_over(part.clip, n.id));
             match muted {
                 true => {

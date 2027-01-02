@@ -747,7 +747,7 @@ pub fn merge_midi(
     let mut phrases = Phrases::default();
     let mut put = |clips: Vec<Clip>, muted: bool| {
         round += 1;
-        for h in heard(&clips.into()) {
+        for h in heard(&clips.into(), &Default::default()) {
             let note = ids.note();
             cmds.push(
                 NoteCommand::Add {

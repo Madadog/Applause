@@ -779,6 +779,9 @@ impl<'a> Roll<'a> {
         if r.min.x > canvas.max.x || end.max(r.max.x) < canvas.min.x {
             return;
         }
+        // One that is not played, by itself or with its lane, is hardly there.
+        let hushed = || self.doc.track(part.track).is_some_and(|t| t.hushed.contains(&n.pitch));
+        let faint = if n.expression.muted || hushed() { faint * 0.35 } else { faint };
         let shade = (0.45 + 0.55 * n.velocity.clamp(0.0, 1.0)) * faint;
         if tail && end > r.max.x {
             let mid = r.center().y;
@@ -1522,7 +1525,12 @@ impl<'a> Roll<'a> {
                 let tint = theme::clip_body(colour, false, false);
                 p.rect_filled(edge, 0.0, tint);
             }
-            let ink = match (lane.hits > 0, now) {
+            let hushed = self.doc.track(lane.track).map(|t| &t.hushed);
+            let silent = hushed.is_some_and(|h| h.contains(&lane.note));
+            // All the others are: this one alone is heard.
+            let alone = !silent && hushed.is_some_and(|h| h.len() == 127);
+            let ink = match (lane.hits > 0 && !silent, now) {
+                _ if silent => theme::text_dim(),
                 (_, true) => theme::text(),
                 (true, _) => theme::text(),
                 (false, _) => theme::text_dim(),
@@ -1535,6 +1543,31 @@ impl<'a> Roll<'a> {
                 FontId::proportional(size),
                 ink,
             );
+            // Its own mute and solo, where the pointer is or where they are on.
+            let near = ui.rect_contains_pointer(seen);
+            let wide = row.width() >= 90.0 && row.height() >= 11.0;
+            for (k, name, on, verb, tip) in [
+                (1.0, "M", silent, "drums.mute-lane", "Mute this lane on the whole track"),
+                (0.0, "S", alone, if alone { "drums.hear-all" } else { "drums.solo-lane" }, "Hear this lane alone"),
+            ] {
+                // Beside one that is alone it goes without saying.
+                let said = k > 0.0 && hushed.is_some_and(|h| h.len() > 100);
+                if !wide || !(near || on && !said) {
+                    continue;
+                }
+                let right = pos2(row.max.x - 8.0 - k * 15.0, row.center().y);
+                let b = Rect::from_center_size(right, vec2(13.0, (row.height() - 2.0).min(13.0)));
+                let lamp = if k > 0.0 { theme::mute_on() } else { theme::solo_on() };
+                p.rect_filled(b, 2.0, if on { lamp } else { theme::row_alt() });
+                let ink = if on { theme::void() } else { theme::text_dim() };
+                p.text(b.center(), Align2::CENTER_CENTER, name, FontId::proportional(9.0), ink);
+                let r = ui.interact(b.intersect(clip), id.with(name), Sense::click());
+                crate::a11y::button(&r, format!("{} {}", if k > 0.0 { "Mute" } else { "Solo" }, lane.name));
+                if r.on_hover_text(tip).clicked() {
+                    out.push(Intent::cursor(Edit::Focus(Focus::Piano(self.target))));
+                    out.push(Intent::act_with(verb, Value::Text(lane_ref(lane.track, lane.note))));
+                }
+            }
             let tip = format!("{}  (note {})", lane.name, lane.note);
             let resp = resp.on_hover_text(tip);
             if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down()) {
@@ -1613,6 +1646,19 @@ impl<'a> Roll<'a> {
             out.extend(self.select_lane(parts, lane));
             ui.close();
         }
+        let hushed = self.doc.track(lane.track).map(|t| &t.hushed);
+        let silent = hushed.is_some_and(|h| h.contains(&lane.note));
+        for (label, id, on) in [
+            (if silent { "Hear It Again" } else { "Mute" }, "drums.mute-lane", true),
+            ("Hear Only This", "drums.solo-lane", true),
+            ("Hear All Lanes", "drums.hear-all", hushed.is_some_and(|h| !h.is_empty())),
+        ] {
+            if on && ui.button(label).clicked() {
+                out.extend(act(id, this.clone()));
+                ui.close();
+            }
+        }
+        ui.separator();
         let more = kit
             .lanes
             .iter()

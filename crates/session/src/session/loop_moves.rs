@@ -481,7 +481,7 @@ impl Session {
             return;
         };
         let mut phrases = Phrases::default();
-        for h in heard(&t.clips) {
+        for h in heard(&t.clips, &t.hushed) {
             let (start, end) = (h.start.max(from), h.end.min(until));
             if h.start >= until || h.end <= from || end <= start {
                 continue;
@@ -893,7 +893,7 @@ impl Session {
         if t.kind == TrackKind::Midi {
             let mut notes = Vec::new();
             let mut phrases = Phrases::default();
-            for h in heard(&t.clips) {
+            for h in heard(&t.clips, &t.hushed) {
                 if h.start < from || h.start >= until {
                     continue;
                 }

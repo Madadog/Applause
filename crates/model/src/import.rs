@@ -437,6 +437,7 @@ impl LegacyTrack {
             colour: None,
             harmony: Default::default(),
             tuned: Default::default(),
+            hushed: Default::default(),
             drums: None,
             loops: Vec::new(),
             versions: Vec::new(),

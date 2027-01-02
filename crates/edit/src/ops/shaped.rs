@@ -56,7 +56,7 @@ pub fn write(
         if clip.link.is_some() {
             cmds.push(ClipCommand::SetLink { track, clip: id, link: None }.into());
         }
-        for n in clip.notes.iter().filter(|n| !n.expression.muted) {
+        for n in clip.notes.iter().filter(|n| !n.expression.muted && !t.hushed.contains(&n.pitch)) {
             cmds.push(NoteCommand::Remove { track, clip: id, note: n.id }.into());
         }
         let stops = clip.start + clip.len;

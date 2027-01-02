@@ -70,7 +70,7 @@ pub fn played(t: &Track, offers: Option<&Offers>) -> Vec<Out> {
         false => Some(u16::from(pitch)),
     };
     let clips = t.clips.iter().filter(|c: &&Clip| !c.muted);
-    let notes = clips.flat_map(|c| c.notes.iter()).filter(|n| !n.expression.muted);
+    let notes = clips.flat_map(|c| c.notes.iter()).filter(|n| !n.expression.muted && !t.hushed.contains(&n.pitch));
     let used: std::collections::BTreeSet<u16> = notes.filter_map(|n| out(n.pitch)).collect();
     let mut all = offered(plugin, offers);
     all.retain(|o| used.contains(&o.id));

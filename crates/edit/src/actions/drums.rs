@@ -4,13 +4,14 @@
 //! roll when that has the keyboard, else the selected track's. What a menu on a
 //! lane passes is that lane, as `track/note`; a person can type its name.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use applause_model::command::Category;
 use applause_model::document::Document;
 use applause_model::drums::MapRef;
 use applause_model::ids::TrackId;
-use applause_model::track::TrackKind;
+use applause_model::track::{TrackCommand, TrackKind};
 use applause_music::drums::{guess, map, DrumMap, Family, Lane as MapLane};
 use applause_time::MusicalTime;
 
@@ -229,6 +230,31 @@ pub fn install(r: &mut Registry) {
         })
         .when(has_kit)
         .asking(lanes("Lane to move down")),
+        // Heard or not, as the tracks of a mixer are.
+        Action::new("drums.mute-lane", "Mute or Unmute Drum Lane…", t, |c| {
+            hush(c, |lanes, track, now| {
+                let on = lanes.iter().filter(|l| l.0 == track).map(|l| l.1);
+                let all = lanes.iter().all(|(t, n)| *t != track || now.contains(n));
+                let on: BTreeSet<u8> = on.collect();
+                match all {
+                    true => now - &on,
+                    false => now | &on,
+                }
+            })
+        })
+        .when(has_kit)
+        .asking(lanes("Lanes to mute, or to hear again")),
+        Action::new("drums.solo-lane", "Hear Only This Drum Lane…", t, |c| {
+            hush(c, |lanes, track, _| {
+                (0..128).filter(|n| !lanes.contains(&(track, *n))).collect()
+            })
+        })
+        .when(has_kit)
+        .asking(lanes("Lanes to hear without the others")),
+        Action::new("drums.hear-all", "Hear All Drum Lanes", t, |c| {
+            hush(c, |_, _, _| BTreeSet::new())
+        })
+        .when(|c| kit_tracks(c).iter().filter_map(|t| c.doc.track(*t)).any(|t| !t.hushed.is_empty())),
         // One track and many.
         Action::new(
             "drums.split-each",
@@ -513,6 +539,28 @@ fn on_lanes(
         Ok(cmds) => Outcome::commands(cmds),
         Err(why) => Outcome::refused(why),
     }
+}
+
+/// Say of each track of the kit which keys are not heard, from the lanes that are
+/// meant, the track, and what it is now.
+fn hush(
+    c: &mut Ctx,
+    keys: impl Fn(&[(TrackId, u8)], TrackId, &BTreeSet<u8>) -> BTreeSet<u8>,
+) -> Outcome {
+    let text = c.text().unwrap_or_default().to_string();
+    let lanes = match text.is_empty() {
+        true => Vec::new(),
+        false => match parse_lanes(c, &text) {
+            Ok(v) => v,
+            Err(why) => return Outcome::refused(why),
+        },
+    };
+    let tracks = kit_tracks(c);
+    let cmds = tracks.iter().filter_map(|t| c.doc.track(*t)).filter_map(|t| {
+        let keys = keys(&lanes, t.id, &t.hushed);
+        (keys != t.hushed).then(|| TrackCommand::SetHushed { id: t.id, keys }.into())
+    });
+    Outcome::commands(cmds.collect())
 }
 
 /// The map's lane for a note, or the one it would get: a note that only turned

@@ -439,6 +439,8 @@ fn kit_that_plays() -> Bench {
     });
     let (start, len) = (MusicalTime::ZERO, MusicalTime(BEAT));
     b.history.edit(NoteCommand::Add { track, clip, note, pitch: 38, start, len, velocity: 0.8 });
+    // With one of its drums muted.
+    b.history.edit(TrackCommand::SetHushed { id: track, keys: [36].into() });
     b.edit.selection.select_track(track);
     b
 }
@@ -981,7 +983,7 @@ fn typed(id: &str) -> Option<Value> {
         "drums.import-map" | "drums.export-map" => text("/tmp/applause-test.txt"),
         "drums.rename-lane" => text("Snare = Crack"),
         "drums.add-lane" => text("100 Anvil"),
-        "drums.hide-lane" | "drums.remove-lane" => text("Snare"),
+        "drums.hide-lane" | "drums.remove-lane" | "drums.mute-lane" | "drums.solo-lane" => text("Snare"),
         "drums.lane-up" | "drums.lane-down" | "drums.move-lane-out" => text("Snare"),
         "drums.merge-keeping" => text("Kit two"),
         "drums.split" => text("snare"),

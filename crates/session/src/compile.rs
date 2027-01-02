@@ -66,7 +66,7 @@ use applause_model::clip::{recount, AudioClip, AudioSource, Care, Clip};
 use applause_model::curve::Interp;
 use applause_model::ids::{ClipId, IdAlloc, LaneId, LoopId, PhraseId, ProcessorId, TrackId};
 use applause_model::list::List;
-use applause_model::note::{Expr, Expression};
+use applause_model::note::{Expr, Expression, Note};
 use applause_model::plugin::PluginInstance;
 use applause_model::routing::Route;
 use applause_model::track::{Shelf, Track, TrackKind};
@@ -673,7 +673,7 @@ fn node(
     messages.retain(|l| automation_target(&l.target).is_none() && drives(l, ctx));
     let reads = Reads::of(track);
     let score = kept.score(&track.clips, &messages, reads, || {
-        Score::new(events(&track.clips, &messages, reads, tempo, rate))
+        Score::new(events((&track.clips, &track.hushed), &messages, reads, tempo, rate))
     });
     let layout = kept.layout(&track.audio_clips, || {
         let clips = track.audio_clips.iter();
@@ -916,13 +916,13 @@ fn capture(track: &Track, tempo: &TempoMap, rate: u32, plan: &RecordPlan) -> Cap
 /// A note of a phrase lasts until the next one of it begins, whether it was
 /// written shorter or longer.
 pub(crate) fn events(
-    clips: &List<Clip>,
+    (clips, hushed): (&List<Clip>, &BTreeSet<u8>),
     messages: &List<AutomationLane>,
     reads: Reads,
     tempo: &TempoMap,
     rate: u32,
 ) -> Vec<Event> {
-    let notes = heard(clips);
+    let notes = heard(clips, hushed);
     let phrased = notes.iter().any(|n| n.expression.phrase.is_some());
     let places = places(&notes);
     let sample = |t: MusicalTime| tempo.ticks_to_samples(t, rate);
@@ -1116,7 +1116,7 @@ impl<K: Eq + Hash> Phrases<K> {
 ///
 /// The document is untouched, so moving or shortening the top clip brings back
 /// whatever it was hiding.
-pub fn heard(clips: &List<Clip>) -> Vec<Heard<'_>> {
+pub fn heard<'a>(clips: &'a List<Clip>, hushed: &BTreeSet<u8>) -> Vec<Heard<'a>> {
     let live: Vec<&Clip> = clips
         .iter()
         .filter(|c| !c.muted && c.len > MusicalTime::ZERO)
@@ -1127,8 +1127,9 @@ pub fn heard(clips: &List<Clip>) -> Vec<Heard<'_>> {
         let above = live[i + 1..].iter().map(|c| (c.start, c.start + c.len));
         for (from, to) in uncovered((clip.start, clip.start + clip.len), above) {
             window += 1;
-            // A muted note is written and not played.
-            for note in clip.notes.iter().filter(|n| !n.expression.muted) {
+            // A muted note is written and not played, and so are those of a muted key.
+            let played = |n: &&Note| !n.expression.muted && !hushed.contains(&n.pitch);
+            for note in clip.notes.iter().filter(played) {
                 let ns = clip.start + note.start;
                 let ne = ns + note.len;
                 let (start, end) = (ns.max(from), ne.min(to));

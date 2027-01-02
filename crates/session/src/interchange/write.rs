@@ -441,6 +441,7 @@ impl Song<'_> {
             let end = c.start + c.len;
             let above = clips[i + 1..].iter().filter(|o| !o.muted && !c.muted);
             let above = above.map(|o| (o.start, o.start + o.len));
+            let hushed = &t.hushed;
             for (from, to) in crate::compile::uncovered((c.start, end), above) {
                 let mut with: With = vec![
                     ("time", beats(from)),
@@ -452,7 +453,7 @@ impl Song<'_> {
                 self.w.open("Clip", &with);
                 self.w.open("Notes", &[]);
                 let whole = (from, to) == (c.start, end);
-                for n in c.notes.iter().filter(|n| !n.expression.muted) {
+                for n in c.notes.iter().filter(|n| !n.expression.muted && !hushed.contains(&n.pitch)) {
                     let (start, stop) = (c.start + n.start, c.start + n.start + n.len);
                     // What a whole clip has past its end is still to be had there.
                     let cut = match whole {

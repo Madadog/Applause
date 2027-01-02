@@ -1685,6 +1685,38 @@ fn add_first_is_the_default_and_control_click_selects_instead() {
 }
 
 #[test]
+fn double_clicking_an_empty_row_fills_the_bar_or_what_is_free_of_it() {
+    let a = App::demo(Shape::demo());
+    let (track, ..) = first_clip(&a);
+    let beat = MusicalTime::BEAT.0;
+    let doc = a.session.document();
+    // In an empty bar after all there is, and then again beside a shorter one.
+    let end = doc.track(track).unwrap().clips.iter().map(|c| c.start + c.len).max().unwrap();
+    let bar = doc.tempo.start_of_bar(doc.tempo.bar_beat_at(end).bar + 1);
+    let spot = |beats: i64| {
+        let at = bar + MusicalTime(beat * beats / 2);
+        pos2(ARR_X0 + a.view.x_of(at), ARR_Y0 + a.view.row_h * 0.5)
+    };
+    let (third, last) = (spot(5), spot(7));
+    let mut h = app(a);
+    let drawn = |h: &Harness<'static, App>| {
+        let t = h.state().session.document().track(track).unwrap();
+        let after = t.clips.iter().filter(|c| c.start >= bar);
+        after.map(|c| (c.id, (c.start - bar).0, c.len.0)).collect::<Vec<_>>()
+    };
+    double_click(&mut h, third);
+    let all = drawn(&h);
+    assert_eq!((all.len(), all[0].1, all[0].2), (1, 0, 4 * beat));
+    let (clip, len) = (all[0].0, MusicalTime(3 * beat));
+    let shorter = applause_model::clip::ClipCommand::Resize { track, clip, len };
+    h.state_mut().dispatch(vec![Intent::Command(vec![shorter.into()])]);
+    h.run_steps(40);
+    double_click(&mut h, last);
+    let all = drawn(&h);
+    assert!(all.iter().any(|c| (c.1, c.2) == (3 * beat, beat)), "{all:?}");
+}
+
+#[test]
 fn double_clicking_an_empty_row_draws_a_note_there() {
     // The same rule as the arrangement's "double-click empty adds a clip", one
     // level down — two surfaces, one explanation.

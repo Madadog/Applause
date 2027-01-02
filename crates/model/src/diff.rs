@@ -1032,6 +1032,7 @@ mod tests {
                 usage: Use::Always,
             }
             .into(),
+            TrackCommand::SetHushed { id: TrackId(1), keys: [36, 42].into() }.into(),
             TuningCommand::Set { tuning: None }.into(),
             crate::words::WordsCommand::Set { text: String::new() }.into(),
             TrackCommand::SetHarmonyUse {

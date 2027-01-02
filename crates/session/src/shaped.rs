@@ -128,7 +128,7 @@ pub fn shaped(doc: &Document, track: TrackId, end: MusicalTime) -> Vec<Shaped> {
     let tempo = &doc.tempo;
     let map = song_map(tempo, RATE);
     let none = Default::default();
-    let given = events(&track.clips, &none, Reads::of(track), tempo, RATE);
+    let given = events((&track.clips, &track.hushed), &none, Reads::of(track), tempo, RATE);
     let held = shaping(track).any(|p| holds(p, track));
     let until = match held {
         true => end,
@@ -189,7 +189,7 @@ pub fn shaped(doc: &Document, track: TrackId, end: MusicalTime) -> Vec<Shaped> {
 
     let arpeggio = shaping(track)
         .any(|p| p.plugin == PluginRef::Builtin(BuiltinId::Shaper(ShaperId::Arpeggiator)));
-    let sources = if arpeggio { Vec::new() } else { heard(&track.clips) };
+    let sources = if arpeggio { Vec::new() } else { heard(&track.clips, &track.hushed) };
     written(doc, &assemble(&out, 0, at.min(until)), &sources)
 }
 

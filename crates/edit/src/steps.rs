@@ -151,6 +151,7 @@ fn told(e: &Event, before: &Document, after: &Document) -> Option<(Kind, Option<
                 T::VcaAssigned { id, .. } => (kind(5, "", "VCA"), id),
                 T::HarmonyUseChanged { id, .. }
                 | T::TunedChanged { id, .. }
+                | T::HushedChanged { id, .. }
                 | T::KindChanged { id, .. }
                 | T::SoloIsolateChanged { id, .. } => (kind(5, "track", "changed"), id),
             };

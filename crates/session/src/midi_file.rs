@@ -29,7 +29,7 @@ pub fn song_of(doc: &Document) -> SmfSong {
         .iter()
         .filter(|t| t.kind == TrackKind::Midi)
         .filter_map(|t| {
-            let heard = crate::compile::heard(&t.clips);
+            let heard = crate::compile::heard(&t.clips, &t.hushed);
             // A file knows nothing of phrases, so their notes go out as long as
             // they are played: up to the next.
             let places = crate::compile::places(&heard);

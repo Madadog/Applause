@@ -598,7 +598,9 @@ Limits:
 ## Clips & the timeline
 
 - MIDI clips — **[GUI]** add (double-click an empty stretch of a MIDI track's
-  row, or right-click it ▸ Add MIDI Clip Here; also Clip ▸ "Add MIDI Clip"),
+  row for **the bar that is under the pointer**, or as much of it as is free
+  between clips; right-click it ▸ Add MIDI Clip Here begins right there, on the
+  grid; also Clip ▸ "Add MIDI Clip"),
   move, resize by either side, select, rubber-band select, double-click to
   open the full roll.
 - The sides of a clip — **[GUI]** both drag, and the notes or the sound stay
@@ -1180,6 +1182,14 @@ arrangement, or inline inside a track row (`view.editor-*`, `view.toggle-inline`
   step. **Ctrl on the right handle repeats them instead**, over and over as far
   as the pointer, each time on a line of the grid; the last is cut short there,
   and the clip grows to hold them. (Notes ▸ stretch is the menu's way to the same.)
+- **Mute and solo for one drum** — **[GUI]** *M* and *S* at the right of a lane's name
+  in the drum roll, there when the pointer is on it and lit while they are on; also in
+  its right-click menu and under Notes ▸ Drums (*Mute or Unmute Drum Lane…*, *Hear
+  Only This Drum Lane…*, *Hear All Drum Lanes*). It is for the whole track, notes
+  written later included, and for every track of a kit: what is silent is drawn faint,
+  and left out of a bounce, a MIDI file and a `.dawproject`. S again brings all of them
+  back, and M on another lane while one is alone adds that one. Pressing the name still
+  sounds it, and so does playing it. An edit like any other: saved, and undone.
 - **Muted notes** — **M** in the roll, or **[Menu]** Notes ▸ Mute / Unmute
   Notes (`note.toggle-mute`), mutes the selected notes: they are drawn hollow
   and are not played, not rendered and not written to a MIDI file, and are
@@ -5433,7 +5443,6 @@ start again, with what was autosaved.
 - An arrangement is one clip per player, not one clip per part.
 - The library's balance and feel have been checked by numbers, not by ear. So
   have the string ensembles and the two large rooms.
-- Lanes have no mute or solo of their own; split the drum out for that.
 - Automation: a send's lane is left on the track when the send is removed.
 - Playing live into a split kit records every note on the armed track, whichever
   lane it is. Arm one, then move the hits across.
@@ -5458,7 +5467,7 @@ start again, with what was autosaved.
 - The multiband compressor's bands cannot be heard as the key hears them.
 - A split is at most four parts. Its effects are dragged from one part to another in
   the mixer strip and not in its window. A preset of a split does not hold the
-  effects on its parts; a saved track does.
+  effects on its parts; a saved track or a kept chain does.
 - A long recording is read whole into memory once, when it is opened or while it is
   recorded, before it goes to the disk. After a jump to somewhere far off, a slow disk
   may be late for the first moment there. Only tried on this project's test machine,
