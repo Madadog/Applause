@@ -413,6 +413,7 @@ impl Bar<'_> {
                 for (label, verb) in [
                     ("Punch In and Out Over the Selection or Loop", "transport.toggle-punch"),
                     ("Monitor Inputs While Armed", "audio.toggle-monitor"),
+                    ("Keep On After a Take", "transport.keep-record-on"),
                 ] {
                     if crate::offer::tick(ui, label, verb) {
                         out.push(Intent::act(verb));

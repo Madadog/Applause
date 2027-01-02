@@ -164,6 +164,14 @@ pub fn install(r: &mut Registry) {
             })
         })
         .switch(|c| c.prefs.quantize_recorded),
+        Action::new("transport.keep-record-on", "Keep Record On After a Take", t, |c| {
+            let on = !c.prefs.record_stays;
+            Outcome::request(Request::Prefs(PrefsCommand::SetRecordStays { on })).saying(match on {
+                true => "Record stays on until it is switched off: every Play records",
+                false => "Record goes off with Stop, so that the next Play is to listen",
+            })
+        })
+        .switch(|c| c.prefs.record_stays),
         Action::new("transport.set-metronome-level", "Set Metronome Level…", t, |c| {
             let db = c.number().unwrap_or(0.0) as f32;
             Outcome::request(Request::Prefs(PrefsCommand::SetMetronomeLevel { db }))

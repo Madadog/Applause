@@ -20,7 +20,7 @@ use applause_time::MusicalTime;
 use super::*;
 use crate::action::{Action, ActionParam, Ctx, Outcome, Picking, Registry, Request};
 use crate::clipboard::Clipboard;
-use crate::ops::{clips, links};
+use crate::ops::{clips, links, notes};
 use crate::Selection;
 
 pub fn install(r: &mut Registry) {
@@ -39,16 +39,24 @@ pub fn install(r: &mut Registry) {
                 })
                 .flatten()
                 .collect();
-            match cmds.is_empty() {
-                true => Outcome::refused("the selected clips are already on the grid"),
-                false => Outcome::commands(cmds),
+            if !cmds.is_empty() {
+                return Outcome::commands(cmds);
+            }
+            // The clips are where they should be, so it is what is in them that is meant.
+            let (groups, grid) = (notes::all_of(c.doc, &c.edit.selection), c.edit.notes.grid);
+            let grid_is = crate::snap::label(grid);
+            match notes::off_grid(&groups, grid) {
+                0 => Outcome::refused("the selected clips and their notes are on the grid already"),
+                n => Outcome::commands(notes::quantize(c.doc, &groups, grid, false)).saying(format!(
+                    "{} put on the {grid_is} note grid: the clips were on theirs already",
+                    crate::many(n, "note")
+                )),
             }
         })
         .needs(|c| {
-            clips(c)
-                .iter()
-                .any(|r| c.edit.snap.nearest(r.start) != r.start)
-        }, "The selected clips begin on the grid already, or there are none"),
+            let off = clips(c).iter().any(|r| c.edit.snap.nearest(r.start) != r.start);
+            off || notes::off_grid(&notes::all_of(c.doc, &c.edit.selection), c.edit.notes.grid) > 0
+        }, "The selected clips and their notes are on the grid already, or there are none"),
         Action::new(
             "clip.trim-start-to-playhead",
             "Trim Clip Start to Playhead",

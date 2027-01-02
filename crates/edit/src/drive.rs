@@ -868,16 +868,13 @@ impl Driver {
         use Request as R;
         Ok(match request {
             R::Play => transport(session, TransientCommand::Play),
-            R::Stop => transport(session, TransientCommand::Stop),
+            R::Stop => stop(session),
             R::TogglePlay => {
                 let playing = session.transient().playing;
-                transport(
-                    session,
-                    match playing {
-                        true => TransientCommand::Stop,
-                        false => TransientCommand::Play,
-                    },
-                )
+                match playing {
+                    true => stop(session),
+                    false => transport(session, TransientCommand::Play),
+                }
             }
             R::Locate(at) => transport(session, TransientCommand::Locate { at }),
             R::Record(recording) => {
@@ -1746,6 +1743,18 @@ fn name_of(path: &Path) -> String {
 /// delta — nothing to fold, so nothing to return.
 fn transport(session: &mut Session, cmd: TransientCommand) -> Vec<Event> {
     session.transport(cmd);
+    Vec::new()
+}
+
+/// Stop, and have record go off with it: the next press of Play is to listen to
+/// what was recorded, not to record over it.
+fn stop(session: &mut Session) -> Vec<Event> {
+    let was = session.transient();
+    let ends = was.playing && was.recording && !session.prefs().record_stays;
+    session.transport(TransientCommand::Stop);
+    if ends {
+        session.transport(TransientCommand::SetRecording { recording: false });
+    }
     Vec::new()
 }
 

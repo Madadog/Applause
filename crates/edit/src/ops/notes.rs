@@ -284,6 +284,25 @@ pub fn resize_by(
     cmds
 }
 
+/// Every note of the selected clips, each clip's a group.
+pub fn all_of(doc: &Document, sel: &Selection) -> Vec<Group> {
+    let clips = doc.tracks.iter().flat_map(|t| t.clips.iter().map(|c| (t.id, c)));
+    let picked = clips.filter(|(_, c)| sel.clips().contains(c.id) && !c.notes.is_empty());
+    picked
+        .map(|(track, c)| {
+            let mut notes = c.notes.clone();
+            notes.sort_by_key(|n| (n.start, n.id));
+            Group { track, clip: c.id, start: c.start, notes }
+        })
+        .collect()
+}
+
+/// How many of these begin beside a `grid` line of the song.
+pub fn off_grid(groups: &[Group], grid: MusicalTime) -> usize {
+    let starts = groups.iter().flat_map(|g| g.notes.iter().map(move |n| g.start + n.start));
+    starts.filter(|at| at.quantize(grid) != *at).count()
+}
+
 /// Snap starts to the nearest `grid` line of the song, and lengths too when
 /// `lengths` is set — FL/Live's "quantize start" against "quantize start +
 /// duration". A quantized length never goes below one grid step. A clip begins

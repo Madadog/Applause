@@ -110,6 +110,11 @@ pub struct SessionPrefs {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quantize_recorded: bool,
 
+    /// Whether record is still on once the song has been stopped. Off, the next
+    /// press of Play is to listen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub record_stays: bool,
+
     /// How loud the metronome and the count-in are, in decibels: `0` is as loud
     /// as they come.
     #[serde(default, skip_serializing_if = "nothing")]
@@ -324,6 +329,7 @@ impl Default for SessionPrefs {
             lanes_follow: false,
             passes: Passes::default(),
             quantize_recorded: false,
+            record_stays: false,
             metronome_db: 0.0,
             folded: BTreeSet::new(),
             staves: BTreeMap::new(),
@@ -447,6 +453,10 @@ pub enum PrefsCommand {
     SetQuantizeRecorded {
         on: bool,
     },
+    #[cmd(title = "Keep Record On After a Take")]
+    SetRecordStays {
+        on: bool,
+    },
     #[cmd(title = "Set Metronome Level")]
     SetMetronomeLevel {
         db: f32,
@@ -487,6 +497,7 @@ pub enum PrefsEvent {
     LanesFollowChanged { on: bool },
     PassesChanged { passes: Passes },
     QuantizeRecordedChanged { on: bool },
+    RecordStaysChanged { on: bool },
     MetronomeLevelChanged { db: f32 },
     FoldedChanged { track: TrackId, on: bool },
     StaffChanged { track: TrackId, staff: Staff },
@@ -567,6 +578,10 @@ impl SessionPrefs {
                 self.quantize_recorded = on;
                 PrefsEvent::QuantizeRecordedChanged { on }
             }
+            PrefsCommand::SetRecordStays { on } => {
+                self.record_stays = on;
+                PrefsEvent::RecordStaysChanged { on }
+            }
             PrefsCommand::SetMetronomeLevel { db } => {
                 let (least, most) = METRONOME_DB;
                 let db = if db.is_nan() { 0.0 } else { db.clamp(least, most) };
@@ -639,6 +654,7 @@ impl SessionPrefs {
             PrefsEvent::LanesFollowChanged { on } => self.lanes_follow = on,
             PrefsEvent::PassesChanged { passes } => self.passes = passes,
             PrefsEvent::QuantizeRecordedChanged { on } => self.quantize_recorded = on,
+            PrefsEvent::RecordStaysChanged { on } => self.record_stays = on,
             PrefsEvent::MetronomeLevelChanged { db } => self.metronome_db = db,
             PrefsEvent::FoldedChanged { track, on } => self.set_folded(track, on),
             PrefsEvent::StaffChanged { track, staff } => self.set_staff(track, staff),
@@ -799,7 +815,7 @@ mod tests {
     #[test]
     fn an_older_prefs_file_records_takes() {
         let json = serde_json::to_value(SessionPrefs::default()).unwrap();
-        for of in ["passes", "quantize_recorded", "metronome_db"] {
+        for of in ["passes", "quantize_recorded", "record_stays", "metronome_db"] {
             assert!(json.get(of).is_none(), "{of} is written, and nobody chose it");
         }
         let mut p: SessionPrefs = serde_json::from_value(json).unwrap();

@@ -153,6 +153,23 @@ pub(crate) fn notes(c: &Ctx) -> Vec<ops::notes::Group> {
     ops::notes::of(c.doc, &c.edit.selection)
 }
 
+/// The selected notes, or with none selected every note of the selected clips: what
+/// is right for a whole part as for a few notes of it, such as Quantize.
+pub(crate) fn notes_or_all(c: &Ctx) -> Vec<ops::notes::Group> {
+    match has_notes(c) {
+        true => notes(c),
+        false => ops::notes::all_of(c.doc, &c.edit.selection),
+    }
+}
+
+pub(crate) fn has_notes_or_clip(c: &Ctx) -> bool {
+    let clips = c.edit.selection.clips();
+    let full = |t: &applause_model::track::Track| {
+        t.clips.iter().any(|k| clips.contains(k.id) && !k.notes.is_empty())
+    };
+    has_notes(c) || c.doc.tracks.iter().any(full)
+}
+
 pub(crate) fn points(c: &Ctx) -> Vec<ops::points::Ref> {
     ops::points::of(c.doc, &c.edit.selection)
 }

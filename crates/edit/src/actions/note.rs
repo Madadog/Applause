@@ -71,21 +71,21 @@ pub fn install(r: &mut Registry) {
         )
         .needs(has_notes, "Select some notes first"),
         Action::new("note.quantize", "Quantize Notes", n, |c| {
-            Outcome::commands(notes::quantize(c.doc, &notes(c), c.edit.notes.grid, false))
+            Outcome::commands(notes::quantize(c.doc, &notes_or_all(c), c.edit.notes.grid, false))
         })
-        .needs(has_notes, "Select some notes first"),
+        .needs(has_notes_or_clip, "Select some notes, or a clip of them, first"),
         Action::new(
             "note.quantize-lengths",
             "Quantize Notes and Lengths",
             n,
-            |c| Outcome::commands(notes::quantize(c.doc, &notes(c), c.edit.notes.grid, true)),
+            |c| Outcome::commands(notes::quantize(c.doc, &notes_or_all(c), c.edit.notes.grid, true)),
         )
-        .needs(has_notes, "Select some notes first"),
+        .needs(has_notes_or_clip, "Select some notes, or a clip of them, first"),
         Action::new("note.transpose", "Transpose…", n, |c| match c.number() {
-            Some(s) => Outcome::commands(notes::transpose(&notes(c), s as i32)),
+            Some(s) => Outcome::commands(notes::transpose(&notes_or_all(c), s as i32)),
             None => Outcome::refused("no interval given"),
         })
-        .needs(has_notes, "Select some notes first")
+        .needs(has_notes_or_clip, "Select some notes, or a clip of them, first")
         .asking(ActionParam::Number {
             prompt: "Semitones",
             default: Some(|_| 0.0),
@@ -175,16 +175,16 @@ pub fn install(r: &mut Registry) {
             all.peek().is_some() && all.all(|n| n.expression.muted)
         }),
         Action::new("note.transpose-octave-up", "Transpose Octave Up", n, |c| {
-            Outcome::commands(notes::transpose_each(&notes(c), |g| tuned::octave(c.doc, g)))
+            Outcome::commands(notes::transpose_each(&notes_or_all(c), |g| tuned::octave(c.doc, g)))
         })
-        .needs(has_notes, "Select some notes first"),
+        .needs(has_notes_or_clip, "Select some notes, or a clip of them, first"),
         Action::new(
             "note.transpose-octave-down",
             "Transpose Octave Down",
             n,
-            |c| Outcome::commands(notes::transpose_each(&notes(c), |g| -tuned::octave(c.doc, g))),
+            |c| Outcome::commands(notes::transpose_each(&notes_or_all(c), |g| -tuned::octave(c.doc, g))),
         )
-        .needs(has_notes, "Select some notes first"),
+        .needs(has_notes_or_clip, "Select some notes, or a clip of them, first"),
         Action::new("note.nudge-up", "Nudge Notes Up", n, |c| {
             super::drums::step_lanes(c, -1)
                 .unwrap_or_else(|| Outcome::commands(notes::transpose(&notes(c), 1)))
@@ -226,15 +226,15 @@ pub fn install(r: &mut Registry) {
         .needs(has_notes, "Select some notes first"),
         Action::new("note.set-velocity", "Set Velocity…", n, |c| {
             match c.number() {
-                Some(v) => Outcome::commands(notes::set_velocity(&notes(c), v as f32)),
+                Some(v) => Outcome::commands(notes::set_velocity(&notes_or_all(c), v as f32)),
                 None => Outcome::refused("no velocity given"),
             }
         })
-        .needs(has_notes, "Select some notes first")
+        .needs(has_notes_or_clip, "Select some notes, or a clip of them, first")
         .asking(ActionParam::Number {
             prompt: "Velocity (0 … 1)",
             default: Some(|c| {
-                notes(c)
+                notes_or_all(c)
                     .first()
                     .and_then(|g| g.notes.first())
                     .map_or(0.8, |n| n.velocity as f64)
@@ -249,14 +249,17 @@ pub fn install(r: &mut Registry) {
         })
         .needs(has_notes, "Select some notes first"),
         Action::new("note.legato", "Legato", n, |c| {
-            Outcome::commands(notes::legato(&notes(c)))
+            Outcome::commands(notes::legato(&notes_or_all(c)))
         })
         // A chord by itself has no next note to reach.
-        .needs(|c| !notes::legato(&notes(c)).is_empty(), "Select notes with a gap before the next"),
+        .needs(|c| !notes::legato(&notes_or_all(c)).is_empty(), "Select notes, or a clip of them, with a gap before the next"),
         Action::new("note.remove-overlaps", "Remove Overlaps", n, |c| {
-            Outcome::commands(notes::remove_overlaps(&notes(c), SHORTEST))
+            Outcome::commands(notes::remove_overlaps(&notes_or_all(c), SHORTEST))
         })
-        .needs(has_notes, "Select some notes first"),
+        .needs(
+            |c| !notes::remove_overlaps(&notes_or_all(c), SHORTEST).is_empty(),
+            "Select notes, or a clip of them, that lie over one another",
+        ),
         Action::new("note.glue", "Glue Notes", n, |c| {
             Outcome::commands(notes::glue(&notes(c), c.note_step()))
         })
@@ -318,7 +321,7 @@ pub fn install(r: &mut Registry) {
         // **compound** — timing and velocity are humanized by different amounts,
         // and one number for both is the setting nobody wants.
         Action::new("note.humanize", "Humanize…", n, humanize)
-            .needs(has_notes, "Select some notes first")
+            .needs(has_notes_or_clip, "Select some notes, or a clip of them, first")
             .asking(ActionParam::Text {
                 prompt: "Timing ticks, velocity amount",
                 default: Some(|_| "40, 0.08".into()),
@@ -427,7 +430,7 @@ fn humanize(c: &mut Ctx) -> Outcome {
     // stay a function while still rolling differently each time you press it.
     let rand = c.rand();
     Outcome::commands(notes::humanize(
-        &notes(c),
+        &notes_or_all(c),
         MusicalTime(ticks.abs()),
         vel.abs(),
         rand,

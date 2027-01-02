@@ -89,11 +89,11 @@ pub fn install(r: &mut Registry) {
         Action::new("note.louder", "Make Notes Louder", n, |c| {
             louder(c, 8.0 / 127.0)
         })
-        .needs(has_notes, "Select some notes first"),
+        .needs(has_notes_or_clip, "Select some notes, or a clip of them, first"),
         Action::new("note.softer", "Make Notes Softer", n, |c| {
             louder(c, -8.0 / 127.0)
         })
-        .needs(has_notes, "Select some notes first"),
+        .needs(has_notes_or_clip, "Select some notes, or a clip of them, first"),
         Action::new(
             "note.nudge-left-fine",
             "Nudge Notes Left, off the Grid",
@@ -349,7 +349,7 @@ fn fine(c: &Ctx) -> MusicalTime {
 /// velocity is a note that does not sound.
 fn louder(c: &Ctx, by: f32) -> Outcome {
     let mut cmds = Vec::new();
-    for g in &notes(c) {
+    for g in &notes_or_all(c) {
         for n in &g.notes {
             let v = (n.velocity + by).clamp(1.0 / 127.0, 1.0);
             if v != n.velocity {

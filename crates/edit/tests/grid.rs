@@ -78,6 +78,39 @@ fn quantizing_uses_the_notes_grid_and_not_the_timelines() {
 }
 
 #[test]
+fn q_on_a_clip_moves_the_clip_first_and_its_notes_once_that_is_on_the_grid() {
+    let (mut session, mut driver) = off_grid();
+    driver.run(&mut session, "edit.set-quantize", Some(Value::Text("1/16".into())));
+    let track = session.document().tracks[0].id;
+    driver.edit.selection = Selection::default();
+    driver.edit.selection.select_clip(track, ClipId(10));
+    let was = note_start(&session);
+    let start = session.document().tracks[0].clips[0].start;
+    assert_eq!(driver.edit.snap.nearest(start), start, "the clip is on it");
+
+    let done = driver.run(&mut session, "clip.snap-to-grid", None).unwrap();
+    assert!(done.status.is_some_and(|s| s.starts_with("1 note put on the 1/16")));
+    assert_ne!(note_start(&session), was);
+    assert_eq!(note_start(&session), PPQN / 2 + PPQN / 4);
+    driver.run(&mut session, "clip.snap-to-grid", None);
+    assert_eq!(note_start(&session), PPQN / 2 + PPQN / 4);
+}
+
+#[test]
+fn with_no_note_selected_a_note_verb_is_for_the_whole_clip() {
+    let (mut session, mut driver) = off_grid();
+    let track = session.document().tracks[0].id;
+    let pitch = |s: &Session| s.document().tracks[0].clips[0].notes[0].pitch;
+    let was = pitch(&session);
+    driver.edit.selection = Selection::default();
+    let _ = driver.run(&mut session, "note.transpose", Some(Value::Number(5.0)));
+    assert_eq!(pitch(&session), was, "nothing is selected");
+    driver.edit.selection.select_clip(track, ClipId(10));
+    driver.run(&mut session, "note.transpose", Some(Value::Number(5.0)));
+    assert_eq!(pitch(&session), was + 5);
+}
+
+#[test]
 fn changing_the_timelines_grid_does_not_change_what_q_does() {
     let quantized_with = |snap: &str| {
         let (mut session, mut driver) = off_grid();

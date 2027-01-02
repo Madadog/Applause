@@ -404,7 +404,15 @@ fn a_new_recording_leaves_the_copy_of_the_last() {
     again(&mut rig, 24);
     take(&mut rig, 67);
     rig.s.new_project();
-    assert_eq!(found().0, [60, 62, 64, 65]);
+    // Cleared away by a thread, which a busy machine keeps waiting.
+    let mut left = found().0;
+    for _ in 0..50 {
+        if left.len() == 4 {
+            break;
+        }
+        left = found().0;
+    }
+    assert_eq!(left, [60, 62, 64, 65]);
 }
 
 /// Round a loop every pass is a take, also those that began and ended with

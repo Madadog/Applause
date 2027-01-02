@@ -4,6 +4,7 @@ mod rig;
 
 use applause_studio_shared as _;
 
+use applause_model::clip::ClipCommand;
 use applause_model::plugin::BuiltinId;
 use applause_model::transport::TransientCommand;
 use applause_studio::theme::Theme;
@@ -141,6 +142,48 @@ fn what_is_typed_is_recorded_on_the_selected_track() {
     rig.h.state_mut().dispatch(vec![Intent::act("transport.record")]);
     rig.play(0.2);
     assert_eq!(notes(&rig), 1);
+}
+
+/// A note played and recorded on the first track, and the song stopped.
+fn take(rig: &mut Rig) {
+    let track = rig.h.state().session.document().tracks[0].id;
+    rig.h.state_mut().driver.edit.selection.select_track(track);
+    rig.h.state_mut().dispatch(vec![
+        Intent::act("transport.record"),
+        Intent::Live(TransientCommand::Play),
+    ]);
+    rig.play(0.2);
+    rig.h.key_down(Key::Q);
+    rig.play(0.2);
+    rig.h.key_up(Key::Q);
+    rig.play(0.2);
+    rig.h.state_mut().dispatch(vec![Intent::act("transport.stop")]);
+    rig.run(0.1);
+}
+
+#[test]
+fn stopping_switches_record_off_and_says_what_was_recorded() {
+    let mut rig = rig();
+    // On a track with nothing on it, or it would be a take of what is there.
+    let app = rig.h.state_mut();
+    let track = app.session.document().tracks[0].clone();
+    for clip in &track.clips {
+        app.session.edit(ClipCommand::Remove { track: track.id, clip: clip.id });
+    }
+    take(&mut rig);
+    let app = rig.h.state();
+    assert!(!app.session.transient().recording, "the next Play is to listen");
+    let said = format!("Recorded 1 note on {}: press Play to listen", track.name);
+    assert_eq!(app.status, said);
+    assert!(app.driver.edit.selection.clip().is_some(), "what was recorded is in hand");
+}
+
+#[test]
+fn record_stays_on_for_whoever_wants_take_after_take() {
+    let mut rig = rig();
+    rig.h.state_mut().dispatch(vec![Intent::act("transport.keep-record-on")]);
+    take(&mut rig);
+    assert!(rig.h.state().session.transient().recording);
 }
 
 #[test]

@@ -310,6 +310,10 @@ impl Prefs {
         if ui.checkbox(&mut on, words).changed() {
             asked.prefs.push(PrefsCommand::SetQuantizeRecorded { on });
         }
+        let mut on = live.project.record_stays;
+        if ui.checkbox(&mut on, "Keep record on after a take, so that every Play records").changed() {
+            asked.prefs.push(PrefsCommand::SetRecordStays { on });
+        }
         ui.horizontal(|ui| {
             ui.label("Recording over something makes");
             let current = live.project.passes;

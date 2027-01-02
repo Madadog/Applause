@@ -248,6 +248,7 @@ fn prefs_ids() {
         // What a recording becomes over what is there already.
         "prefs.set-passes",
         "prefs.set-quantize-recorded",
+        "prefs.set-record-stays",
         "prefs.set-metronome-level",
         "prefs.set-folded",
         // The clef, the tablature and the place in the score of a track.

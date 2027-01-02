@@ -35,6 +35,11 @@ typing a number into a prompt is [Menu] even though the result is drawn.
   armed it arms the selected one, or the only one there is, and says so; switching it
   off disarms that one again. The line at the foot says what will record, to press Play
   while the song stands still, or that no track is armed.
+  **Stop switches it off again**, so that the next Play is to listen and not to record
+  over what was just recorded; the track stays armed. *Keep On After a Take*, in a
+  right-click on the button, leaves it on (`transport.keep-record-on`, also
+  **[Menu]** Recording and Preferences). What was recorded is then what is
+  selected, and the line at the foot says it: *Recorded 8 notes on Keys*.
 - What recording over something makes — **[GUI]** the readout beside ⏺, lit when
   it is not **Takes**; its menu has the three answers, `alt+r` goes round them,
   and so do **[Menu]** Settings and the Preferences window. Kept with the project
@@ -135,6 +140,10 @@ typing a number into a prompt is [Menu] even though the result is drawn.
     for either is chosen for both. Off in a new project.
   - All of it is saved with the project, and one from before opens with its two
     sizes as they were. **[Menu]** Edit ▸ Grids has every one of these.
+  `q` in the arrangement puts the selected clips on the timeline's grid, and if they
+  are on it already, the notes in them on the note grid. With no note selected,
+  *Quantize Notes*, *Transpose*, *Set Velocity*, *Louder* and *Softer*, *Legato*,
+  *Remove Overlaps* and *Humanize* are for every note of the selected clips.
 - Loop — **[GUI]** 🔁 toggle, a bar along the bottom of the ruler with two ends
   to drag, and alt-drag anywhere on the ruler to draw a region. Right-click the
   toggle for **automatic loop region**, where it follows the selection until a

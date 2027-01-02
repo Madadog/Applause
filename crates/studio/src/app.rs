@@ -53,7 +53,7 @@ use egui::Ui;
 use applause_edit::action::{Ctx, Outcome, Picking, Registry, Request, Value};
 use applause_edit::focus::{Focus, PianoTarget};
 use applause_edit::{Done, Driver, GridOf, Keymap, Palette};
-use applause_model::clip::Clip;
+use applause_model::clip::{Clip, ClipEvent};
 use applause_model::ids::{ClipId, IdAlloc, LaneId, ProcessorId, TrackId};
 use applause_model::plugin::{PluginCommand, PluginSlot};
 use applause_model::prefs::Passes;
@@ -1100,6 +1100,7 @@ impl App {
             })
             .collect();
         if !silent.is_empty() {
+            self.take_clipped.warned = true;
             let silent = silent.join(", or on ");
             self.status = format!(
                 "Nothing was heard on {silent}: is it plugged in and turned up? The box under \
@@ -1122,6 +1123,7 @@ impl App {
             self.take_clipped.tracks.clear();
             self.take_clipped.loudest.clear();
             self.take_clipped.since = self.clock;
+            self.take_clipped.warned = false;
         }
         let ended = self.take_clipped.rolling && !rolling;
         self.take_clipped.rolling = rolling;
@@ -1142,12 +1144,68 @@ impl App {
                 && !self.take_clipped.tracks.contains(track)
             {
                 self.take_clipped.tracks.push(*track);
+                self.take_clipped.warned = true;
                 let name = (self.session.document().track(*track))
                     .map_or_else(|| "a track".to_string(), |t| t.name.clone());
                 self.status = format!(
                     "The input of {name} clipped during this take: turn it down at the interface"
                 );
             }
+        }
+    }
+
+    /// What a pass has come to, once it is on the timeline. With the song
+    /// stopped its clips are what is selected, so that what is done next, such
+    /// as Quantize, is done to them.
+    fn tell_of_a_take(&mut self, events: &[applause_model::Event]) {
+        let over = recorded_over(events, self.session.prefs().passes);
+        let mut tracks = self.session.take_recorded();
+        tracks.sort();
+        tracks.dedup();
+        if tracks.is_empty() || self.session.transient().playing {
+            self.status = over.unwrap_or_else(|| std::mem::take(&mut self.status));
+            return;
+        }
+        let new: Vec<(TrackId, ClipId)> = (events.iter())
+            .filter_map(|e| match e {
+                applause_model::Event::Clip(
+                    ClipEvent::MidiAdded { track, clip, .. }
+                    | ClipEvent::AudioAdded { track, clip, .. },
+                ) => Some((*track, *clip)),
+                _ => None,
+            })
+            .filter(|(track, _)| tracks.contains(track))
+            .collect();
+        for (i, (track, clip)) in new.iter().enumerate() {
+            match i {
+                0 => self.driver.edit.selection.select_clip(*track, *clip),
+                _ => self.driver.edit.selection.add_clip(*track, *clip),
+            }
+        }
+        if let Some(said) = over {
+            self.status = said;
+            return;
+        }
+        // Silence and clipping are the more important to know of.
+        if self.take_clipped.warned {
+            return;
+        }
+        let doc = self.session.document();
+        let Some(track) = tracks.first().and_then(|t| doc.track(*t)) else {
+            return;
+        };
+        let notes = || {
+            let of = |id| track.clips.iter().find(|c| c.id == id).map(|c| c.notes.len());
+            let all: Vec<usize> = new.iter().filter_map(|(_, c)| of(*c)).collect();
+            (!all.is_empty()).then(|| applause_edit::many(all.iter().sum::<usize>(), "note"))
+        };
+        self.status = match (tracks.len(), notes()) {
+            (1, Some(notes)) => format!("Recorded {notes} on {}", track.name),
+            (1, None) => format!("Recorded on {}", track.name),
+            (n, _) => format!("Recorded on {n} tracks"),
+        };
+        if !self.session.transient().recording {
+            self.status += ": press Play to listen";
         }
     }
 
@@ -1282,7 +1340,10 @@ impl App {
 
         // Not recording. Arming a MIDI track is also how you play it live, so
         // an armed MIDI track with no port open is worth a warning before
-        // anyone tries.
+        // anyone tries. Not one that record armed for itself: that was for the
+        // take, which is over.
+        let own = self.driver.edit.arming;
+        let midi = armed.iter().any(|t| t.kind == TrackKind::Midi && Some(t.id) != own);
         if midi && !keys && self.session.midi_port().is_none() {
             return Some("no MIDI input is open for the armed track — see Audio Device…, or turn on Keys");
         }
@@ -6682,10 +6743,10 @@ impl App {
             .is_some_and(|t| std::time::Instant::now() >= t)
         {
             self.qa_until = None;
-            self.dispatch(vec![
-                crate::Intent::act("transport.stop"),
-                crate::Intent::act("transport.record"),
-            ]);
+            self.dispatch(vec![crate::Intent::act("transport.stop")]);
+            if self.session.transient().recording {
+                self.dispatch(vec![crate::Intent::act("transport.record")]);
+            }
         }
 
         self.aim_keyboard();
@@ -6700,9 +6761,7 @@ impl App {
             self.driver.edit.prune(self.session.document());
         }
         self.reveal_lanes(&events);
-        if let Some(said) = recorded_over(&events, self.session.prefs().passes) {
-            self.status = said;
-        }
+        self.tell_of_a_take(&events);
 
         if let Some(&t) = self.session.take_unplayed().last() {
             if let Some(t) = self.session.document().track(t) {
@@ -7494,6 +7553,8 @@ pub struct TakeClipped {
     pub tracks: Vec<TrackId>,
     /// Whether a pass was being recorded on the last frame.
     rolling: bool,
+    /// Whether anything was said about it that is not to be written over.
+    warned: bool,
     /// When it began, by egui's clock, and the loudest there was at each input.
     since: f64,
     loudest: std::collections::BTreeMap<TrackId, f32>,

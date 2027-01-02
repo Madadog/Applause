@@ -187,6 +187,8 @@ pub struct Session {
     ids: IdAlloc,
     /// Whose recorded passes had nothing in them, until somebody is told.
     unplayed: Vec<TrackId>,
+    /// And whose had something, for the same.
+    recorded: Vec<TrackId>,
 
     plugins: PluginPark,
     sources: SourcePark,
@@ -398,6 +400,7 @@ impl Session {
             transient: Transient::default(),
             prefs: SessionPrefs::default(),
             unplayed: Vec::new(),
+            recorded: Vec::new(),
             ids: IdAlloc::new(),
             plugins: PluginPark::new(&cfg),
             sources: SourcePark::new(cfg.sample_rate as u32),
@@ -2764,6 +2767,7 @@ impl Session {
             let broken_off = self.broken_off(track, take.start, take.frames);
             let doc = doc.get_or_insert_with(|| self.history.document().clone());
             self.file(doc, filing::Pass::Sound(sound), broken_off, &mut cmds);
+            self.recorded.push(track);
         }
         while let Some(take) = self.handle.pop_midi_take() {
             self.memory_is_filed();
@@ -2775,8 +2779,9 @@ impl Session {
             let doc = doc.get_or_insert_with(|| self.history.document().clone());
             let had = cmds.len();
             self.file(doc, filing::Pass::Notes(take), broken_off, &mut cmds);
-            if cmds.len() == had {
-                self.unplayed.push(track);
+            match cmds.len() == had {
+                true => self.unplayed.push(track),
+                false => self.recorded.push(track),
             }
         }
         if cmds.is_empty() {
@@ -2797,6 +2802,12 @@ impl Session {
     /// nothing on the timeline, since this was last asked.
     pub fn take_unplayed(&mut self) -> Vec<TrackId> {
         std::mem::take(&mut self.unplayed)
+    }
+
+    /// The tracks that recorded a pass with something in it since this was last
+    /// asked, one for each pass.
+    pub fn take_recorded(&mut self) -> Vec<TrackId> {
+        std::mem::take(&mut self.recorded)
     }
 
     /// Whether closing this project now would lose something: an edit that is

@@ -1213,6 +1213,7 @@ pub const MENUS: &[Menu] = &[
                 "transport.record-",
                 "transport.cycle-passes",
                 "transport.quantize-recorded",
+                "transport.keep-record-on",
                 "transport.set-metronome-level",
             ]),
         ],
@@ -1352,6 +1353,7 @@ pub const MENUS: &[Menu] = &[
                 "transport.record-replace",
                 "transport.cycle-passes",
                 "transport.quantize-recorded",
+                "transport.keep-record-on",
             ]),
             Group::ids(&["transport.set-metronome-level"]),
             Group::ids(&[
